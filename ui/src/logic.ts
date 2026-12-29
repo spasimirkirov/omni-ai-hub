@@ -1,0 +1,146 @@
+// What the screens show and decide, without React: tested in logic.test.ts.
+import type { Alias, ModelEntry, OfferedModel, Preset, Provider, Service } from './types.ts';
+
+export const SERVICE_LABELS: Record<Service, string> = {
+  chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice', images: 'Pictures', stt: 'Hearing',
+  embeddings: 'Embeddings', rerank: 'Reranking', decision: 'Decision', video: 'Video',
+};
+const ORDER = Object.keys(SERVICE_LABELS) as Service[];
+
+/** What can be ticked for a provider's model. Any chat model may turn out to see or think. */
+export function allowedServices(preset: Service[]): Service[] {
+  const allowed = new Set(preset);
+  if (allowed.has('chat')) allowed.add('vision').add('reasoning');
+  return ORDER.filter((s) => allowed.has(s));
+}
+
+/** Flip one ability. Seeing and thinking are things a chat model does. */
+export function toggleService(services: Service[], service: Service): Service[] {
+  const wanted = new Set(services);
+  if (wanted.has(service)) {
+    wanted.delete(service);
+    if (service === 'chat') ['vision', 'reasoning'].forEach((s) => wanted.delete(s as Service));
+  } else {
+    wanted.add(service);
+    if (service === 'vision' || service === 'reasoning') wanted.add('chat');
+  }
+  return ORDER.filter((s) => wanted.has(s));
+}
+
+export interface ModelLine extends ModelEntry { on: boolean; free: boolean; listed: boolean; catalogPrice: OfferedModel['price'] }
+
+/** The provider's list and what is saved, as one table: the ones that are on first. */
+export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, allowed: Service[]): ModelLine[] {
+  const lines = new Map<string, ModelLine>();
+  for (const m of offered ?? []) {
+    const services = m.services.length ? m.services : allowed.slice(0, 1);
+    lines.set(m.id, { id: m.id, services, on: false, free: m.free, listed: true, catalogPrice: m.price });
+  }
+  for (const m of saved) {
+    const known = lines.get(m.id);
+    lines.set(m.id, { ...m, on: true, free: known?.free ?? false, listed: !!known, catalogPrice: known?.catalogPrice ?? null });
+  }
+  return [...lines.values()].sort((a, b) => Number(b.on) - Number(a.on) || a.id.localeCompare(b.id));
+}
+
+/** Suggests the provider a key belongs to by its unmistakable beginning. The key is sent nowhere. */
+export function presetForKey(key: string, presets: Preset[]): Preset | null {
+  const text = key.trim();
+  const found = presets.filter((p) => p.key_prefix && text.startsWith(p.key_prefix));
+  return found.sort((a, b) => b.key_prefix.length - a.key_prefix.length)[0] ?? null;
+}
+
+export interface Choice { id: string; label: string; services: Service[]; group: string }
+
+/** Everything a program can ask for: the user's own names first. */
+export function choices(providers: Provider[], aliases: Alias[], service?: Service): Choice[] {
+  const models = providers.flatMap((p) =>
+    p.models.map((m) => ({ id: `${p.id}/${m.id}`, label: m.id, services: m.services, group: p.name })));
+  const byId = new Map(models.map((m) => [m.id, m]));
+  const names = aliases.map((a) => ({
+    id: a.name, label: a.name, group: 'Your names',
+    services: ORDER.filter((s) => a.targets.some((t) => byId.get(t.model)?.services.includes(s))),
+  }));
+  return [...names, ...models].filter((c) => !service || c.services.includes(service));
+}
+
+/** The first model that answers a program: Claude Code and Codex have formats of their own, which few providers speak. */
+export function modelFor(agent: string | undefined, providers: Provider[], aliases: Alias[], presets: Preset[], allowed?: string[]): string | null {
+  const speaks = (id: string) => {
+    const preset = presets.find((p) => p.id === id);
+    return !preset || preset.category !== 'cloud' || preset.agents.includes(agent ?? '');
+  };
+  const usable = agent ? choices(providers.filter((p) => speaks(p.preset)), [], 'chat') : choices(providers, aliases, 'chat');
+  return usable.find((c) => !allowed || allowed.includes(c.id))?.id ?? null;
+}
+
+const NANO = 1e9;
+
+/** Never shows an unknown price as $0. */
+export function money(nano: number | null | undefined): string {
+  if (nano === null || nano === undefined) return 'unknown';
+  if (nano === 0) return '$0';
+  const dollars = nano / NANO;
+  if (dollars < 0.0001) return '<$0.0001';
+  return `$${dollars < 1 ? dollars.toFixed(4) : dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** The cost of many requests: "unknown" when no price of theirs is known. */
+export const sumMoney = (s: { cost_nano: number; unknown: number }): string => money(s.cost_nano === 0 && s.unknown > 0 ? null : s.cost_nano);
+
+/** Where the prices come from: "checked today". */
+export function pricesFrom(checked: number | null, now = Date.now()): string {
+  if (checked === null) return 'built into this version';
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(checked).setHours(0, 0, 0, 0)) / 86_400_000);
+  return `checked ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`}`;
+}
+
+/** Micro-dollars per million tokens -> "$2.50" */
+export const perMillion = (micro: number): string => `$${Number((micro / 1e6).toPrecision(3))}`;
+
+export function count(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '–';
+  if (n < 10_000) return n.toLocaleString('en-US');
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}
+
+export const seconds = (ms: number | null): string => (ms === null ? '–' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+/** "2.50" dollars -> micro-dollars; undefined for an empty or impossible one. */
+export function dollarsToMicro(text: string): number | undefined {
+  const value = Number(text.trim().replace(',', '.'));
+  return text.trim() && Number.isFinite(value) && value >= 0 ? Math.round(value * 1e6) : undefined;
+}
+
+/** The days of a report, also the ones nothing happened on. */
+export function everyDay<T extends { name: string }>(days: T[], count: number, empty: (name: string) => T, today = new Date()): T[] {
+  const known = new Map(days.map((d) => [d.name, d]));
+  return Array.from({ length: count }, (_, i) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (count - 1 - i));
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const name = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    return known.get(name) ?? empty(name);
+  });
+}
+
+export interface Chunk { text: string; thinking: string }
+
+/** Reads the events of a streamed chat answer, whatever way the text was cut. */
+export function chatReader(onChunk: (chunk: Chunk) => void): (text: string) => void {
+  let rest = '';
+  return (text) => {
+    rest += text;
+    const lines = rest.split('\n');
+    rest = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+      try {
+        const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta;
+        const thinking = delta?.reasoning_content ?? delta?.reasoning;
+        if (delta?.content || thinking) onChunk({ text: delta.content ?? '', thinking: typeof thinking === 'string' ? thinking : '' });
+      } catch {
+        // A comment or a broken line: the next ones still count.
+      }
+    }
+  };
+}

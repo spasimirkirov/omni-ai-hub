@@ -1,0 +1,153 @@
+import { useEffect, useState } from 'react';
+import * as api from '../api.ts';
+import Connect from '../Connect.tsx';
+import { choices, dollarsToMicro, SERVICE_LABELS } from '../logic.ts';
+import { useHub } from '../state.tsx';
+import type { AppEntry, Program, Service } from '../types.ts';
+import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, Note, Screen, Toggle } from '../ui.tsx';
+
+function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
+  const { all, reload } = useHub();
+  const [name, setName] = useState(app.name);
+  const [services, setServices] = useState<Service[] | undefined>(app.services);
+  const [models, setModels] = useState<string[] | undefined>(app.models);
+  const [limit, setLimit] = useState(app.monthly_limit === undefined ? '' : String(app.monthly_limit / 1e6));
+  const [search, setSearch] = useState('');
+  const [dialog, setDialog] = useState<'delete' | 'key' | null>(null);
+  const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const limitValue = dollarsToMicro(limit);
+  const badLimit = !!limit.trim() && limitValue === undefined;
+  const save = async () => {
+    try {
+      await api.saveApp({
+        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }),
+        ...(limitValue !== undefined && { monthly_limit: limitValue }),
+      });
+      await reload();
+      onDone();
+    } catch (e) { setMessage({ tone: 'bad', text: api.errorText(e) }); }
+  };
+  const options = choices(all.providers, all.aliases);
+  const flip = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  return (
+    <Screen title={app.name} side={<><Button onClick={onDone}>Back</Button><Button look="main" disabled={!name.trim() || badLimit} onClick={() => void save()}>Save</Button></>}>
+      {message && <Note tone={message.tone}>{message.text}</Note>}
+      {!app.program && <Card title="Connect"><Connect appId={app.id} />
+        <div className="mt-3 flex gap-2"><Copy text={() => api.appKey(app.id)} label="Copy key" /><Button onClick={() => setDialog('key')}>Make a new key</Button></div>
+      </Card>}
+      {app.program && !app.enabled && <Note tone="warn" side={<Button onClick={() => void api.saveApp({ ...app, enabled: true }).then(reload, (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Turn it on</Button>}>{app.name} is turned off.</Note>}
+      <Card>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+          <Field label="Monthly limit in $" hint={badLimit ? <span className="text-bad">Type a number, such as 10</span> : 'Empty means no limit. Requests whose price is not known do not count.'}>
+            {(id) => <Input id={id} inputMode="decimal" value={limit} aria-invalid={badLimit} onChange={(e) => setLimit(e.target.value)} />}
+          </Field>
+        </div>
+      </Card>
+      <Card title="Kinds of models" side={<><span className="text-muted">Everything</span><Toggle label="Every kind of model" on={!services} onChange={(on) => setServices(on ? undefined : [...all.services])} /></>}>
+        {services ? <div className="flex flex-wrap gap-x-5 gap-y-2">{all.services.filter((s) => s !== 'reasoning').map((s) => (
+          <label key={s} className="flex items-center gap-2"><input type="checkbox" className="accent-accent" checked={services.includes(s)} onChange={() => setServices(flip(services, s))} />{SERVICE_LABELS[s]}</label>
+        ))}</div> : <p className="text-muted">It may use every kind of model.</p>}
+      </Card>
+      <Card title="Models" side={<><span className="text-muted">Everything</span><Toggle label="Every model" on={!models} onChange={(on) => setModels(on ? undefined : [])} /></>}>
+        {models ? <>
+          <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="mt-2 grid max-h-72 grid-cols-2 gap-x-5 gap-y-1.5 overflow-auto">
+            {[...options.map((o) => o.id), ...models.filter((m) => !options.some((o) => o.id === m))].filter((m) => m.toLowerCase().includes(search.toLowerCase())).map((m) => (
+              <label key={m} className="flex min-w-0 items-center gap-2"><input type="checkbox" className="accent-accent" checked={models.includes(m)} onChange={() => setModels(flip(models, m))} /><span className="truncate" title={m}>{m}</span></label>
+            ))}
+          </div>
+          {!models.length && <p className="mt-2 text-warn">! Nothing is chosen, so it can use no model.</p>}
+        </> : <p className="text-muted">It may use every model that is on, also ones you add later.</p>}
+      </Card>
+      <div><Button look="danger" onClick={() => setDialog('delete')}>{app.program ? 'Disconnect' : 'Delete'} {app.name}</Button></div>
+      {dialog === 'delete' && <Confirm title={`${app.program ? 'Disconnect' : 'Delete'} ${app.name}?`} action={app.program ? 'Disconnect' : 'Delete'}
+        text={app.program ? 'It cannot use your models until you connect it again. Its statistics stay.' : 'Programs with its key stop working. Its statistics stay.'} onClose={() => setDialog(null)}
+        onConfirm={async () => { await api.deleteApp(app.id); await reload(); onDone(); }} />}
+      {dialog === 'key' && <Confirm title="Make a new key?" text="The old key stops working at once. Copy the new one into your programs." action="Make a new key" onClose={() => setDialog(null)}
+        onConfirm={async () => { await api.newKey(app.id); await reload(); setMessage({ tone: 'good', text: 'The new key is ready to copy.' }); }} />}
+    </Screen>
+  );
+}
+
+/** Programs that connect by themselves: what is here, what is connected, what could be. */
+function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: (text: string) => void }) {
+  const { all } = useHub();
+  const [programs, setPrograms] = useState<Program[]>([]);
+  useEffect(() => {
+    const look = () => void api.programs().then(setPrograms, () => {});
+    look();
+    // Something may have been installed meanwhile.
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, []);
+  const others = all.apps.filter((a) => a.program && !programs.some((p) => p.id === a.program));
+  const rows = [...programs.map((p) => ({ p, app: all.apps.find((a) => a.program === p.id) })), ...others.map((app) => ({ p: undefined, app }))];
+  return (
+    <Card title="Programs that connect by themselves">
+      {rows.map(({ p, app }) => {
+        const name = app?.name ?? p?.name ?? '';
+        const here = !!app || !!p?.installed;
+        const run = p?.installed && <Button onClick={() => void api.openProgram(p.id).catch((e) => onError(api.errorText(e)))}>Start {p.name}</Button>;
+        return (
+          <div key={app?.id ?? p?.id} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
+            <span className={cx('flex min-w-0 flex-1 items-center gap-3', !here && 'opacity-50 grayscale')}>
+              <Mark name={name} />
+              <span className="min-w-0"><b>{name}</b><span className="block text-[13px] text-muted">
+                {app ? <><span className={app.enabled ? 'text-good' : 'text-warn'}>{app.enabled ? '✓ Connected' : '! Turned off'}</span> · {mayUse(app)}</>
+                  : p?.installed ? `Installed, not connected. Press Connect in it, under ${p.place}. An older version may not have it yet.`
+                    : `Not installed on this computer. ${p?.about}.`}
+              </span></span>
+            </span>
+            {run}
+            {app ? <Button onClick={() => onOpen(app.id)}>Permissions</Button> : p && !p.installed && <Link url={p.url}>Get it</Link>}
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+const mayUse = (a: AppEntry) =>
+  [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
+
+export default function Connections() {
+  const { all, reload } = useHub();
+  const [open, setOpen] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const app = all.apps.find((a) => a.id === open);
+  if (app) return <Editor key={app.id} app={app} onDone={() => setOpen(null)} />;
+  const add = async () => {
+    try {
+      const made = await api.saveApp({ id: '', name, enabled: true });
+      setName('');
+      setError('');
+      await reload();
+      setOpen(made.id);
+    } catch (e) { setError(api.errorText(e)); }
+  };
+  const keyed = all.apps.filter((a) => !a.program);
+  return (
+    <Screen title="Connections" about="The programs that use your models.">
+      {error && <Note tone="bad">{error}</Note>}
+      <Programs onOpen={setOpen} onError={setError} />
+      <Card title="Programs with a key">
+        <p className="mb-3 text-muted">One key works for all your programs. Give a program its own key to see what it uses, limit it, or turn it off.</p>
+        {keyed.map((a) => (
+          <div key={a.id} className="flex items-center gap-3 border-t border-line py-2">
+            <Mark name={a.name} />
+            <span className="min-w-0 flex-1"><b>{a.name}</b><span className="block text-[13px] text-muted">{mayUse(a)}</span></span>
+            <Copy text={() => api.appKey(a.id)} label="Copy key" />
+            <Button onClick={() => setOpen(a.id)}>Open</Button>
+            <Toggle label={`${a.name} is on`} on={a.enabled} onChange={(enabled) => void api.saveApp({ ...a, enabled }).then(reload, (e) => setError(api.errorText(e)))} />
+          </div>
+        ))}
+        <form className="flex gap-2 border-t border-line pt-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void add(); }}>
+          <Input aria-label="Name of the new app" className="!w-72" placeholder="Name, such as VS Code" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button look="main" type="submit" disabled={!name.trim()}>Add a program</Button>
+        </form>
+      </Card>
+    </Screen>
+  );
+}

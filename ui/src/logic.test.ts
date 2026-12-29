@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { allowedServices, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService } from './logic.ts';
+import { asCurl, snippets } from './snippets.ts';
+import type { Alias, OfferedModel, Preset, Provider } from './types.ts';
+
+const offered = (id: string, extra: Partial<OfferedModel> = {}): OfferedModel =>
+  ({ id, free: false, services: ['chat'], price: null, recommended: false, released: '', ...extra });
+
+test('seeing and thinking come and go with chat', () => {
+  assert.deepEqual(toggleService([], 'vision'), ['chat', 'vision']);
+  assert.deepEqual(toggleService(['chat', 'vision', 'reasoning'], 'chat'), []);
+  assert.deepEqual(toggleService(['chat', 'vision'], 'vision'), ['chat']);
+  assert.deepEqual(allowedServices(['chat', 'tts']), ['chat', 'vision', 'reasoning', 'tts']);
+  assert.deepEqual(allowedServices(['tts']), ['tts']);
+});
+
+test('what is saved stays in the table, also when the provider no longer lists it', () => {
+  const lines = modelLines([{ id: 'gone', services: ['tts'] }, { id: 'b', services: ['chat', 'vision'] }], [offered('a', { free: true }), offered('b')], ['chat']);
+  assert.deepEqual(lines.map((l) => [l.id, l.on, l.listed]), [['b', true, true], ['gone', true, false], ['a', false, true]]);
+  assert.deepEqual(lines[0]?.services, ['chat', 'vision']);
+  assert.equal(modelLines([], null, ['chat']).length, 0);
+});
+
+test('a key suggests its provider only by an unmistakable beginning', () => {
+  const presets = [['openai', 'sk-proj-'], ['anthropic', 'sk-ant-'], ['deepseek', '']].map(([id, key_prefix]) => ({ id, key_prefix }) as Preset);
+  assert.equal(presetForKey('  sk-ant-abc', presets)?.id, 'anthropic');
+  assert.equal(presetForKey('sk-abc', presets), null);
+  assert.equal(presetForKey('', presets), null);
+});
+
+test('says when the prices were checked', () => {
+  const now = new Date(2026, 11, 28, 9).getTime();
+  assert.equal(pricesFrom(null, now), 'built into this version');
+  assert.equal(pricesFrom(new Date(2026, 11, 28, 1).getTime(), now), 'checked today');
+  assert.equal(pricesFrom(new Date(2026, 11, 27, 23).getTime(), now), 'checked yesterday');
+  assert.equal(pricesFrom(new Date(2026, 11, 20, 9).getTime(), now), 'checked 8 days ago');
+});
+
+test('an unknown price is never $0', () => {
+  assert.equal(money(null), 'unknown');
+  assert.equal(money(0), '$0');
+  assert.equal(sumMoney({ cost_nano: 0, unknown: 2 }), 'unknown');
+  assert.equal(sumMoney({ cost_nano: 0, unknown: 0 }), '$0');
+  assert.equal(money(1), '<$0.0001');
+  assert.equal(money(1_200_000), '$0.0012');
+  assert.equal(money(1_234_560_000_000), '$1,234.56');
+  assert.equal(perMillion(150_000), '$0.15');
+  assert.equal(dollarsToMicro('2,5'), 2_500_000);
+  assert.equal(dollarsToMicro(' '), undefined);
+  assert.equal(dollarsToMicro('-1'), undefined);
+});
+
+test('every day has a bar, also over a month end', () => {
+  const days = everyDay([{ name: '2026-03-01', n: 5 }], 3, (name) => ({ name, n: 0 }), new Date(2026, 2, 2));
+  assert.deepEqual(days, [{ name: '2026-02-28', n: 0 }, { name: '2026-03-01', n: 5 }, { name: '2026-03-02', n: 0 }]);
+});
+
+test('a name offers what its models can do', () => {
+  const providers = [{ id: 'p', name: 'P', models: [{ id: 'a', services: ['chat'] }, { id: 'b', services: ['images'] }] }] as unknown as Provider[];
+  const aliases: Alias[] = [{ name: 'fast', spread: false, targets: [{ model: 'p/a', weight: 1 }, { model: 'gone/x', weight: 1 }] }];
+  assert.deepEqual(choices(providers, aliases, 'chat').map((c) => c.id), ['fast', 'p/a']);
+  assert.deepEqual(choices(providers, aliases, 'images').map((c) => c.id), ['p/b']);
+});
+
+test('Claude Code and Codex get a model that speaks their format', () => {
+  const model = [{ id: 'm', services: ['chat'] }];
+  const providers = [['o', 'openai'], ['c', 'anthropic'], ['l', 'ollama-local']].map(([id, preset]) => ({ id, preset, name: id, models: model })) as unknown as Provider[];
+  const presets = [['openai', 'cloud', ['responses']], ['anthropic', 'cloud', ['messages']], ['ollama-local', 'local', []]]
+    .map(([id, category, agents]) => ({ id, category, agents })) as unknown as Preset[];
+  const alias: Alias[] = [{ name: 'fast', spread: false, targets: [{ model: 'o/m', weight: 1 }] }];
+  assert.equal(modelFor(undefined, providers, alias, presets), 'fast');
+  assert.equal(modelFor('messages', providers, alias, presets), 'c/m');
+  assert.equal(modelFor('responses', providers, alias, presets), 'o/m');
+  assert.equal(modelFor('messages', providers, alias, presets, ['o/m', 'l/m']), 'l/m');
+  assert.equal(modelFor('messages', providers.slice(0, 1), alias, presets), null);
+});
+
+test('a streamed answer is read wherever it is cut', () => {
+  const text = 'data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}\n\n: ping\n\ndata: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n';
+  for (const size of [1, 5, 1000]) {
+    let said = '';
+    let thought = '';
+    const read = chatReader((c) => { said += c.text; thought += c.thinking; });
+    for (let i = 0; i < text.length; i += size) read(text.slice(i, i + size));
+    assert.deepEqual([said, thought], ['Hi', 'hm']);
+  }
+});
+
+test('every snippet has the address, and a quote cannot leave the command', () => {
+  for (const s of snippets('http://127.0.0.1:16664', 'KEY', 'fast')) {
+    assert.ok(s.code.includes('http://127.0.0.1:16664') && s.code.includes('fast'), s.id);
+  }
+  assert.ok(asCurl('http://x', '/chat', { a: "it's" }).includes("it'\\''s"));
+});

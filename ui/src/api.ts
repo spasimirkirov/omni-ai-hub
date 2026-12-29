@@ -1,0 +1,85 @@
+// The only way the page reaches the setup: the app's own commands (src-tauri/src/hub.rs).
+// A provider's key never comes back here, only its last four characters.
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type {
+  Alias, AppEntry, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, UsageFilter,
+} from './types.ts';
+
+export const catalog = () => invoke<{ presets: Preset[]; default_port: number }>('catalog');
+export const load = () => invoke<Everything>('load');
+export const saveProvider = (draft: ProviderDraft, key: KeyChange) => invoke<Provider>('save_provider', { draft, key });
+export const deleteProvider = (id: string) => invoke<void>('delete_provider', { id });
+export const fetchModels = (draft: ProviderDraft, key: KeyChange) => invoke<OfferedModel[]>('fetch_models', { draft, key });
+export const quickAdd = (preset: string, key: string) => invoke<Provider>('quick_add', { preset, key });
+export const detectLocal = () => invoke<Found[]>('detect_local');
+export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
+export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
+export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
+export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });
+export const deleteApp = (id: string) => invoke<void>('delete_app', { id });
+export const appKey = (id: string) => invoke<string>('app_key', { id });
+export const newKey = (id: string) => invoke<string>('new_key', { id });
+export const answerProgram = (id: number, allow: boolean) => invoke<void>('answer_program', { id, allow });
+export const programs = () => invoke<Program[]>('programs');
+export const openProgram = (id: string) => invoke<void>('open_program', { id });
+export const setPort = (port: number) => invoke<void>('set_port', { port });
+export const freePort = () => invoke<number>('free_port');
+export const saveSettings = (change: { theme?: string; welcomed?: boolean; updatePrices?: boolean }) => invoke<void>('save_settings', change);
+export const updatePrices = () => invoke<void>('update_prices');
+export const setAutostart = (on: boolean) => invoke<void>('set_autostart', { on });
+export const usageReport = (filter: UsageFilter) => invoke<Report>('usage_report', { filter });
+export const usageRecent = (limit: number) => invoke<Row[]>('usage_recent', { limit });
+export const usageClear = () => invoke<void>('usage_clear');
+export const usageCsv = () => invoke<string>('usage_csv');
+export const openLink = (url: string) => invoke<void>('open_link', { url });
+export const quit = () => invoke<void>('quit');
+
+export function errorText(error: unknown): string {
+  if (typeof error === 'string') return error;
+  return error instanceof Error && error.message ? error.message : 'Something went wrong';
+}
+
+export interface PlayRequest { path: string; json?: unknown; audio?: string; contentType?: string }
+let plays = 0;
+
+/** One request through the gateway. Returns a way to stop it; `done` ends when it is over. */
+export function play(request: PlayRequest, onEvent: (event: Played) => void): { stop: () => void; done: Promise<void> } {
+  const id = ++plays;
+  const events = new Channel<Played>();
+  // The command may be back before its last event is.
+  const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+  events.onmessage = (event) => {
+    onEvent(event);
+    if (event.event === 'end') end();
+  };
+  const { contentType, ...rest } = request;
+  return {
+    stop: () => void invoke('play_stop', { id }),
+    done: invoke<void>('play', { request: { id, content_type: contentType, ...rest }, events }).then(() => ended),
+  };
+}
+
+export interface PlayAnswer { ok: boolean; status: number; text: string; base64: string; contentType: string; model: string; row: Row | null }
+
+/** The whole answer at once. */
+export async function ask(request: PlayRequest): Promise<PlayAnswer> {
+  const answer: PlayAnswer = { ok: false, status: 0, text: '', base64: '', contentType: '', model: '', row: null };
+  await play(request, (event) => {
+    if (event.event === 'start') {
+      Object.assign(answer, { ok: event.status < 300, status: event.status, contentType: event.content_type, model: event.model });
+    } else if (event.event === 'text') answer.text += event.text;
+    else if (event.event === 'data') answer.base64 = event.base64;
+    else answer.row = event.row;
+  }).done;
+  if (!answer.ok) throw new Error(problemIn(answer.text) || `HTTP ${answer.status}`);
+  return answer;
+}
+
+export function problemIn(text: string): string {
+  try {
+    const error = (JSON.parse(text) as { error?: { message?: string } | string } | null)?.error;
+    return (typeof error === 'string' ? error : error?.message) ?? '';
+  } catch {
+    return '';
+  }
+}

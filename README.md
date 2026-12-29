@@ -1,0 +1,113 @@
+# Omni AI Hub
+
+**Plug any AI model into any app.**
+
+Add your AI providers once. Every program on your computer then gets one local address with all
+your models behind it: cloud accounts and local servers alike.
+
+```
+OpenAI · Anthropic · Gemini · OpenRouter ─┐                    ┌─ your editor
+Ollama · LM Studio ───────────────────────┼──►  Omni AI Hub ──►┼─ your scripts
+any OpenAI-compatible server ─────────────┘                    └─ your apps
+```
+
+> **In development: there is no public release yet.** Version 0.6.0 works on Windows when built
+> from source; Linux and macOS are built and tested automatically but not yet used by people.
+
+## Open source, not signed yet
+
+Omni AI Hub is free and open source under the [MIT license](LICENSE). The installers are **not
+signed yet**, so Windows or macOS may warn you that the developer is unknown, or stop the app the
+first time you open it. If you would rather not run an unsigned program, read the code and
+[build it yourself](#development).
+
+## The first minute
+
+1. Start the app and paste an API key, or click **Use it** if Ollama or LM Studio is running.
+2. Copy the address and the key into your program:
+
+```
+Base URL   http://127.0.0.1:16664/v1
+API key    omni-…  (Copy key)
+Model      openai/gpt-5   or a name of your own, such as "fast"
+```
+
+The app shows ready examples for Claude Code, Codex, Python, JavaScript and curl. Closing the window
+leaves it running in the tray.
+
+## What it does
+
+- **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Mistral, xAI, Cohere,
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Ollama and LM Studio on
+  this computer or in your home network, and any other OpenAI-compatible server.
+  [Details](docs/providers.md)
+- **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
+  embeddings, reranking and decision.
+- **Your own names:** put one or several models behind a name such as `fast`. When the first model
+  fails the next one answers, or the requests are spread between them.
+- **Programs connect with one click:** they find the app, you press Allow, nothing is copied.
+  [For developers](docs/connect.md)
+- **A key for every app**, with the models it may use and a monthly limit, if you want one.
+- **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
+- **A playground** for every kind of model, with two chat models side by side.
+
+Later: MCP, and running GGUF models with llama.cpp. The full plan is in the
+[design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).
+
+## The API
+
+| Endpoint | |
+|---|---|
+| `GET /v1/models` | the models this app key may use |
+| `GET /connect`, `POST /connect` | a program [asks to be connected](docs/connect.md); no key |
+| `POST /v1/chat/completions` | chat, vision and reasoning, with streaming |
+| `POST /v1/responses`, `POST /v1/messages` | for Codex and Claude Code; only with providers that speak them |
+| `POST /v1/embeddings`, `/v1/rerank`, `/v1/decisions` | |
+| `POST /v1/images/generations` | |
+| `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `GET /v1/audio/voices` | |
+| `POST /v1/videos`, `GET /v1/videos/{id}`, `/v1/videos/{id}/content` | |
+
+## Your keys and your data
+
+- API keys are kept in the key store of your system (Windows Credential Manager, macOS Keychain or
+  the Linux Secret Service), never in a file or a log. The window shows only the last four characters.
+- A key is sent only to its own provider, over `https`. Plain `http` is accepted only for this
+  computer and your home network.
+- The gateway listens on `127.0.0.1` only, needs an app key for every request (only the
+  question "may I connect?" needs none) and refuses requests from web pages.
+- Your conversations, pictures and recordings are not stored. The statistics hold only numbers: when,
+  which app and model, how many tokens, how long, what it cost.
+- Once a day the app downloads the public price list of [models.dev](https://models.dev), so that
+  costs stay current. Nothing about you is sent, and Settings can turn it off.
+
+## Development
+
+Built with Rust, [Tauri 2](https://tauri.app), axum and React. Needs Node 22+ and stable Rust; on
+Linux also the [Tauri system libraries](https://v2.tauri.app/start/prerequisites/).
+
+```
+npm install
+npx tauri dev                                         # the window, with live reload
+
+npm test                                              # the page
+npm run ui:build                                      # also checks the types
+cargo test --manifest-path src-tauri/Cargo.toml       # the gateway
+cargo build --manifest-path src-tauri/Cargo.toml
+npm run test:contract                                 # the built program, from start to stop
+```
+
+Set `OMNI_HUB_HOME` to an empty folder to try things without touching your own setup and keys.
+
+Installers: `npx tauri build`.
+
+| Folder | What is in it |
+|---|---|
+| `src-tauri/` | the gateway and the window (Rust) |
+| `ui/` | the page in the window (TypeScript, React, Tailwind) |
+| `integrations/` | packages for programs that can install the app themselves, such as [Pal Engine](integrations/pal-engine/README.md) |
+| `scripts/` | updates the built-in price list |
+| `docs/` | documentation |
+
+## License
+
+[MIT](LICENSE)

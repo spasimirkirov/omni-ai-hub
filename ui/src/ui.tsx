@@ -1,0 +1,212 @@
+// The small pieces every screen is made of.
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import * as api from './api.ts';
+import type { Choice } from './logic.ts';
+import { SERVICE_LABELS } from './logic.ts';
+import type { Service } from './types.ts';
+
+export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
+
+type Look = 'main' | 'plain' | 'quiet' | 'danger';
+const LOOKS: Record<Look, string> = {
+  main: 'bg-accent text-on-accent hover:opacity-90 font-semibold',
+  plain: 'bg-raised text-ink border border-line hover:border-muted',
+  quiet: 'text-accent hover:bg-raised',
+  danger: 'text-bad border border-line hover:border-bad',
+};
+export function Button({ look = 'plain', className, busy, children, disabled, ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { look?: Look; busy?: boolean }) {
+  return (
+    <button type="button" disabled={disabled || busy} aria-busy={busy || undefined} {...rest}
+      className={cx('inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 whitespace-nowrap transition disabled:opacity-50', LOOKS[look], className)}>
+      {busy && <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
+      {children}
+    </button>
+  );
+}
+
+const FIELD = 'w-full rounded-lg border border-line bg-bg px-3 py-1.5 text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none';
+export const Input = ({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) =>
+  <input spellCheck={false} autoComplete="off" {...rest} className={cx(FIELD, className)} />;
+export const Select = ({ className, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) =>
+  <select {...rest} className={cx(FIELD, 'pr-8', className)} />;
+export function TextArea({ value, onChange, label, rows = 3, onEnter, ...rest }:
+  { value: string; onChange: (v: string) => void; label: string; rows?: number; placeholder?: string; onEnter?: () => void; mono?: boolean }) {
+  const { mono, ...attributes } = rest;
+  return (
+    <textarea {...attributes} aria-label={label} rows={rows} value={value} onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => { if (onEnter && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter(); } }}
+      className={cx(FIELD, 'resize-y', mono && 'font-mono text-[13px]')} />
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="mb-1 block font-medium">{label}</label>
+      {children(id)}
+      {hint && <p className="mt-1 text-[13px] text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
+      className={cx('relative h-5 w-9 shrink-0 rounded-full border transition disabled:opacity-50', on ? 'border-accent bg-accent' : 'border-muted bg-raised')}>
+      <span className={cx('absolute top-0.5 size-3.5 rounded-full transition-all', on ? 'left-[18px] bg-on-accent' : 'left-0.5 bg-muted')} />
+    </button>
+  );
+}
+
+export const Card = ({ title, side, children, className }: { title?: ReactNode; side?: ReactNode; children: ReactNode; className?: string }) => (
+  <section className={cx('rounded-xl border border-line bg-panel p-4', className)}>
+    {(title || side) && (
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[15px] font-semibold">{title}</h2>
+        <div className="flex items-center gap-2">{side}</div>
+      </div>
+    )}
+    {children}
+  </section>
+);
+
+export function Screen({ title, about, side, children }: { title: string; about?: ReactNode; side?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mx-auto flex max-w-[1040px] flex-col gap-4 p-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold">{title}</h1>
+          {about && <p className="max-w-[70ch] text-muted">{about}</p>}
+        </div>
+        <div className="flex items-center gap-2">{side}</div>
+      </header>
+      {children}
+    </div>
+  );
+}
+
+const TONES = { good: 'text-good', warn: 'text-warn', bad: 'text-bad', plain: 'text-muted' };
+const SIGNS = { good: '✓', warn: '!', bad: '✕', plain: 'i' };
+export function Note({ tone = 'plain', children, side }: { tone?: keyof typeof TONES; children: ReactNode; side?: ReactNode }) {
+  return (
+    <div role={tone === 'bad' ? 'alert' : 'status'} className="flex items-start gap-2.5 rounded-lg border border-line bg-raised px-3 py-2">
+      <span className={cx('font-bold', TONES[tone])} aria-hidden>{SIGNS[tone]}</span>
+      <div className="min-w-0 flex-1 break-words">{children}</div>
+      {side && <div className="flex shrink-0 gap-2">{side}</div>}
+    </div>
+  );
+}
+
+export const Chips = ({ services }: { services: Service[] }) => (
+  <span className="inline-flex flex-wrap gap-1">
+    {services.map((s) => <span key={s} className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted">{SERVICE_LABELS[s]}</span>)}
+  </span>
+);
+
+export function Mark({ name }: { name: string }) {
+  let hue = 0;
+  for (const ch of name) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  return (
+    <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg font-bold text-white" style={{ background: `hsl(${hue} 45% 40%)` }}>
+      {(name.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
+export const Link = ({ url, children }: { url: string; children: ReactNode }) =>
+  url ? <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => void api.openLink(url)}>{children} ↗</button> : null;
+
+/** Copies a text, or one that is only fetched when it is needed (a key). */
+export function Copy({ text, label = 'Copy', look = 'plain' }: { text: string | (() => Promise<string>); label?: string; look?: Look }) {
+  const [state, setState] = useState<'idle' | 'done' | string>('idle');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(typeof text === 'string' ? text : await text());
+      setState('done');
+    } catch (error) {
+      setState(api.errorText(error));
+    }
+  };
+  useEffect(() => {
+    if (state === 'idle') return;
+    const timer = setTimeout(() => setState('idle'), state === 'done' ? 1500 : 5000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return (
+    <Button look={look} onClick={() => void copy()} aria-live="polite">
+      {state === 'idle' ? label : state === 'done' ? '✓ Copied' : <span className="text-bad">{state}</span>}
+    </Button>
+  );
+}
+
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    // Not on ✕, where the browser puts it.
+    dialog?.querySelector<HTMLElement>('input, select, textarea, [data-first]')?.focus();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      className={cx('m-auto max-h-[90vh] w-full overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/50', wide ? 'max-w-[860px]' : 'max-w-[480px]')}>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <h2 className="text-[17px] font-semibold">{title}</h2>
+        <button type="button" aria-label="Close" className="rounded px-2 text-muted hover:text-ink" onClick={onClose}>✕</button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function Confirm({ title, text, action, onClose, onConfirm }:
+  { title: string; text: ReactNode; action: string; onClose: () => void; onConfirm: () => Promise<unknown> }) {
+  const [error, setError] = useState('');
+  return (
+    <Modal title={title} onClose={onClose}>
+      <p className="mb-4 text-muted">{text}</p>
+      {error && <Note tone="bad">{error}</Note>}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button onClick={onClose} data-first>Cancel</Button>
+        <Button look="danger" onClick={() => onConfirm().then(onClose, (e) => setError(api.errorText(e)))}>{action}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+export function ModelSelect({ value, onChange, options, label, empty = 'Choose a model', id }:
+  { value: string; onChange: (v: string) => void; options: Choice[]; label: string; empty?: string; id?: string }) {
+  const groups = [...new Set(options.map((o) => o.group))];
+  return (
+    <Select id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{empty}</option>
+      {value && !options.some((o) => o.id === value) && <option value={value}>{value} (missing)</option>}
+      {groups.map((g) => (
+        <optgroup key={g} label={g}>
+          {options.filter((o) => o.group === g).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </optgroup>
+      ))}
+    </Select>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, string][]; value: T; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="tablist" aria-label={label} className="flex flex-wrap gap-1">
+      {tabs.map(([id, name], i) => (
+        <button key={id} type="button" role="tab" aria-selected={id === value} tabIndex={id === value ? 0 : -1} onClick={() => onChange(id)}
+          onKeyDown={(e) => {
+            const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+            const next = tabs[(i + step + tabs.length) % tabs.length];
+            if (!step || !next) return;
+            onChange(next[0]);
+            (e.currentTarget.parentElement?.children[tabs.indexOf(next)] as HTMLElement | undefined)?.focus();
+          }}
+          className={cx('rounded-lg px-3 py-1.5', id === value ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised')}>{name}</button>
+      ))}
+    </div>
+  );
+}

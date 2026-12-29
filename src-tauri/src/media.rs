@@ -1,0 +1,470 @@
+//! Pictures, voices and speech recognition: each provider's answer is brought to one shape.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::body::Bytes;
+use axum::extract::{FromRequest, Multipart, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderName};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use base64::Engine;
+use serde_json::{json, Map, Value};
+
+use crate::calls::Call;
+use crate::config::Provider;
+use crate::elevenlabs;
+use crate::relay::mark;
+use crate::routing::{find, split_model, try_targets, Need, Target};
+use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
+use crate::upstream::{
+    auth_headers, connection_error, map_status, read_limited, send_retry, upstream_url, UpstreamError, MAX_ERROR_BODY,
+};
+use crate::usage::Tokens;
+
+const IMAGES_TIMEOUT: Duration = Duration::from_secs(180);
+const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(90);
+/// The longest recording to transcribe (OpenAI's own limit is 25 MB).
+pub const MAX_TRANSCRIBE_BYTES: usize = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 40 * 1024 * 1024;
+const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
+
+fn need(service: &'static str) -> Need {
+    Need { service, ..Default::default() }
+}
+
+/// The body of a good answer, or the provider's error in our words.
+async fn read_ok(state: &AppState, provider: &Provider, response: reqwest::Response, limit: usize) -> Result<Bytes, UpstreamError> {
+    let status = response.status().as_u16();
+    let raw = read_limited(response, limit).await.map_err(|e| connection_error(provider, &e))?;
+    if status != 200 {
+        return Err(map_status(provider, status, &raw[..raw.len().min(MAX_ERROR_BODY)], &state.store.all_keys()));
+    }
+    Ok(raw)
+}
+
+fn parse_size(size: &str) -> (u32, u32) {
+    size.to_lowercase()
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .unwrap_or((1024, 1024))
+}
+
+/// A provider that answers with a picture address: fetch it (https only, no key) as base64.
+async fn download_image(state: &AppState, provider: &Provider, url: &str) -> Result<String, UpstreamError> {
+    if !url.starts_with("https://") {
+        return Err(UpstreamError::bad_answer(format!("{} sent an image address that is not https.", provider.name)));
+    }
+    // The picture is made and paid for: whatever fails here, no other provider is asked for it.
+    let failed = || UpstreamError::bad_answer(format!("Could not download the image from {}.", provider.name));
+    let response = state.download.get(url).send().await.map_err(|_| failed())?;
+    if response.status() != 200 {
+        return Err(failed());
+    }
+    let raw = read_limited(response, MAX_IMAGE_BYTES).await.map_err(|_| failed())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(raw))
+}
+
+/// Passed on as they are to providers that speak OpenAI's words for them.
+const IMAGE_OPTIONS: [&str; 6] = ["quality", "background", "style", "output_format", "output_compression", "moderation"];
+
+/// The request in the words of this provider: (path, body).
+fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>) -> (&'static str, Value) {
+    let style = target.provider.preset().map(|p| p.images_style);
+    let mut body = json!({"model": target.model, "prompt": prompt, "n": n});
+    if style != Some("together") {
+        for name in IMAGE_OPTIONS {
+            if let Some(value) = asked.get(name) {
+                body[name] = value.clone();
+            }
+        }
+    }
+    match style {
+        Some("together") => {
+            let (width, height) = parse_size(size.unwrap_or("1024x1024"));
+            body["width"] = json!(width);
+            body["height"] = json!(height);
+            body["response_format"] = json!("base64");
+            ("images/generations", body)
+        }
+        Some("openrouter") => {
+            // Not every model there takes a size in pixels: only what the program asked for.
+            if let Some(size) = size {
+                body["size"] = json!(size);
+            }
+            ("images", body)
+        }
+        _ => {
+            body["size"] = json!(size.unwrap_or("1024x1024"));
+            // gpt-image models always answer b64_json and refuse the parameter.
+            if !target.model.to_lowercase().starts_with("gpt-image") {
+                body["response_format"] = json!("b64_json");
+            }
+            ("images/generations", body)
+        }
+    }
+}
+
+pub async fn images(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
+    let (body, route) = match parse_object(&raw).and_then(|body| {
+        let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("images"))?;
+        Ok((body, route))
+    }) {
+        Ok(found) => found,
+        Err(error) => return error_answer(&error),
+    };
+    let Some(prompt) = body.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
+        return error_answer(&bad_request("The prompt is missing.", "invalid_prompt"));
+    };
+    let n = body.get("n").and_then(Value::as_u64).filter(|n| (1..=10).contains(n)).unwrap_or(1);
+    let size = body.get("size").and_then(Value::as_str);
+    let mut call = Call::new(&state, &caller, "images", route.alias.clone());
+    let (state_ref, body): (&Arc<AppState>, _) = (&state, &body);
+    let result = try_targets(&state, &route, &mut call, |target| async move {
+        let provider = &target.provider;
+        if provider.adapter() == "elevenlabs" {
+            let message = format!("{} does not make pictures.", provider.name);
+            return Err(bad_request(message, "unsupported_service"));
+        }
+        let (path, upstream) = image_request(&target, prompt, n, size, body);
+        let request = state_ref.client.post(upstream_url(provider, path)).headers(auth_headers(provider, &target.key));
+        let response = send_retry(request.json(&upstream).timeout(IMAGES_TIMEOUT)).await.map_err(|e| connection_error(provider, &e))?;
+        let raw = read_ok(state_ref, provider, response, MAX_IMAGE_BYTES * 2).await?;
+        let data: Value = serde_json::from_slice(&raw)
+            .map_err(|_| UpstreamError::bad_answer(format!("{} sent an answer that is not JSON.", provider.name)))?;
+        let mut pictures = Vec::new();
+        for item in data.get("data").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]) {
+            if let Some(b64) = item.get("b64_json").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                pictures.push(json!({"b64_json": b64}));
+            } else if let Some(url) = item.get("url").and_then(Value::as_str) {
+                pictures.push(json!({"b64_json": download_image(state_ref, provider, url).await?}));
+            }
+        }
+        if pictures.is_empty() {
+            return Err(UpstreamError::bad_answer(format!("{} sent no picture.", provider.name)));
+        }
+        let mut tokens = Tokens::default();
+        tokens.observe(&data);
+        Ok((pictures, tokens))
+    })
+    .await;
+    match result {
+        Ok((pictures, tokens)) => {
+            call.tokens = tokens;
+            call.units(pictures.len() as u64, "pictures");
+            let created = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let mut headers = HeaderMap::new();
+            mark(&mut headers, &call);
+            (headers, Json(json!({"created": created, "data": pictures}))).into_response()
+        }
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// Some providers wrap the audio in JSON as base64: take it, or fail clearly.
+fn audio_from_json(provider: &Provider, raw: &[u8]) -> Result<Bytes, UpstreamError> {
+    let fail = || UpstreamError::bad_answer(format!("{} did not send audio.", provider.name));
+    let data: Value = serde_json::from_slice(raw).map_err(|_| fail())?;
+    let value = data.get("audio").or_else(|| data.get("b64_json")).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(fail)?;
+    let encoded = value.split_once(',').map(|(_, b)| b).unwrap_or(value);
+    base64::engine::general_purpose::STANDARD.decode(encoded).map(Bytes::from).map_err(|_| fail())
+}
+
+const AUDIO_FORMATS: [(&str, &str); 6] = [
+    ("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("opus", "audio/ogg"), ("aac", "audio/aac"), ("flac", "audio/flac"), ("pcm", "audio/pcm"),
+];
+
+pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
+    let (body, route) = match parse_object(&raw).and_then(|body| {
+        let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("tts"))?;
+        Ok((body, route))
+    }) {
+        Ok(found) => found,
+        Err(error) => return error_answer(&error),
+    };
+    let Some(text) = body.get("input").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) else {
+        return error_answer(&bad_request("The input text is missing.", "invalid_input"));
+    };
+    let voice = body.get("voice").and_then(Value::as_str).unwrap_or("");
+    let asked = body.get("response_format").and_then(Value::as_str).unwrap_or("mp3");
+    let Some((asked, asked_type)) = AUDIO_FORMATS.iter().find(|(name, _)| *name == asked) else {
+        return error_answer(&bad_request("The format is one of mp3, wav, opus, aac, flac and pcm.", "invalid_format"));
+    };
+    let instructions = body.get("instructions").and_then(Value::as_str);
+    let speed = body.get("speed").and_then(Value::as_f64);
+    let mut call = Call::new(&state, &caller, "tts", route.alias.clone());
+    let state_ref: &Arc<AppState> = &state;
+    let result = try_targets(&state, &route, &mut call, |target| async move {
+        let provider = &target.provider;
+        // OpenRouter makes no wav.
+        let (format, content_type) = if *asked == "wav" && provider.preset == "openrouter" { ("mp3", "audio/mpeg") } else { (*asked, *asked_type) };
+        if provider.adapter() == "elevenlabs" {
+            if !["mp3", "wav"].contains(&format) {
+                return Err(bad_request("ElevenLabs voices come as mp3 or wav here.", "invalid_format"));
+            }
+            if voice.is_empty() {
+                return Err(bad_request("ElevenLabs needs a voice id.", "invalid_voice"));
+            }
+            return elevenlabs::speech(&state_ref.client, provider, &target.key, &target.model, text, voice, format, speed).await;
+        }
+        let mut upstream = json!({"model": target.model, "input": text, "response_format": format});
+        if !voice.is_empty() {
+            upstream["voice"] = json!(voice);
+        }
+        if let Some(instructions) = instructions {
+            upstream["instructions"] = json!(instructions);
+        }
+        if let Some(speed) = speed {
+            upstream["speed"] = json!(speed);
+        }
+        let request = state_ref.client.post(upstream_url(provider, "audio/speech")).headers(auth_headers(provider, &target.key));
+        let response = send_retry(request.json(&upstream).timeout(SPEECH_TIMEOUT)).await.map_err(|e| connection_error(provider, &e))?;
+        let is_json = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("json"));
+        let raw = read_ok(state_ref, provider, response, MAX_AUDIO_BYTES).await?;
+        let audio = if is_json { audio_from_json(provider, &raw)? } else { raw };
+        if audio.is_empty() {
+            return Err(UpstreamError::bad_answer(format!("{} did not send audio.", provider.name)));
+        }
+        Ok((audio, content_type))
+    })
+    .await;
+    match result {
+        Ok((audio, content_type)) => {
+            call.units(text.chars().count() as u64, "characters");
+            let mut headers = HeaderMap::new();
+            mark(&mut headers, &call);
+            headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(content_type));
+            (headers, audio).into_response()
+        }
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// What a transcription request sends upstream: the language and prompt only when set, short.
+pub fn transcription_fields(query: &HashMap<String, String>) -> Vec<(&'static str, String)> {
+    let mut fields = Vec::new();
+    if let Some(language) = query.get("language").map(|l| l.trim().to_ascii_lowercase()) {
+        if !language.is_empty() && language.len() <= 8 && language.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            fields.push(("language", language));
+        }
+    }
+    if let Some(prompt) = query.get("prompt").map(|p| p.trim()) {
+        if !prompt.is_empty() {
+            fields.push(("prompt", prompt.chars().take(1000).collect()));
+        }
+    }
+    fields
+}
+
+/// The text of a transcription reply ({"text": ...}, or plain text from a server that ignores
+/// response_format).
+pub fn transcription_text(raw: &[u8]) -> Option<String> {
+    let text = match serde_json::from_slice::<Value>(raw) {
+        Ok(data) => data.get("text").and_then(Value::as_str)?.to_string(),
+        Err(_) => String::from_utf8(raw.to_vec()).ok()?,
+    };
+    Some(text.trim().to_string())
+}
+
+/// A recording and what to do with it.
+struct Recording {
+    audio: Bytes,
+    content_type: String,
+    file_name: String,
+    /// model, language, prompt
+    fields: HashMap<String, String>,
+    /// "text", "srt", "vtt" or "verbose_json": passed on as the provider sends it.
+    format: Option<String>,
+}
+
+/// Two ways in: the usual OpenAI form (file, model, ...), or the recording itself as the body with
+/// ?model=&language=&prompt= (Pal Engine).
+async fn recording(request: Request) -> Result<Recording, UpstreamError> {
+    let content_type =
+        request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let too_long = || UpstreamError::new(413, "The recording is too long (25 MB at most).", "too_large", "invalid_request_error");
+    if !content_type.starts_with("multipart/form-data") {
+        let Query(fields) = Query::<HashMap<String, String>>::try_from_uri(request.uri()).unwrap_or_default();
+        let audio = axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_BYTES).await.map_err(|_| too_long())?;
+        let content_type = if content_type.starts_with("audio/") { content_type } else { "audio/wav".into() };
+        let file_name = if content_type.contains("mpeg") { "speech.mp3" } else { "speech.wav" }.to_string();
+        return Ok(Recording { audio, content_type, file_name, fields, format: None });
+    }
+    let broken = || bad_request("The form could not be read.", "invalid_input");
+    let mut form = Multipart::from_request(request, &()).await.map_err(|_| broken())?;
+    let mut out = Recording { audio: Bytes::new(), content_type: "audio/wav".into(), file_name: "speech.wav".into(), fields: HashMap::new(), format: None };
+    while let Some(field) = form.next_field().await.map_err(|_| broken())? {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "file" {
+            if let Some(name) = field.file_name() {
+                out.file_name = name.chars().filter(|c| !c.is_control() && *c != '"').take(120).collect();
+            }
+            out.content_type = field.content_type().unwrap_or("application/octet-stream").to_string();
+            out.audio = field.bytes().await.map_err(|_| too_long())?;
+        } else {
+            out.fields.insert(name, field.text().await.map_err(|_| broken())?);
+        }
+    }
+    out.format = out.fields.get("response_format").filter(|f| ["text", "srt", "vtt", "verbose_json"].contains(&f.as_str())).cloned();
+    Ok(out)
+}
+
+pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
+    let incoming = request.headers().clone();
+    let recording = match recording(request).await {
+        Ok(recording) => recording,
+        Err(error) => return error_answer(&error),
+    };
+    let route = match find(&state, &caller, recording.fields.get("model").map(String::as_str), need("stt")) {
+        Ok(route) => route,
+        Err(error) => return error_answer(&error),
+    };
+    if recording.audio.is_empty() {
+        return error_answer(&bad_request("The recording is missing.", "invalid_input"));
+    }
+    let mut call = Call::new(&state, &caller, "stt", route.alias.clone());
+    let (state_ref, recording, incoming): (&Arc<AppState>, _, _) = (&state, &recording, &incoming);
+    let result = try_targets(&state, &route, &mut call, |target| async move {
+        let provider = &target.provider;
+        let part = reqwest::multipart::Part::bytes(recording.audio.to_vec())
+            .file_name(recording.file_name.clone())
+            .mime_str(&recording.content_type)
+            .map_err(|_| bad_request("The recording type is not supported.", "invalid_input"))?;
+        let mut form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("model", target.model.clone())
+            .text("response_format", recording.format.clone().unwrap_or_else(|| "json".into()));
+        for (name, value) in transcription_fields(&recording.fields) {
+            form = form.text(name, value);
+        }
+        let mut request = state_ref
+            .client
+            .post(upstream_url(provider, "audio/transcriptions"))
+            .headers(auth_headers(provider, &target.key))
+            .multipart(form)
+            .timeout(TRANSCRIBE_TIMEOUT);
+        if let Some(purpose) = purpose_for(provider, incoming) {
+            request = request.header(HeaderName::from_static(PURPOSE_HEADER), purpose);
+        }
+        let response = request.send().await.map_err(|e| connection_error(provider, &e))?;
+        let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+        let raw = read_ok(state_ref, provider, response, MAX_ERROR_BODY * 64).await?;
+        if recording.format.is_some() {
+            return Ok((content_type, raw));
+        }
+        let text = transcription_text(&raw).ok_or_else(|| UpstreamError::bad_answer(format!("{} did not send text.", provider.name)))?;
+        let mut answer = json!({ "text": text });
+        if let Some(usage) = serde_json::from_slice::<Value>(&raw).ok().and_then(|d| d.get("usage").cloned()) {
+            answer["usage"] = usage;
+        }
+        Ok((Some(header::HeaderValue::from_static("application/json")), Bytes::from(answer.to_string())))
+    })
+    .await;
+    match result {
+        Ok((content_type, body)) => {
+            if let Ok(data) = serde_json::from_slice::<Value>(&body) {
+                call.tokens.observe(&data);
+            }
+            let mut headers = HeaderMap::new();
+            mark(&mut headers, &call);
+            if let Some(value) = content_type {
+                headers.insert(header::CONTENT_TYPE, value);
+            }
+            (headers, body).into_response()
+        }
+        Err(error) => error_answer(&error),
+    }
+}
+
+pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(query): Query<HashMap<String, String>>) -> Response {
+    let route = match find(&state, &caller, query.get("model").map(String::as_str), need("tts")) {
+        Ok(route) => route,
+        Err(error) => return error_answer(&error),
+    };
+    let Target { provider, model, key } = &route.targets[0];
+    let voices = if provider.adapter() == "elevenlabs" {
+        match elevenlabs::list_voices(&state.client, provider, key).await {
+            Ok(voices) => voices,
+            Err(error) => return error_answer(&error),
+        }
+    } else {
+        let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
+        if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {
+            // A server of your own (a TTS server, LM Studio on the laptop) may list its voices.
+            server_voices(&state, provider, key, &format!("{}/{model}", provider.id)).await
+        } else {
+            fixed.iter().map(|name| json!({"id": name, "name": name})).collect()
+        }
+    };
+    Json(json!({ "data": voices })).into_response()
+}
+
+/// GET <base>/audio/voices of an own server, in any of the usual shapes; nothing on failure
+/// (many servers have no such list and take any voice name).
+async fn server_voices(state: &AppState, provider: &Provider, key: &str, model: &str) -> Vec<Value> {
+    let upstream_model = split_model(model).map(|(_, m)| m).unwrap_or("");
+    let Ok(response) = state
+        .client
+        .get(upstream_url(provider, "audio/voices"))
+        .query(&[("model", upstream_model)])
+        .headers(auth_headers(provider, key))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if response.status() != 200 {
+        return Vec::new();
+    }
+    let Ok(raw) = read_limited(response, MAX_ERROR_BODY * 16).await else { return Vec::new() };
+    parse_voices(&raw)
+}
+
+pub fn parse_voices(raw: &[u8]) -> Vec<Value> {
+    let Ok(data) = serde_json::from_slice::<Value>(raw) else { return Vec::new() };
+    let list = match &data {
+        Value::Array(items) => items.as_slice(),
+        _ => data.get("data").or_else(|| data.get("voices")).and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]),
+    };
+    let mut voices: Vec<Value> = Vec::new();
+    for entry in list.iter().take(2000) {
+        let id = match entry {
+            Value::String(id) => Some(id.as_str()),
+            Value::Object(_) => ["id", "voice_id", "name"].iter().find_map(|k| entry.get(*k).and_then(Value::as_str)),
+            _ => None,
+        };
+        let Some(id) = id.map(str::trim).filter(|id| !id.is_empty() && id.len() <= 200) else { continue };
+        if voices.iter().any(|v| v["id"] == id) {
+            continue;
+        }
+        let name = entry.get("name").and_then(Value::as_str).unwrap_or(id);
+        voices.push(json!({"id": id, "name": name}));
+    }
+    voices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_server_voice_lists_in_every_shape() {
+        assert_eq!(parse_voices(br#"["a", "b", "a"]"#), vec![json!({"id": "a", "name": "a"}), json!({"id": "b", "name": "b"})]);
+        assert_eq!(parse_voices(br#"{"voices": [{"voice_id": "v1", "name": "Anna"}]}"#), vec![json!({"id": "v1", "name": "Anna"})]);
+        assert_eq!(parse_voices(br#"{"data": [{"id": "x"}, 5, {"id": ""}]}"#), vec![json!({"id": "x", "name": "x"})]);
+        assert!(parse_voices(b"not json").is_empty());
+    }
+
+    #[test]
+    fn sizes_parse_or_fall_back() {
+        assert_eq!(parse_size("512x768"), (512, 768));
+        assert_eq!(parse_size("huge"), (1024, 1024));
+    }
+}

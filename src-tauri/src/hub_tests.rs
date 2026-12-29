@@ -1,0 +1,565 @@
+//! The gateway of the app end to end: apps with their own keys and permissions, names with several
+//! models behind them, every kind of model, and statistics that never hold what was said.
+//!
+//! The fake provider does what the model's name says: "s503" answers 503, "cut" breaks off, …
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+
+use crate::config::{sha256_hex, Alias, AliasTarget, AppEntry, Config, ModelEntry, Price, Provider};
+use crate::server::{router, AppState, Shared};
+use crate::store::{save_config, Store};
+use crate::usage::{Filter, Row, Usage};
+use crate::vault::MemoryVault;
+
+const SECRET: &str = "zebra-secret-content";
+const KEY: &str = "omni-test-key-of-the-first-app";
+
+#[derive(Clone, Default)]
+struct Seen(Arc<Mutex<Vec<(String, HeaderMap, Bytes)>>>);
+
+impl Seen {
+    fn models(&self) -> Vec<String> {
+        let all = std::mem::take(&mut *self.0.lock().unwrap());
+        all.iter().map(|(_, _, b)| serde_json::from_slice::<Value>(b).unwrap_or_default()["model"].as_str().unwrap_or("").into()).collect()
+    }
+    fn last(&self) -> (String, HeaderMap, Bytes) {
+        self.0.lock().unwrap().last().cloned().unwrap()
+    }
+}
+
+async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    seen.0.lock().unwrap().push((uri.path().to_string(), headers, body.clone()));
+    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let model = request["model"].as_str().unwrap_or("").to_string();
+    if let Some(status) = model.strip_prefix('s').and_then(|s| s.parse::<u16>().ok()) {
+        let wait = [("retry-after", "60")];
+        return (StatusCode::from_u16(status).unwrap(), wait, Json(json!({"error": {"message": SECRET}}))).into_response();
+    }
+    let usage = json!({"prompt_tokens": 1000, "completion_tokens": 100});
+    match uri.path() {
+        "/v1/chat/completions" if model == "cut" => {
+            let parts = futures_util::stream::unfold(0, |n| async move {
+                match n {
+                    0 => Some((Ok("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"), 1)),
+                    1 => {
+                        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                        Some((Err(std::io::Error::other("cut")), 2))
+                    }
+                    _ => None,
+                }
+            });
+            ([("content-type", "text/event-stream")], Body::from_stream(parts)).into_response()
+        }
+        "/v1/chat/completions" if request["stream"] == true => {
+            let extra = if request["stream_options"]["include_usage"] == true {
+                format!("data: {}\n\n", json!({"choices": [], "usage": usage}))
+            } else {
+                String::new()
+            };
+            let text = format!("data: {}\n\n{extra}data: [DONE]\n\n", json!({"choices": [{"delta": {"content": SECRET}}]}));
+            ([("content-type", "text/event-stream")], text).into_response()
+        }
+        "/v1/chat/completions" => {
+            Json(json!({"choices": [{"message": {"content": SECRET}}], "usage": usage, "answered": model})).into_response()
+        }
+        "/v1/images/generations" if model == "far" => Json(json!({"data": [{"url": "https://127.0.0.1:1/x.png"}]})).into_response(),
+        "/v1/messages/count_tokens" if model == "own" => StatusCode::NOT_FOUND.into_response(),
+        "/v1/audio/speech" => ([("content-type", "audio/pcm")], "pcm").into_response(),
+        "/v1/images/generations" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
+        "/v1/audio/transcriptions" => {
+            let form = String::from_utf8_lossy(&body);
+            if form.contains("\r\n\r\nsrt\r\n") {
+                ([("content-type", "text/plain")], "1\n00:00:00,000").into_response()
+            } else {
+                Json(json!({"text": SECRET})).into_response()
+            }
+        }
+        "/v1/videos" => (StatusCode::ACCEPTED, Json(json!({"id": "up/1", "status": "pending", "polling_url": "https://evil.example/x"}))).into_response(),
+        "/v1/videos/up%2F1" => Json(json!({"id": "up/1", "status": "completed", "usage": {"cost": 0.25}, "unsigned_urls": ["x"]})).into_response(),
+        "/v1/videos/up%2F1/content" => ([("content-type", "video/mp4")], "mp4data").into_response(),
+        path => Json(json!({"path": path, "sent": request, "usage": {"input_tokens": 7, "output_tokens": 3}})).into_response(),
+    }
+}
+
+struct Hub {
+    url: String,
+    state: Shared,
+    usage: Arc<Usage>,
+    seen: Seen,
+    dir: PathBuf,
+    client: reqwest::Client,
+}
+
+fn provider(id: &str, preset: &str, base: &str, models: &[(&str, &str)]) -> Provider {
+    let entry = |(id, services): &(&str, &str)| ModelEntry {
+        id: id.to_string(),
+        services: services.split(' ').map(String::from).collect(),
+        // $1 in and $2 out per million tokens
+        price: Some(Price { input: 1_000_000, output: 2_000_000, cached: None }),
+        manual: false,
+    };
+    Provider {
+        id: id.into(),
+        name: id.to_uppercase(),
+        base_url: base.into(),
+        kind: "llm".into(),
+        preset: preset.into(),
+        models: models.iter().map(entry).collect(),
+        ..Default::default()
+    }
+}
+
+fn alias(name: &str, targets: &[&str]) -> Alias {
+    Alias { name: name.into(), spread: false, targets: targets.iter().map(|m| AliasTarget { model: m.to_string(), weight: 1 }).collect() }
+}
+
+fn app(id: &str, key: &str) -> AppEntry {
+    AppEntry { id: id.into(), name: id.into(), key_sha256: sha256_hex(key), enabled: true, ..Default::default() }
+}
+
+async fn serve(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+const CHATS: &[(&str, &str)] = &[
+    ("ok", "chat"), ("ok2", "chat"), ("eye", "chat vision"), ("cut", "chat"), ("s400", "chat"), ("s401", "chat"), ("s404", "chat"),
+    ("s422", "chat"), ("s429", "chat"), ("s500", "chat"), ("s503", "chat"), ("img", "images"), ("img2", "images"), ("s502", "images"),
+    ("s402", "images"), ("emb", "embeddings"), ("rank", "rerank"), ("jev", "decision"), ("whisper", "stt"), ("film", "video"),
+];
+
+async fn start(change: impl FnOnce(&mut Config, &str)) -> Hub {
+    let seen = Seen::default();
+    let fake_url = serve(Router::new().fallback(any(fake)).with_state(seen.clone())).await;
+    let base = format!("{fake_url}/v1");
+    let mut config = Config { providers: vec![provider("a", "openai", &base, CHATS)], apps: vec![app("first", KEY)], ..Default::default() };
+    change(&mut config, &base);
+    let dir = std::env::temp_dir().join(format!("omni-hub-{}", rand::random::<u64>()));
+    save_config(&config, &dir.join("config.json")).unwrap();
+    let keys: Vec<(&str, &str)> = config.providers.iter().map(|p| (p.id.as_str(), "sk-provider-key-1234")).collect();
+    let store = Arc::new(Store::new(Arc::new(MemoryVault::with(&keys)), dir.join("config.json"), vec![]));
+    let usage = Arc::new(Usage::new(dir.join("usage.db")));
+    let state = AppState::new(store, Some(usage.clone()), "p".repeat(40), false).unwrap();
+    Hub { url: serve(router(state.clone())).await, state, usage, seen, dir, client: reqwest::Client::new() }
+}
+
+impl Hub {
+    async fn ask_as(&self, key: &str, path: &str, body: Value) -> (u16, HeaderMap, Value) {
+        let r = self.client.post(format!("{}{path}", self.url)).bearer_auth(key).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.headers().clone(), r.json().await.unwrap_or(Value::Null))
+    }
+    async fn ask(&self, path: &str, body: Value) -> (u16, HeaderMap, Value) {
+        self.ask_as(KEY, path, body).await
+    }
+    async fn chat(&self, model: &str) -> (u16, HeaderMap, Value) {
+        self.ask("/v1/chat/completions", json!({"model": model, "messages": [{"role": "user", "content": SECRET}]})).await
+    }
+    async fn ids(&self, key: &str) -> Vec<String> {
+        let list: Value = self.client.get(format!("{}/v1/models", self.url)).bearer_auth(key).send().await.unwrap().json().await.unwrap();
+        list["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().into()).collect()
+    }
+    fn rows(&self) -> Vec<Row> {
+        self.usage.flush();
+        self.usage.recent(100).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_app_needs_its_own_key_and_gets_only_what_it_may_use() {
+    let hub = start(|c, _| {
+        c.aliases = vec![alias("fast", &["a/ok"]), alias("other", &["a/ok2"])];
+        c.apps.push(AppEntry { services: Some(vec!["chat".into()]), ..app("chats", "omni-chats") });
+        c.apps.push(AppEntry { models: Some(vec!["fast".into(), "a/ok2".into()]), ..app("two", "omni-two") });
+        c.apps.push(AppEntry { enabled: false, ..app("off", "omni-off") });
+    })
+    .await;
+    for wrong in ["", "omni-wrong", "sk-provider-key-1234"] {
+        assert_eq!(hub.ask_as(wrong, "/v1/chat/completions", json!({"model": "a/ok"})).await.0, 401, "{wrong}");
+    }
+    assert_eq!(hub.ask_as("omni-off", "/v1/chat/completions", json!({"model": "a/ok"})).await.2["error"]["code"], "app_disabled");
+    // Claude Code sends x-api-key.
+    let header = hub.client.get(format!("{}/v1/models", hub.url)).header("x-api-key", KEY).send().await.unwrap();
+    assert_eq!(header.status(), 200);
+    let page = hub.client.get(format!("{}/v1/models", hub.url)).bearer_auth(KEY).header("Origin", "http://localhost:3000").send().await.unwrap();
+    assert_eq!(page.status(), 403);
+
+    let picture = json!({"model": "a/img", "prompt": "x"});
+    assert_eq!(hub.ask("/v1/images/generations", picture.clone()).await.0, 200);
+    let (status, _, body) = hub.ask_as("omni-chats", "/v1/images/generations", picture).await;
+    assert_eq!((status, &body["error"]["code"]), (403, &json!("not_allowed")));
+    assert!(!hub.ids("omni-chats").await.contains(&"a/img".to_string()));
+
+    assert_eq!(hub.ids("omni-two").await, ["fast", "a/ok2"]);
+    assert_eq!(hub.ask_as("omni-two", "/v1/chat/completions", json!({"model": "fast"})).await.0, 200);
+    for denied in ["a/ok", "ok", "other"] {
+        assert_eq!(hub.ask_as("omni-two", "/v1/chat/completions", json!({"model": denied})).await.0, 403, "{denied}");
+    }
+}
+
+#[tokio::test]
+async fn every_failure_goes_on_or_stops_as_the_table_says() {
+    let hub = start(|c, _| {
+        for status in ["s400", "s422", "s401", "s404", "s429", "s503", "s500"] {
+            c.aliases.push(alias(&format!("x{status}"), &[&format!("a/{status}"), "a/ok"]));
+        }
+        c.providers.push(provider("down", "custom", "http://127.0.0.1:1/v1", &[("m", "chat")]));
+        c.aliases.push(alias("xdown", &["down/m", "a/ok"]));
+        c.aliases.push(alias("pay-twice", &["a/s502", "a/img"]));
+        c.aliases.push(alias("no-money", &["a/s402", "a/img"]));
+        c.aliases.push(alias("sees", &["a/ok", "a/eye"]));
+        c.aliases.push(alias("blind", &["a/ok"]));
+    })
+    .await;
+    for wrong in ["s400", "s422"] {
+        assert_eq!(hub.chat(&format!("x{wrong}")).await.0, wrong[1..].parse::<u16>().unwrap());
+        assert_eq!(hub.seen.models(), [wrong], "the request is wrong everywhere");
+    }
+    for fails in ["s401", "s404", "s429", "s503", "s500"] {
+        let (status, headers, body) = hub.chat(&format!("x{fails}")).await;
+        assert_eq!((status, body["answered"].as_str()), (200, Some("ok")), "{fails}");
+        assert_eq!((headers["x-omni-model"].to_str().unwrap(), headers["x-omni-attempts"].to_str().unwrap()), ("a/ok", "2"));
+        assert_eq!(hub.seen.models(), [fails, "ok"]);
+        // The one that failed rests: the next request goes straight to the other.
+        hub.chat(&format!("x{fails}")).await;
+        assert_eq!(hub.seen.models(), ["ok"], "{fails}");
+    }
+    assert_eq!(hub.chat("xdown").await.0, 200);
+    hub.seen.models();
+    // A picture that may have been made is not paid for twice; one that surely was not goes on.
+    assert_eq!(hub.ask("/v1/images/generations", json!({"model": "pay-twice", "prompt": "x"})).await.0, 502);
+    assert_eq!(hub.seen.models(), ["s502"]);
+    assert_eq!(hub.ask("/v1/images/generations", json!({"model": "no-money", "prompt": "x"})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["s402", "img"]);
+    // A model named directly is never swapped, and keeps being asked.
+    for _ in 0..2 {
+        assert_eq!(hub.chat("a/s500").await.0, 502);
+        assert_eq!(hub.seen.models(), ["s500"]);
+    }
+    let picture = json!([{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:,"}}]}]);
+    assert_eq!(hub.ask("/v1/chat/completions", json!({"model": "sees", "messages": picture})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["eye"]);
+    let (status, _, body) = hub.ask("/v1/chat/completions", json!({"model": "blind", "messages": picture})).await;
+    assert_eq!((status, &body["error"]["code"]), (400, &json!("unsupported_input")));
+    assert!(hub.state.health.list().iter().any(|t| t.model == "a/s401" && t.code == "invalid_api_key"));
+}
+
+#[tokio::test]
+async fn a_stream_that_has_begun_is_never_moved() {
+    let hub = start(|c, _| c.aliases.push(alias("x", &["a/cut", "a/ok"]))).await;
+    let r = hub.client.post(format!("{}/v1/chat/completions", hub.url)).bearer_auth(KEY).json(&json!({"model": "x", "stream": true})).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.text().await.is_err(), "the program must notice that the answer is not whole");
+    assert_eq!(hub.seen.models(), ["cut"]);
+    let row = &hub.rows()[0];
+    assert_eq!((row.error.as_str(), row.cost_nano), ("stream_cut", None));
+}
+
+#[tokio::test]
+async fn an_unknown_model_is_an_error_and_a_question() {
+    let hub = start(|c, base| c.providers.push(provider("b", "custom", base, &[("ok2", "chat"), ("only/here", "chat")]))).await;
+    for unknown in ["gpt-9", "zzz/m", "a/none"] {
+        let (status, _, _) = hub.chat(unknown).await;
+        assert!((400..=404).contains(&status), "{unknown}");
+    }
+    assert_eq!(hub.state.unknown().iter().map(|u| u.model.as_str()).collect::<Vec<_>>(), ["a/none", "zzz/m", "gpt-9"]);
+    assert_eq!(hub.state.unknown()[0].app, "first");
+    assert!(hub.seen.models().is_empty());
+    // Without the provider: only when exactly one provider has a model of this name.
+    assert_eq!(hub.chat("ok").await.0, 200);
+    assert_eq!(hub.chat("only/here").await.0, 200);
+    assert_ne!(hub.chat("ok2").await.0, 200);
+    let one: Value = hub.client.get(format!("{}/v1/models/a/ok", hub.url)).bearer_auth(KEY).send().await.unwrap().json().await.unwrap();
+    assert_eq!(one["id"], "a/ok");
+}
+
+#[tokio::test]
+async fn embeddings_reranking_and_decisions_reach_the_right_address() {
+    let hub = start(|c, base| {
+        let root = base.trim_end_matches("/v1");
+        c.providers.push(provider("co", "cohere", &format!("{root}/compatibility/v1"), &[("rank", "rerank")]));
+        c.providers.push(provider("or", "openrouter", base, &[("jev", "decision"), ("pic", "images")]));
+        c.providers.push(provider("ts", "typesafe", base, &[("jev", "decision")]));
+    })
+    .await;
+    for (path, model, reached) in [
+        ("/v1/embeddings", "a/emb", "/v1/embeddings"),
+        ("/v1/rerank", "a/rank", "/v1/rerank"),
+        ("/v1/rerank", "co/rank", "/v2/rerank"),
+        ("/v1/decisions", "or/jev", "/v1/decisions"),
+        ("/v1/systemone", "or/jev", "/v1/decisions"),
+        ("/v1/decisions", "ts/jev", "/v1/systemone"),
+    ] {
+        let (status, _, body) = hub.ask(path, json!({"model": model, "query": "q", "input": "i"})).await;
+        assert_eq!((status, body["path"].as_str()), (200, Some(reached)), "{path} {model}");
+        assert_eq!(body["sent"]["model"], model.split_once('/').unwrap().1);
+        assert_eq!(body["sent"]["query"], "q");
+    }
+    assert_eq!(hub.ask("/v1/embeddings", json!({"model": "a/ok"})).await.0, 404, "a chat model makes no embeddings");
+    hub.ask("/v1/images/generations", json!({"model": "or/pic", "prompt": "x"})).await;
+    assert_eq!(hub.seen.last().0, "/v1/images");
+}
+
+#[tokio::test]
+async fn codex_and_claude_code_get_their_own_formats() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("claude", "anthropic", base, &[("opus", "chat"), ("s429", "chat")]));
+        c.providers.push(provider("own", "custom", base, &[("m", "chat")]));
+    })
+    .await;
+    let ask = |path: &'static str, model: &'static str| {
+        hub.client.post(format!("{}{path}", hub.url)).header("x-api-key", KEY).header("anthropic-beta", "b1")
+            .header("anthropic-version", "2024-01-01").json(&json!({"model": model, "messages": [], "input": []})).send()
+    };
+    assert_eq!(ask("/v1/messages", "claude/opus").await.unwrap().status(), 200);
+    let (path, headers, _) = hub.seen.last();
+    assert_eq!(path, "/v1/messages");
+    assert_eq!(headers["x-api-key"], "sk-provider-key-1234", "the app's own key never leaves");
+    assert!(headers.get("authorization").is_none());
+    assert_eq!(headers["anthropic-beta"], "b1");
+    assert_eq!(headers["anthropic-version"], "2024-01-01");
+    assert_eq!(ask("/v1/messages/count_tokens", "claude/opus").await.unwrap().status(), 200);
+    assert_eq!(ask("/v1/responses", "a/ok").await.unwrap().status(), 200);
+    assert_eq!(hub.seen.last().0, "/v1/responses");
+    assert_eq!(ask("/v1/messages", "own/m").await.unwrap().status(), 200);
+    // A provider that has no such format says so, in the program's own shape.
+    let refused: Value = ask("/v1/messages", "a/ok").await.unwrap().json().await.unwrap();
+    assert_eq!((&refused["type"], &refused["error"]["type"]), (&json!("error"), &json!("invalid_request_error")));
+    let busy = ask("/v1/messages", "claude/s429").await.unwrap();
+    assert_eq!(busy.status(), 429);
+    assert_eq!(busy.json::<Value>().await.unwrap()["error"]["type"], "rate_limit_error");
+    let rows = hub.rows();
+    assert_eq!(rows.len(), 4, "counting tokens is no request");
+    assert_eq!((rows[3].input, rows[3].output), (Some(7), Some(3)));
+}
+
+#[tokio::test]
+async fn costs_add_up_also_for_a_stream_and_the_limit_stops_the_app() {
+    let hub = start(|c, _| c.apps[0].monthly_limit = Some(2_400)).await;
+    assert_eq!(hub.chat("a/ok").await.0, 200);
+    let stream = |options: Value| {
+        let body = json!({"model": "a/ok", "stream": true, "stream_options": options});
+        hub.client.post(format!("{}/v1/chat/completions", hub.url)).bearer_auth(KEY).json(&body).send()
+    };
+    let text = stream(Value::Null).await.unwrap().text().await.unwrap();
+    assert!(text.contains(SECRET) && text.ends_with("data: [DONE]\n\n") && !text.contains("usage"), "{text}");
+    let rows = hub.rows();
+    // 1000 x $1 + 100 x $2 per million = $0.0012 each
+    assert!(rows.iter().all(|r| r.cost_nano == Some(1_200_000) && r.input == Some(1000) && r.error.is_empty()), "{rows:?}");
+    assert!(rows[0].first_ms.is_some());
+    // $0.0024 is spent: the limit is reached.
+    let (status, _, body) = hub.chat("a/ok").await;
+    assert_eq!((status, &body["error"]["code"]), (402, &json!("monthly_limit")));
+    assert_eq!(hub.ids(KEY).await.len(), CHATS.len(), "the list still works");
+    let own = hub.ask_as(hub.state.token(), "/v1/chat/completions", json!({"model": "a/ok"})).await;
+    assert_eq!(own.0, 200, "another app is not stopped");
+    let asked = start(|_, _| {}).await;
+    let body = json!({"model": "a/ok", "stream": true, "stream_options": {"include_usage": true}});
+    let text = asked.client.post(format!("{}/v1/chat/completions", asked.url)).bearer_auth(KEY).json(&body).send().await.unwrap().text().await.unwrap();
+    assert!(text.contains("\"usage\""), "a program that asked for it gets it");
+}
+
+#[tokio::test]
+async fn nothing_that_was_said_reaches_the_disk() {
+    let hub = start(|_, _| {}).await;
+    hub.chat("a/ok").await;
+    hub.chat("a/s400").await;
+    hub.client.post(format!("{}/v1/chat/completions", hub.url)).bearer_auth(KEY)
+        .json(&json!({"model": "a/ok", "stream": true, "messages": [{"content": SECRET}]})).send().await.unwrap().text().await.unwrap();
+    hub.ask("/v1/images/generations", json!({"model": "a/img", "prompt": SECRET})).await;
+    hub.ask("/v1/videos", json!({"model": "a/film", "prompt": SECRET})).await;
+    assert_eq!(hub.rows().len(), 5);
+    let mut read = 0;
+    for file in std::fs::read_dir(&hub.dir).unwrap() {
+        let raw = std::fs::read(file.unwrap().path()).unwrap();
+        read += raw.len();
+        for secret in [SECRET, KEY, "sk-provider-key-1234"] {
+            assert!(!raw.windows(secret.len()).any(|w| w == secret.as_bytes()), "{secret}");
+        }
+    }
+    assert!(read > 1000);
+}
+
+#[tokio::test]
+async fn a_broken_statistics_file_stops_nothing() {
+    let hub = start(|c, _| c.apps[0].monthly_limit = Some(1)).await;
+    // A folder where the file should be: it can be neither opened nor set aside.
+    std::fs::create_dir_all(hub.dir.join("usage.db").join("x")).unwrap();
+    assert_eq!(hub.chat("a/ok").await.0, 200);
+    assert_eq!(hub.chat("a/ok").await.0, 200);
+}
+
+#[tokio::test]
+async fn a_video_job_survives_a_restart_and_belongs_to_its_app() {
+    let hub = start(|c, _| c.apps.push(app("second", "omni-second"))).await;
+    let (status, _, job) = hub.ask("/v1/videos", json!({"model": "a/film", "prompt": "a cat"})).await;
+    assert_eq!((status, &job["status"]), (200, &json!("pending")));
+    let id = job["id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("vid_") && !job.to_string().contains("evil"));
+    // The same folder, a new program.
+    let vault = Arc::new(MemoryVault::with(&[("a", "sk-provider-key-1234")]));
+    let usage = Arc::new(Usage::new(hub.dir.join("usage.db")));
+    let state = AppState::new(Arc::new(Store::new(vault, hub.dir.join("config.json"), vec![])), Some(usage), "q".repeat(40), false).unwrap();
+    let url = serve(router(state)).await;
+    let get = |path: String, key: &'static str| hub.client.get(format!("{url}/v1/videos/{path}")).bearer_auth(key).send();
+    assert_eq!(get(id.clone(), "omni-second").await.unwrap().status(), 404);
+    assert_eq!(get(format!("{id}/content"), "omni-second").await.unwrap().status(), 404);
+    let done: Value = get(id.clone(), KEY).await.unwrap().json().await.unwrap();
+    assert_eq!((&done["id"], &done["status"]), (&json!(id), &json!("completed")));
+    let film = get(format!("{id}/content"), KEY).await.unwrap();
+    assert_eq!(film.headers()["content-type"], "video/mp4");
+    assert_eq!(film.bytes().await.unwrap(), "mp4data");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let total = hub.usage.report(&Filter { days: 1, ..Default::default() }).unwrap().total;
+    assert_eq!((total.cost_nano, total.unknown), (250_000_000, 0));
+}
+
+#[tokio::test]
+async fn a_recording_comes_as_the_usual_form_too() {
+    let hub = start(|_, _| {}).await;
+    let send = |format: &'static str, model: &'static str| {
+        let file = reqwest::multipart::Part::bytes(b"OggSdata".to_vec()).file_name("a.ogg").mime_str("audio/ogg").unwrap();
+        let form = reqwest::multipart::Form::new().text("model", model).text("language", "bg").text("response_format", format).part("file", file);
+        hub.client.post(format!("{}/v1/audio/transcriptions", hub.url)).bearer_auth(KEY).multipart(form).send()
+    };
+    let text: Value = send("json", "a/whisper").await.unwrap().json().await.unwrap();
+    assert_eq!(text["text"], SECRET);
+    let sent = String::from_utf8_lossy(&hub.seen.last().2).into_owned();
+    for part in ["OggSdata", "filename=\"a.ogg\"", "audio/ogg", "\r\n\r\nwhisper\r\n", "\r\n\r\nbg\r\n"] {
+        assert!(sent.contains(part), "{part}");
+    }
+    assert!(send("srt", "a/whisper").await.unwrap().text().await.unwrap().starts_with("1\n00:00"));
+    assert_eq!(send("json", "a/ok").await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn pal_engine_sees_only_what_it_knows() {
+    let hub = start(|c, _| c.aliases = vec![alias("fast", &["a/ok"])]).await;
+    let vault = Arc::new(MemoryVault::with(&[("a", "sk-provider-key-1234")]));
+    let store = Arc::new(Store::new(vault, hub.dir.join("config.json"), vec![]));
+    let state = AppState::new(store, Some(hub.usage.clone()), "t".repeat(43), true).unwrap();
+    let url = serve(router(state)).await;
+    let list: Value = hub.client.get(format!("{url}/v1/models")).bearer_auth("t".repeat(43)).send().await.unwrap().json().await.unwrap();
+    let models = list["data"].as_array().unwrap();
+    assert!(models.iter().any(|m| m["id"] == "a/ok") && !models.iter().any(|m| m["id"] == "fast"));
+    let known = ["chat", "vision", "tts", "images", "stt"];
+    assert!(models.iter().all(|m| m["services"].as_array().unwrap().iter().all(|s| known.contains(&s.as_str().unwrap()))));
+    assert!(!models.iter().any(|m| ["a/emb", "a/rank", "a/jev", "a/film"].contains(&m["id"].as_str().unwrap())));
+    // An app's key opens the app's gateway, not Pal Engine's.
+    assert_eq!(hub.client.get(format!("{url}/v1/models")).bearer_auth(KEY).send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn a_picture_that_was_made_is_not_bought_again_when_its_download_fails() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("b", "custom", base, &[("far", "images")]));
+        c.aliases.push(alias("draw", &["b/far", "a/img"]));
+    })
+    .await;
+    assert_eq!(hub.ask("/v1/images/generations", json!({"model": "draw", "prompt": "x"})).await.0, 502);
+    assert_eq!(hub.seen.models(), ["far"]);
+    assert_eq!(hub.rows()[0].cost_nano, None, "it may have been billed, so its cost is unknown, not 0");
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_count_tokens_still_gets_the_messages() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("mine", "custom", base, &[("own", "chat")]));
+        c.providers.push(provider("claude", "anthropic", base, &[("opus", "chat")]));
+        c.aliases.push(alias("code", &["mine/own", "claude/opus"]));
+    })
+    .await;
+    assert_eq!(hub.ask("/v1/messages/count_tokens", json!({"model": "code", "messages": []})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["own", "opus"]);
+    assert_eq!(hub.ask("/v1/messages", json!({"model": "code", "messages": []})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["own"]);
+    assert!(hub.state.health.list().is_empty());
+}
+
+#[tokio::test]
+async fn an_app_without_vision_sends_no_pictures() {
+    let hub = start(|c, _| c.apps.push(AppEntry { services: Some(vec!["chat".into()]), ..app("chats", "omni-chats") })).await;
+    let ask = |content: Value| hub.ask_as("omni-chats", "/v1/chat/completions", json!({"model": "a/eye", "messages": [{"role": "user", "content": content}]}));
+    assert_eq!(ask(json!("hi")).await.0, 200);
+    assert_eq!(ask(json!([{"type": "image_url", "image_url": {"url": "data:,"}}])).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_request_goes_on_in_the_order_it_was_written() {
+    let hub = start(|_, _| {}).await;
+    let raw = r#"{"model":"a/ok","messages":[],"response_format":{"schema":{"zeta":1,"alpha":2,"mid":3}}}"#;
+    hub.client.post(format!("{}/v1/chat/completions", hub.url)).bearer_auth(KEY).body(raw).send().await.unwrap();
+    assert!(String::from_utf8_lossy(&hub.seen.last().2).contains(r#"{"zeta":1,"alpha":2,"mid":3}"#));
+}
+
+#[tokio::test]
+async fn a_video_is_asked_for_only_where_its_provider_lives_now() {
+    let hub = start(|_, _| {}).await;
+    let (_, _, job) = hub.ask("/v1/videos", json!({"model": "a/film", "prompt": "x"})).await;
+    let elsewhere = Seen::default();
+    let moved = serve(Router::new().fallback(any(fake)).with_state(elsewhere.clone())).await;
+    hub.state.store.update(|c| { c.providers[0].base_url = format!("{moved}/v1"); Ok(()) }).unwrap();
+    let before = hub.seen.0.lock().unwrap().len();
+    let status = hub.client.get(format!("{}/v1/videos/{}", hub.url, job["id"].as_str().unwrap())).bearer_auth(KEY).send().await.unwrap();
+    assert_eq!(status.status(), 200);
+    assert_eq!((hub.seen.0.lock().unwrap().len(), elsewhere.0.lock().unwrap().len()), (before, 1));
+}
+
+#[tokio::test]
+async fn the_asked_audio_format_comes_back_or_an_error_does() {
+    let hub = start(|c, base| c.providers.push(provider("v", "openai", base, &[("say", "tts")]))).await;
+    let body = |format: &str| json!({"model": "v/say", "input": "x", "voice": "nova", "response_format": format, "instructions": "softly"});
+    let (status, headers, _) = hub.ask("/v1/audio/speech", body("pcm")).await;
+    assert_eq!((status, headers["content-type"].to_str().unwrap()), (200, "audio/pcm"));
+    let sent: Value = serde_json::from_slice(&hub.seen.last().2).unwrap();
+    assert_eq!((&sent["response_format"], &sent["instructions"]), (&json!("pcm"), &json!("softly")));
+    assert_eq!(hub.ask("/v1/audio/speech", body("midi")).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_program_asks_for_a_key_without_one_and_a_web_page_cannot() {
+    let hub = start(|_, _| {}).await;
+    let url = format!("{}/connect", hub.url);
+    let get = |url: String| async { hub.client.get(url).send().await.unwrap().json::<Value>().await.unwrap() };
+    assert_eq!(get(url.clone()).await["app"], "Omni AI Hub");
+    let body = json!({"id": "pal-engine", "name": "Something else"});
+    let page = hub.client.post(&url).header("Origin", "https://evil.example").json(&body).send().await.unwrap();
+    assert_eq!(page.status(), 403);
+    assert_eq!(hub.ask_as("", "/connect", json!({"id": "Pal Engine", "name": "x"})).await.2["error"]["code"], "invalid_id");
+    assert!(hub.state.requests.waiting().is_empty());
+
+    let (status, _, made) = hub.ask_as("", "/connect", body).await;
+    assert_eq!((status, &made["expires_in"]), (202, &json!(300)));
+    let waiting = hub.state.requests.waiting();
+    // A known program has our name for it, whatever it calls itself.
+    assert_eq!((waiting.len(), waiting[0].name.as_str()), (1, "Pal Engine"));
+    let mine = format!("{url}/{}", made["request"].as_str().unwrap());
+    assert_eq!(get(mine.clone()).await, json!({"status": "waiting"}));
+    hub.state.requests.allow(waiting[0].id, "pal-engine".into(), KEY.into());
+    assert_eq!(get(mine.clone()).await["api_key"], KEY);
+    assert_eq!(get(mine).await, json!({"status": "expired"}));
+
+    // Everything else still needs a key.
+    for path in ["/v1/models", "/health", "/connected", "/connect/../v1/models"] {
+        assert_eq!(hub.client.get(format!("{}{path}", hub.url)).send().await.unwrap().status(), 401, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn under_pal_engine_nobody_can_ask_to_connect() {
+    let hub = start(|_, _| {}).await;
+    let state = AppState::new(hub.state.store.clone(), None, "t".repeat(40), true).unwrap();
+    let url = format!("{}/connect", serve(router(state.clone())).await);
+    assert_eq!(hub.client.get(&url).send().await.unwrap().status(), 401);
+    assert_eq!(hub.client.get(&url).bearer_auth("t".repeat(40)).send().await.unwrap().status(), 404);
+}

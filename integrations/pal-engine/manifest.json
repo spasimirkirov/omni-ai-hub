@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "plugin_name": "LM API Manager",
+  "plugin_type": "llm_plugin",
+  "version": "0.6.0",
+  "executable": "OmniAiHub.exe",
+  "transport": {
+    "kind": "http",
+    "protocol": "openai"
+  },
+  "capabilities": {
+    "persistent_worker": true,
+    "services": [
+      "chat",
+      "vision",
+      "tts",
+      "images",
+      "stt"
+    ]
+  },
+  "commands": {
+    "serve": "--serve --parent-pid {parent_pid}",
+    "open_settings": "--settings"
+  },
+  "author": "spasimirkirov",
+  "update": {
+    "github": "spasimirkirov/lm-api-manager"
+  }
+}

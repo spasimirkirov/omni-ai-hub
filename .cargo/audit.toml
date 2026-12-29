@@ -1,0 +1,5 @@
+# Settings of `cargo audit` (the Audit job of the Tests workflow and the Release workflow).
+# An ignored advisory needs its reason here, and when it can go.
+
+[advisories]
+ignore = []

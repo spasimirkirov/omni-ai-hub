@@ -1,0 +1,862 @@
+//! The app: its window, its tray icon and the gateway that runs inside it. The commands here are
+//! the only way the page reaches the setup. A provider's key goes in, but none ever comes back to
+//! the page: only its last four characters.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::http::{header, Method, Request};
+use base64::Engine;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::oneshot;
+use tower::ServiceExt;
+
+use crate::connect::Asking;
+use crate::config::{
+    key_hint, new_app_key, sha256_hex, unique_id, validate_alias, validate_provider, Alias, AppEntry, ModelEntry, Provider,
+    DEFAULT_PORT, MAX_KEY_CHARS, SERVICES,
+};
+use crate::presets::{preset_for, CUSTOM, PRESETS};
+use crate::programs::{ProgramView, Starter};
+use crate::routing::Trouble;
+use crate::server::{router, AppState, Shared, Unknown};
+use crate::store::Store;
+use crate::upstream::{check_key, list_models, OfferedModel};
+use crate::usage::{Filter, Report, Row, Usage};
+use crate::{info, warn};
+
+#[derive(Default)]
+struct Gateway {
+    port: u16,
+    stop: Option<oneshot::Sender<()>>,
+    problem: Option<String>,
+}
+
+pub struct Hub {
+    store: Arc<Store>,
+    usage: Arc<Usage>,
+    state: Shared,
+    gateway: Mutex<Gateway>,
+    /// Closing the window leaves the app in the tray. Not when Pal Engine opened it: it must be
+    /// able to replace the program.
+    stays: AtomicBool,
+    playing: Mutex<HashMap<u32, oneshot::Sender<()>>>,
+    /// Tell other programs where to find this one (hub.json). Not when it is Pal Engine's own copy.
+    announces: bool,
+    /// The window was shown once: from then on its size is the user's.
+    shown: AtomicBool,
+}
+
+type Answer<T> = Result<T, String>;
+
+#[derive(Serialize)]
+struct ProviderView {
+    #[serde(flatten)]
+    provider: Provider,
+    has_key: bool,
+    key_hint: String,
+    /// Its key is still waiting to be copied from the older version.
+    key_missing: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ProviderDraft {
+    id: Option<String>,
+    name: String,
+    preset: String,
+    base_url: String,
+    #[serde(default)]
+    models: Vec<ModelEntry>,
+    #[serde(default)]
+    allow_key_over_http: bool,
+}
+
+/// What happens to the key: kept as saved, replaced by a new one, or removed.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum KeyChange {
+    Keep,
+    Replace { key: String },
+    Remove,
+}
+
+#[derive(Serialize)]
+struct Everything {
+    version: &'static str,
+    services: &'static [&'static str],
+    providers: Vec<ProviderView>,
+    aliases: Vec<Alias>,
+    apps: Vec<AppEntry>,
+    port: u16,
+    theme: String,
+    welcomed: bool,
+    running: bool,
+    gateway_problem: Option<String>,
+    /// The setup file could not be read, or keys cannot be saved here.
+    problems: Vec<String>,
+    config_path: String,
+    unknown: Vec<Unknown>,
+    /// Programs that wait for an answer.
+    asking: Vec<Asking>,
+    troubles: Vec<Trouble>,
+    autostart: bool,
+    stays: bool,
+    update_prices: bool,
+    /// When the prices were last checked; none while the built-in ones are used.
+    prices_checked: Option<i64>,
+}
+
+fn clean_key(raw: &str) -> Answer<String> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err("The key is empty".into());
+    }
+    if key.chars().count() > MAX_KEY_CHARS {
+        return Err("The key is too long".into());
+    }
+    if key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The key contains spaces or line breaks: paste only the key".into());
+    }
+    Ok(key.to_string())
+}
+
+fn app_vault_id(id: &str) -> String {
+    format!("app:{id}")
+}
+
+impl Hub {
+    fn view(&self, provider: &Provider, pending: &[String]) -> ProviderView {
+        let key = self.store.key(&provider.id);
+        ProviderView {
+            has_key: !key.is_empty(),
+            key_hint: key_hint(&key),
+            key_missing: key.is_empty() && pending.contains(&provider.id),
+            provider: provider.clone(),
+        }
+    }
+
+    fn provider_from(&self, draft: &ProviderDraft) -> Answer<Provider> {
+        let config = self.store.config();
+        let id = match draft.id.as_deref().filter(|id| config.provider(id).is_some()) {
+            Some(id) => id.to_string(),
+            None => {
+                // Not the first part of a name of the user's own either ("openai/gpt-4o"): the name would stop working.
+                let names = config.aliases.iter().filter_map(|a| a.name.split_once('/')).map(|(first, _)| first.to_string());
+                unique_id(&draft.name, &config.providers.iter().map(|p| p.id.clone()).chain(names).collect::<Vec<_>>())
+            }
+        };
+        validate_provider(Provider {
+            legacy_all_chat: draft.models.is_empty() && config.provider(&id).is_some_and(|p| p.legacy_all_chat),
+            id,
+            name: draft.name.clone(),
+            base_url: draft.base_url.clone(),
+            kind: "llm".into(),
+            preset: draft.preset.clone(),
+            models: draft.models.clone(),
+            allow_key_over_http: draft.allow_key_over_http,
+        })
+    }
+
+    /// The key a draft would use: the new one, the saved one, or none.
+    fn draft_key(&self, provider: &Provider, change: &KeyChange) -> Answer<String> {
+        let key = match change {
+            KeyChange::Replace { key } => clean_key(key)?,
+            KeyChange::Keep => self.store.key(&provider.id),
+            KeyChange::Remove => String::new(),
+        };
+        if !key.is_empty() && provider.is_http_remote() && !provider.allow_key_over_http {
+            return Err("This address uses plain http to another computer. Tick \"Send the key over my home network\", use https, or remove the key.".into());
+        }
+        if key.is_empty() && !provider.key_optional() {
+            return Err(format!("{} needs an API key.", provider.name));
+        }
+        Ok(key)
+    }
+
+    fn save_provider(&self, provider: Provider, key: &KeyChange, new_key: &str) -> Answer<ProviderView> {
+        // The key first: saving reads the keys again. When the setup is not saved, the old key comes back.
+        let before = self.store.vault().get(&provider.id);
+        match key {
+            KeyChange::Replace { .. } => self.store.vault().set(&provider.id, new_key)?,
+            KeyChange::Remove => self.store.vault().delete(&provider.id),
+            KeyChange::Keep => {}
+        }
+        self.store.update(|config| {
+            if !matches!(key, KeyChange::Keep) {
+                config.pending_keys.retain(|id| id != &provider.id);
+            }
+            match config.providers.iter_mut().find(|p| p.id == provider.id) {
+                Some(slot) => *slot = provider.clone(),
+                None => config.providers.push(provider.clone()),
+            }
+            Ok(())
+        })
+        .inspect_err(|_| {
+            if !matches!(key, KeyChange::Keep) {
+                self.put_back(&provider.id, before);
+            }
+        })?;
+        Ok(self.view(&provider, &[]))
+    }
+
+    fn put_back(&self, id: &str, key: Option<String>) {
+        match key {
+            Some(key) => drop(self.store.vault().set(id, &key)),
+            None => self.store.vault().delete(id),
+        }
+    }
+
+    async fn offered(&self, provider: &Provider, key: &str) -> Answer<Vec<OfferedModel>> {
+        check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
+        list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
+    }
+
+    /// A new app with its own key. The key is kept in the system's key store, so it can be copied later.
+    fn add_app(&self, mut app: AppEntry) -> Answer<AppEntry> {
+        let key = new_app_key();
+        self.store.update(|config| {
+            let mut taken: Vec<String> = config.apps.iter().map(|a| a.id.clone()).collect();
+            taken.push("playground".into());
+            // The statistics of the integration in Pal Engine have this name: only Pal Engine goes on with it.
+            if app.program.as_deref() != Some("pal-engine") {
+                taken.push("pal-engine".into());
+            }
+            app.id = unique_id(&app.name, &taken);
+            app.key_sha256 = sha256_hex(&key);
+            self.store.vault().set(&app_vault_id(&app.id), &key)?;
+            config.apps.push(app.clone());
+            Ok(app)
+        })
+    }
+
+    /// A new key for an app; the old one stops working.
+    fn renew_key(&self, id: &str) -> Answer<String> {
+        let key = new_app_key();
+        let before = self.store.vault().get(&app_vault_id(id));
+        self.store.update(|config| {
+            let app = config.apps.iter_mut().find(|a| a.id == id).ok_or("This app was deleted")?;
+            self.store.vault().set(&app_vault_id(id), &key)?;
+            app.key_sha256 = sha256_hex(&key);
+            Ok(())
+        })
+        .inspect_err(|_| self.put_back(&app_vault_id(id), before))?;
+        Ok(key)
+    }
+
+    /// The app of a program the user said yes to, and its key. One that was connected before keeps
+    /// what it may use.
+    fn connect(&self, asking: &Asking) -> Answer<(String, String)> {
+        let known = self.store.config().apps.iter().find(|a| a.program.as_ref() == Some(&asking.program)).map(|a| a.id.clone());
+        let Some(id) = known else {
+            let app = AppEntry { name: asking.name.clone(), enabled: true, program: Some(asking.program.clone()), ..Default::default() };
+            let id = self.add_app(app)?.id;
+            let key = self.store.vault().get(&app_vault_id(&id)).ok_or("The key could not be saved")?;
+            return Ok((id, key));
+        };
+        let key = self.renew_key(&id)?;
+        self.store.update(|config| {
+            config.apps.iter_mut().filter(|a| a.id == id).for_each(|a| a.enabled = true);
+            Ok(())
+        })?;
+        Ok((id, key))
+    }
+
+    /// Where other programs find this one and its port, also while it is closed (docs/connect.md).
+    fn announce(&self, port: u16) {
+        // An AppImage runs from a folder that is gone once it ends.
+        let file = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok());
+        let (true, Some(file)) = (self.announces, file) else { return };
+        let about = json!({"app": "Omni AI Hub", "version": env!("CARGO_PKG_VERSION"), "connect": crate::connect::PROTOCOL, "port": port, "exe": file});
+        if let Err(error) = std::fs::write(self.store.path().with_file_name("hub.json"), format!("{about:#}")) {
+            warn!("Other programs will not find this one: {}", error.kind());
+        }
+    }
+
+    async fn listen(&self, port: u16) -> Answer<()> {
+        let bound = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                format!("Port {port} is used by another program. Close it, or choose another port.")
+            } else {
+                format!("Port {port} cannot be used: {e}")
+            }
+        });
+        let mut gateway = self.gateway.lock().unwrap();
+        let listener = match bound {
+            Ok(listener) => listener,
+            Err(problem) => {
+                if gateway.stop.is_none() {
+                    gateway.problem = Some(problem.clone());
+                }
+                return Err(problem);
+            }
+        };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let app = router(self.state.clone());
+        tauri::async_runtime::spawn(async move {
+            let stopped = async { drop(stopped.await) };
+            if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(stopped).await {
+                warn!("Server stopped: {}", error.kind());
+            }
+        });
+        info!("Listening on 127.0.0.1:{port}");
+        // The old one, if any, ends once its requests are done.
+        *gateway = Gateway { port, stop: Some(stop), problem: None };
+        self.announce(port);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn catalog() -> Value {
+    json!({ "presets": PRESETS.iter().chain(std::iter::once(&CUSTOM)).collect::<Vec<_>>(), "default_port": DEFAULT_PORT })
+}
+
+#[tauri::command(async)]
+fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
+    let config = hub.store.config();
+    let gateway = hub.gateway.lock().unwrap();
+    Everything {
+        version: env!("CARGO_PKG_VERSION"),
+        services: &SERVICES,
+        providers: config.providers.iter().map(|p| hub.view(p, &config.pending_keys)).collect(),
+        aliases: config.aliases.clone(),
+        apps: config.apps.clone(),
+        port: if gateway.stop.is_some() { gateway.port } else { config.settings.port },
+        theme: config.settings.theme.clone(),
+        welcomed: config.settings.welcomed,
+        running: gateway.stop.is_some(),
+        gateway_problem: gateway.problem.clone(),
+        problems: hub.store.problem().into_iter().chain(hub.store.vault().problem()).collect(),
+        config_path: hub.store.path().display().to_string(),
+        unknown: hub.state.unknown(),
+        asking: hub.state.requests.waiting(),
+        troubles: hub.state.health.list(),
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        stays: hub.stays.load(Ordering::Relaxed),
+        update_prices: config.settings.update_prices,
+        prices_checked: crate::catalog::checked(),
+    }
+}
+
+#[tauri::command(async)]
+fn save_provider(hub: State<'_, Hub>, draft: ProviderDraft, key: KeyChange) -> Answer<ProviderView> {
+    let provider = hub.provider_from(&draft)?;
+    let new_key = hub.draft_key(&provider, &key)?;
+    hub.save_provider(provider, &key, &new_key)
+}
+
+#[tauri::command(async)]
+fn delete_provider(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    hub.store.update(|config| {
+        config.providers.retain(|p| p.id != id);
+        config.pending_keys.retain(|p| p != &id);
+        Ok(())
+    })?;
+    hub.store.vault().delete(&id);
+    Ok(())
+}
+
+/// What the provider offers, for the model table (also the connection test).
+#[tauri::command]
+async fn fetch_models(hub: State<'_, Hub>, draft: ProviderDraft, key: KeyChange) -> Answer<Vec<OfferedModel>> {
+    let provider = hub.provider_from(&draft)?;
+    let key = hub.draft_key(&provider, &key)?;
+    hub.offered(&provider, &key).await
+}
+
+/// Adds a known provider in one step: checks the key, turns on a few good models, saves.
+#[tauri::command]
+async fn quick_add(hub: State<'_, Hub>, preset: String, key: String) -> Answer<ProviderView> {
+    let preset = preset_for(&preset).filter(|p| !p.base_url.is_empty()).ok_or("Unknown provider")?;
+    let mut draft = ProviderDraft {
+        id: None,
+        name: preset.name.into(),
+        preset: preset.id.into(),
+        base_url: preset.base_url.into(),
+        models: vec![],
+        allow_key_over_http: false,
+    };
+    let change = if key.trim().is_empty() { KeyChange::Keep } else { KeyChange::Replace { key } };
+    let provider = hub.provider_from(&draft)?;
+    let key = hub.draft_key(&provider, &change)?;
+    let offered = hub.offered(&provider, &key).await?;
+    if offered.is_empty() {
+        return Err(format!("{} has no models yet. Add one there first.", preset.name));
+    }
+    let on = offered.into_iter().filter(|m| m.recommended);
+    draft.models = on.map(|m| ModelEntry { id: m.id, services: m.services, ..Default::default() }).collect();
+    hub.save_provider(hub.provider_from(&draft)?, &change, &key)
+}
+
+#[derive(Serialize)]
+struct Found {
+    preset: &'static str,
+    name: &'static str,
+    models: usize,
+}
+
+/// Ollama and LM Studio running on this computer.
+#[tauri::command]
+async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
+    let config = hub.store.config();
+    let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
+        let client = hub.state.client.clone();
+        async move {
+            let provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
+            let models = tokio::time::timeout(Duration::from_millis(2500), list_models(&client, &provider, "")).await.ok()?.ok()?;
+            Some(Found { preset: preset.id, name: preset.name, models: models.len() })
+        }
+    });
+    Ok(futures_util::future::join_all(looking).await.into_iter().flatten().collect())
+}
+
+#[tauri::command(async)]
+fn save_alias(hub: State<'_, Hub>, old_name: Option<String>, alias: Alias) -> Answer<()> {
+    let name = hub.store.update(|config| {
+        let alias = validate_alias(alias, &config.providers)?;
+        if old_name.as_deref() != Some(&alias.name) && config.alias(&alias.name).is_some() {
+            return Err(format!("There is already a name \"{}\"", alias.name));
+        }
+        let name = alias.name.clone();
+        match config.aliases.iter_mut().find(|a| Some(&a.name) == old_name.as_ref()) {
+            Some(slot) => *slot = alias,
+            None => config.aliases.push(alias),
+        }
+        Ok(name)
+    })?;
+    hub.state.forget_unknown(&name);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn delete_alias(hub: State<'_, Hub>, name: String) -> Answer<()> {
+    hub.store.update(|config| {
+        config.aliases.retain(|a| a.name != name);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn forget_unknown(hub: State<'_, Hub>, model: String) {
+    hub.state.forget_unknown(&model);
+}
+
+fn clean_app(mut app: AppEntry) -> Answer<AppEntry> {
+    app.name = app.name.trim().chars().take(60).collect();
+    if app.name.is_empty() {
+        return Err("The app needs a name".into());
+    }
+    if let Some(services) = &mut app.services {
+        services.retain(|s| SERVICES.contains(&s.as_str()));
+    }
+    Ok(app)
+}
+
+/// Saves an app; one without an id is new and gets a key.
+#[tauri::command(async)]
+fn save_app(hub: State<'_, Hub>, app: AppEntry) -> Answer<AppEntry> {
+    let app = clean_app(app)?;
+    if app.id.is_empty() {
+        return hub.add_app(app);
+    }
+    hub.store.update(|config| {
+        let slot = config.apps.iter_mut().find(|a| a.id == app.id).ok_or("This app was deleted")?;
+        *slot = AppEntry { key_sha256: slot.key_sha256.clone(), program: slot.program.clone(), ..app };
+        Ok(slot.clone())
+    })
+}
+
+#[tauri::command(async)]
+fn delete_app(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    hub.store.update(|config| {
+        config.apps.retain(|a| a.id != id);
+        Ok(())
+    })?;
+    hub.store.vault().delete(&app_vault_id(&id));
+    Ok(())
+}
+
+/// The key an app uses with this gateway. It opens nothing but the gateway on this computer.
+#[tauri::command(async)]
+fn app_key(hub: State<'_, Hub>, id: String) -> Answer<String> {
+    hub.store.vault().get(&app_vault_id(&id)).ok_or_else(|| "The key is not in the key store any more. Make a new one.".into())
+}
+
+#[tauri::command(async)]
+fn new_key(hub: State<'_, Hub>, id: String) -> Answer<String> {
+    hub.renew_key(&id)
+}
+
+/// The user's answer to a program that asked to connect.
+#[tauri::command(async)]
+fn answer_program(hub: State<'_, Hub>, id: u64, allow: bool) -> Answer<()> {
+    let requests = &hub.state.requests;
+    if !allow {
+        requests.deny(id);
+        return Ok(());
+    }
+    let asking = requests.waiting().into_iter().find(|a| a.id == id).ok_or("The program stopped waiting. Press Connect in it again.")?;
+    let (app, key) = hub.connect(&asking)?;
+    requests.allow(id, app, key);
+    Ok(())
+}
+
+/// The programs that can connect by themselves, and which are on this computer.
+#[tauri::command(async)]
+fn programs() -> Vec<ProgramView> {
+    crate::programs::list()
+}
+
+#[tauri::command(async)]
+fn open_program(app: AppHandle, id: String) -> Answer<()> {
+    let starter = crate::programs::known(&id).and_then(|p| p.starter()).ok_or("This program was not found")?;
+    match starter {
+        Starter::Address(url) => app.opener().open_url(url, None::<&str>),
+        Starter::File(file) => app.opener().open_path(file.display().to_string(), None::<&str>),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Moves the gateway to another port, or starts it again. The old port works until the new one does.
+#[tauri::command]
+async fn set_port(hub: State<'_, Hub>, port: u16) -> Answer<()> {
+    if port < 1024 {
+        return Err("Choose a port from 1024 to 65535".into());
+    }
+    let same = {
+        let gateway = hub.gateway.lock().unwrap();
+        gateway.stop.is_some() && gateway.port == port
+    };
+    if !same {
+        hub.listen(port).await?;
+    }
+    hub.store.update(|config| {
+        config.settings.port = port;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+async fn free_port(hub: State<'_, Hub>) -> Answer<u16> {
+    let from = hub.store.config().settings.port;
+    for port in (from.saturating_add(1)..=from.saturating_add(200)).filter(|p| *p >= 1024) {
+        if tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_ok() {
+            return Ok(port);
+        }
+    }
+    Err("No free port was found".into())
+}
+
+#[tauri::command(async)]
+fn save_settings(hub: State<'_, Hub>, theme: Option<String>, welcomed: Option<bool>, update_prices: Option<bool>) -> Answer<()> {
+    hub.store.update(|config| {
+        if let Some(theme) = theme.filter(|t| ["system", "light", "dark"].contains(&t.as_str())) {
+            config.settings.theme = theme;
+        }
+        config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
+        config.settings.update_prices = update_prices.unwrap_or(config.settings.update_prices);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+async fn update_prices(hub: State<'_, Hub>) -> Answer<()> {
+    crate::prices::update(&hub.store).await.map_err(|e| format!("The prices were not updated: {e}"))
+}
+
+#[tauri::command(async)]
+fn set_autostart(app: AppHandle, on: bool) -> Answer<()> {
+    let launch = app.autolaunch();
+    if on { launch.enable() } else { launch.disable() }.map_err(|e| format!("Could not change it: {e}"))
+}
+
+#[tauri::command(async)]
+fn usage_report(hub: State<'_, Hub>, filter: Filter) -> Answer<Report> {
+    hub.usage.report(&filter)
+}
+
+#[tauri::command(async)]
+fn usage_recent(hub: State<'_, Hub>, limit: u32) -> Answer<Vec<Row>> {
+    hub.usage.recent(limit.min(500))
+}
+
+#[tauri::command(async)]
+fn usage_clear(hub: State<'_, Hub>) -> Answer<()> {
+    hub.usage.flush();
+    hub.usage.clear()
+}
+
+/// Saves the statistics in Downloads and shows the file.
+#[tauri::command(async)]
+fn usage_csv(app: AppHandle, hub: State<'_, Hub>) -> Answer<String> {
+    let csv = hub.usage.csv()?;
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let name = |n: u32| if n == 0 { "omni-ai-hub-usage.csv".into() } else { format!("omni-ai-hub-usage-{n}.csv") };
+    let path = (0..1000).map(|n| dir.join(name(n))).find(|p| !p.exists()).ok_or("Too many exports in Downloads")?;
+    std::fs::write(&path, csv).map_err(|e| format!("Could not save the file: {e}"))?;
+    let _ = app.opener().reveal_item_in_dir(&path);
+    Ok(path.display().to_string())
+}
+
+#[derive(Deserialize)]
+pub struct Play {
+    id: u32,
+    /// Under /v1
+    path: String,
+    #[serde(default)]
+    json: Option<Value>,
+    /// A recording
+    #[serde(default)]
+    audio: Option<String>,
+    #[serde(default)]
+    content_type: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Played {
+    Start { status: u16, content_type: String, model: String, attempts: u32 },
+    Text { text: String },
+    Data { base64: String },
+    End { row: Option<Box<Row>> },
+}
+
+/// One request of the Playground, through the same gateway every app uses, without leaving the program.
+#[tauri::command]
+async fn play(hub: State<'_, Hub>, request: Play, events: Channel<Played>) -> Answer<()> {
+    if !request.path.starts_with('/') || request.path.contains("..") {
+        return Err("Wrong address".into());
+    }
+    let engine = base64::engine::general_purpose::STANDARD;
+    let (method, content_type, body) = match (&request.json, &request.audio) {
+        (Some(json), _) => (Method::POST, "application/json".to_string(), Body::from(json.to_string())),
+        (_, Some(audio)) => (
+            Method::POST,
+            request.content_type.clone().unwrap_or_else(|| "audio/wav".into()),
+            Body::from(engine.decode(audio).map_err(|_| "The recording could not be read")?),
+        ),
+        _ => (Method::GET, "application/json".into(), Body::empty()),
+    };
+    let http = Request::builder()
+        .method(method)
+        .uri(format!("/v1{}", request.path))
+        .header(header::AUTHORIZATION, format!("Bearer {}", hub.state.token()))
+        .header(header::CONTENT_TYPE, content_type)
+        .body(body)
+        .map_err(|e| e.to_string())?;
+    let (stop, mut stopped) = oneshot::channel();
+    hub.playing.lock().unwrap().insert(request.id, stop);
+    let began = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let answered_by = Mutex::new(String::new());
+    let work = async {
+        let Ok(response) = router(hub.state.clone()).oneshot(http).await;
+        let headers = response.headers().clone();
+        let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let kind = text("content-type");
+        *answered_by.lock().unwrap() = text("x-omni-model");
+        let _ = events.send(Played::Start {
+            status: response.status().as_u16(),
+            model: text("x-omni-model"),
+            attempts: text("x-omni-attempts").parse().unwrap_or(0),
+            content_type: kind.clone(),
+        });
+        let is_text = kind.starts_with("text/") || kind.contains("json");
+        let mut body = response.into_body().into_data_stream();
+        let mut waiting: Vec<u8> = Vec::new();
+        while let Some(chunk) = body.next().await {
+            waiting.extend_from_slice(&chunk.map_err(|_| "The answer was cut off")?);
+            if is_text {
+                // A letter may be split between two chunks: its first part waits.
+                let whole = match std::str::from_utf8(&waiting) {
+                    Ok(_) => waiting.len(),
+                    Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                    Err(_) => waiting.len(),
+                };
+                let part: Vec<u8> = waiting.drain(..whole).collect();
+                let _ = events.send(Played::Text { text: String::from_utf8_lossy(&part).into_owned() });
+            }
+        }
+        if !is_text {
+            let _ = events.send(Played::Data { base64: engine.encode(&waiting) });
+        }
+        Ok::<(), String>(())
+    };
+    let result = tokio::select! {
+        result = work => result,
+        _ = &mut stopped => Ok(()),
+    };
+    hub.playing.lock().unwrap().remove(&request.id);
+    let usage = hub.usage.clone();
+    let model = answered_by.into_inner().unwrap();
+    let row = tauri::async_runtime::spawn_blocking(move || {
+        usage.flush();
+        // Two may run side by side, and other programs too: the line of this one.
+        let mine = |r: &Row| r.app == "playground" && r.at >= began && (model.is_empty() || format!("{}/{}", r.provider, r.model) == model);
+        usage.recent(50).ok()?.into_iter().filter(mine).min_by_key(|r| r.at)
+    });
+    let _ = events.send(Played::End { row: row.await.ok().flatten().map(Box::new) });
+    result
+}
+
+#[tauri::command]
+fn play_stop(hub: State<'_, Hub>, id: u32) {
+    hub.playing.lock().unwrap().remove(&id);
+}
+
+/// Opens a provider's key or price page in the browser: https only.
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Answer<()> {
+    if !url.starts_with("https://") || url.contains(char::is_whitespace) {
+        return Err("Only https links open".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    leave(&app);
+}
+
+fn leave(app: &AppHandle) {
+    if let Some(hub) = app.try_state::<Hub>() {
+        hub.usage.flush();
+    }
+    app.exit(0);
+}
+
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if !app.state::<Hub>().shown.swap(true, Ordering::Relaxed) {
+            let _ = window.maximize();
+        }
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Open Omni AI Hub", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Omni AI Hub")
+        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "quit" => leave(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app).map(|_| ())
+}
+
+fn random_token() -> String {
+    new_app_key().replacen("omni-", "playground-", 1)
+}
+
+pub fn run(store: Store, usage: Usage, args: &[String]) {
+    let has = |args: &[String], name: &str| args.iter().any(|a| a == name);
+    let (hidden, from_pal) = (has(args, "--hidden"), has(args, "--settings"));
+    let (store, usage) = (Arc::new(store), Arc::new(usage));
+    let state = AppState::new(store.clone(), Some(usage.clone()), random_token(), false).expect("the token is long enough");
+    let hub = Hub { store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), announces: !from_pal, shown: AtomicBool::new(false) };
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
+            if !has(&args, "--settings") {
+                app.state::<Hub>().stays.store(app.tray_by_id("main").is_some(), Ordering::Relaxed);
+            }
+            if !has(&args, "--hidden") {
+                show(app);
+            }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .manage(hub)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let hub = app.state::<Hub>();
+            let config = hub.store.config();
+            if config.apps.is_empty() && !config.settings.welcomed && hub.store.problem().is_none() {
+                if let Err(problem) = hub.add_app(AppEntry { name: "My apps".into(), enabled: true, ..Default::default() }) {
+                    warn!("{problem}");
+                }
+            }
+            if let Err(problem) = tauri::async_runtime::block_on(hub.listen(config.settings.port)) {
+                warn!("{problem}");
+            }
+            tauri::async_runtime::spawn(crate::prices::keep_fresh(hub.store.clone()));
+            let (state, window) = (hub.state.clone(), handle.clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    state.requests.bell.notified().await;
+                    show(&window);
+                    let _ = window.emit("asking", ());
+                }
+            });
+            if let Err(error) = tray(&handle) {
+                // Without a tray icon a hidden window could not be found again.
+                warn!("No tray icon: {error}");
+                hub.stays.store(false, Ordering::Relaxed);
+            }
+            if !hidden {
+                show(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if window.state::<Hub>().stays.load(Ordering::Relaxed) {
+                    let _ = window.hide();
+                } else {
+                    leave(window.app_handle());
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, detect_local, save_alias, delete_alias,
+            forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, set_autostart,
+            usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
+        ])
+        .build(tauri::generate_context!())
+        .expect("Omni AI Hub could not open its window")
+        .run(|_app, _event| {
+            // A click on the Dock icon while the window is hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show(_app);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_keys_are_trimmed_and_checked() {
+        assert_eq!(clean_key("  sk-abc123  \n").unwrap(), "sk-abc123");
+        assert!(clean_key("").is_err());
+        assert!(clean_key("sk-abc 123").is_err());
+        assert!(clean_key(&"x".repeat(MAX_KEY_CHARS + 1)).is_err());
+    }
+}

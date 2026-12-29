@@ -1,0 +1,247 @@
+import { useMemo, useState } from 'react';
+import * as api from '../api.ts';
+import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
+import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
+import { useHub } from '../state.tsx';
+import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toggle } from '../ui.tsx';
+
+const GROUPS: [Preset['category'], string][] = [
+  ['local', 'On your own computers'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
+];
+
+function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void; onAdded: (p: Provider) => void; onClose: () => void }) {
+  const { presets } = useHub();
+  const [key, setKey] = useState('');
+  const [state, setState] = useState({ busy: false, error: '' });
+  const found = presetForKey(key, presets);
+  const add = async () => {
+    if (!found || state.busy) return;
+    setState({ busy: true, error: '' });
+    try { onAdded(await api.quickAdd(found.id, key)); } catch (e) { setState({ busy: false, error: api.errorText(e) }); }
+  };
+  return (
+    <Modal title="Add a provider" onClose={onClose} wide>
+      <form className="mb-5 flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+        <div className="flex-1">
+          <Field label="Paste an API key" hint={found ? `Recognised: ${found.name}` : key.trim() ? 'Not recognised by its beginning. Choose the provider below.' : 'or choose a provider below'}>
+            {(id) => <Input id={id} type="password" autoFocus value={key} onChange={(e) => setKey(e.target.value)} />}
+          </Field>
+        </div>
+        <Button look="main" type="submit" className="mb-[26px]" busy={state.busy} disabled={!found}>Add {found?.name}</Button>
+      </form>
+      {state.error && <div className="mb-4"><Note tone="bad">{state.error}</Note></div>}
+      {GROUPS.map(([category, title]) => (
+        <div key={category} className="mb-4">
+          <h3 className="mb-2 font-semibold text-muted">{title}</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {presets.filter((p) => p.category === category).map((p) => (
+              <button key={p.id} type="button" onClick={() => onChoose(p)} className="flex items-start gap-3 rounded-lg border border-line p-3 text-left hover:border-accent">
+                <Mark name={p.name} />
+                <span className="min-w-0"><b>{p.name}</b><span className="block text-[13px] text-muted">{p.description}</span></span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </Modal>
+  );
+}
+
+function Manual({ allowed, onAdd, onClose }: { allowed: Service[]; onAdd: (m: ModelEntry) => void; onClose: () => void }) {
+  const [id, setId] = useState('');
+  const [services, setServices] = useState<Service[]>(allowed.slice(0, 1));
+  const [price, setPrice] = useState({ in: '', out: '' });
+  const add = () => {
+    const input = dollarsToMicro(price.in);
+    onAdd({ id: id.trim(), services, manual: true, ...(input !== undefined && { price: { in: input, out: dollarsToMicro(price.out) ?? 0 } }) });
+  };
+  return (
+    <Modal title="Add a model by hand" onClose={onClose}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (id.trim() && services.length) add(); }}>
+        <Field label="Model" hint="Exactly as the provider writes it">{(f) => <Input id={f} autoFocus value={id} onChange={(e) => setId(e.target.value)} />}</Field>
+        <div><p className="mb-1 font-medium">What it does</p><Abilities allowed={allowed} services={services} onChange={setServices} /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Price in" hint="$ per million tokens, optional">{(f) => <Input id={f} inputMode="decimal" value={price.in} onChange={(e) => setPrice({ ...price, in: e.target.value })} />}</Field>
+          <Field label="Price out">{(f) => <Input id={f} inputMode="decimal" value={price.out} onChange={(e) => setPrice({ ...price, out: e.target.value })} />}</Field>
+        </div>
+        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" disabled={!id.trim() || !services.length}>Add</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function Abilities({ allowed, services, onChange }: { allowed: Service[]; services: Service[]; onChange: (s: Service[]) => void }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {allowed.map((s) => (
+        <button key={s} type="button" aria-pressed={services.includes(s)} onClick={() => onChange(toggleService(services, s))}
+          className={cx('rounded px-1.5 py-0.5 text-[12px]', services.includes(s) ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised')}>
+          {SERVICE_LABELS[s]}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+const SHOWN = 100;
+
+function Editor({ provider, preset, onDone }: { provider: Provider | null; preset: Preset; onDone: () => void }) {
+  const { reload } = useHub();
+  const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
+  const [place, setPlace] = useState(splitBaseUrl(provider?.base_url ?? preset.base_url));
+  const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
+  const [key, setKey] = useState('');
+  const [removeKey, setRemoveKey] = useState(false);
+  const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
+  const [offered, setOffered] = useState<OfferedModel[] | null>(null);
+  const [search, setSearch] = useState('');
+  const [kind, setKind] = useState<Service | ''>('');
+  const [dialog, setDialog] = useState<'manual' | 'delete' | null>(null);
+  const [changing, setChanging] = useState('');
+  const [state, setState] = useState<{ busy: '' | 'load' | 'save'; tone: 'good' | 'bad'; text: string }>({ busy: '', tone: 'good', text: '' });
+
+  const allowed = useMemo(() => allowedServices(preset.services), [preset]);
+  const joined = joinBaseUrl(place);
+  const lines = useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]);
+  const shown = lines.filter((l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
+  const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
+
+  const draft = (list = models): ProviderDraft | null => {
+    if (!joined.ok) {
+      setState({ busy: '', tone: 'bad', text: joined.error === 'port' ? 'The port is a number from 1 to 65535' : 'Type the address of the server' });
+      return null;
+    }
+    return { id: provider?.id ?? null, name, preset: preset.id, base_url: joined.url, models: list, allow_key_over_http: allowHttp };
+  };
+  const look = async () => {
+    const d = draft();
+    if (!d) return;
+    setState({ busy: 'load', tone: 'good', text: '' });
+    try {
+      const list = await api.fetchModels(d, change);
+      setOffered(list);
+      const fresh = !provider && !models.length;
+      if (fresh) setModels(list.filter((m) => m.recommended).map((m) => ({ id: m.id, services: m.services })));
+      setState({ busy: '', tone: 'good', text: `It works: ${list.length} models${fresh ? ', a few are on' : ''}.` });
+    } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
+  };
+  const save = async () => {
+    const d = draft();
+    if (!d) return;
+    setState({ busy: 'save', tone: 'good', text: '' });
+    try {
+      await api.saveProvider(d, change);
+      await reload();
+      onDone();
+    } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
+  };
+  const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
+  const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }) });
+  const fixed = preset.category === 'cloud';
+
+  return (
+    <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
+      side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
+      {state.text && <Note tone={state.tone}>{state.text}</Note>}
+      <Card>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+          <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
+            hint={<>{provider?.has_key && !key && (removeKey ? 'The key goes away when you save. ' : `Saved: ${provider.key_hint} `)}
+              {provider?.has_key && preset.key_optional && <Button look="quiet" className="!px-1 !py-0" onClick={() => setRemoveKey(!removeKey)}>{removeKey ? 'Keep it' : 'Remove it'}</Button>}
+              {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</>}>
+            {(id) => <Input id={id} type="password" value={key} placeholder={provider?.has_key ? 'Paste to replace' : ''} onChange={(e) => setKey(e.target.value)} />}
+          </Field>
+        </div>
+        <details className="mt-3" open={!fixed}>
+          <summary className="cursor-pointer text-muted">Address</summary>
+          <div className="mt-2 grid grid-cols-[1fr_110px_160px] gap-3">
+            <Field label="Address" hint={preset.address_hint && `Such as ${preset.address_hint}`}>{(id) => (
+              <Input id={id} value={place.address} onChange={(e) => setPlace({ ...place, address: e.target.value })}
+                onBlur={() => { if (/:\d+|\/\/[^/]+\/./.test(place.address)) { const s = splitBaseUrl(place.address.includes('://') ? place.address : `http://${place.address}`); if (s.address) setPlace({ address: s.address, port: s.port || place.port, path: s.path || place.path }); } }} />
+            )}</Field>
+            <Field label="Port">{(id) => <Input id={id} inputMode="numeric" value={place.port} onChange={(e) => setPlace({ ...place, port: e.target.value })} />}</Field>
+            <Field label="Path">{(id) => <Input id={id} value={place.path} onChange={(e) => setPlace({ ...place, path: e.target.value })} />}</Field>
+          </div>
+        </details>
+        {joined.ok && isHttpRemote(joined.url) && (
+          <div className="mt-3 flex items-center gap-3">
+            <Toggle label="Send the key over my home network" on={allowHttp} onChange={setAllowHttp} />
+            <span>Send the key over my home network <span className="text-muted">(this address is not encrypted)</span></span>
+          </div>
+        )}
+      </Card>
+      <Card title={`Models (${models.length} on)`} side={<>
+        <Button onClick={() => setDialog('manual')}>Add by hand</Button>
+        <Button look={offered ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered ? 'Load again' : 'Test and load models'}</Button>
+      </>}>
+        {lines.length > 0 && (
+          <div className="mb-2 flex gap-2">
+            <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Select aria-label="Kind" className="!w-44" value={kind} onChange={(e) => setKind(e.target.value as Service | '')}>
+              <option value="">Every kind</option>{allowed.map((s) => <option key={s} value={s}>{SERVICE_LABELS[s]}</option>)}
+            </Select>
+          </div>
+        )}
+        {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those your programs may use.</p>}
+        <ul>
+          {shown.slice(0, SHOWN).map((l) => (
+            <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
+              <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
+              <span className="min-w-[200px] flex-1 truncate" title={l.id}>{l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
+                {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
+                {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">not in the list any more</span>}</span>
+              {changing === l.id && l.on
+                ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
+                : <Chips services={l.services} />}
+              {l.on && allowed.length > 1 && <Button look="quiet" className="!px-1.5 !py-0 text-[13px]" aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
+              <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>
+            </li>
+          ))}
+        </ul>
+        {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
+        {lines.length > 0 && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
+      </Card>
+      {provider && <div><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button></div>}
+      {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
+      {dialog === 'delete' && provider && (
+        <Confirm title={`Delete ${provider.name}?`} text="Its key and its model choices are deleted here. Your account with the provider stays." action="Delete"
+          onClose={() => setDialog(null)} onConfirm={async () => { await api.deleteProvider(provider.id); await reload(); onDone(); }} />
+      )}
+    </Screen>
+  );
+}
+
+export default function Providers() {
+  const { all, presets, reload } = useHub();
+  const [choosing, setChoosing] = useState(false);
+  const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
+  const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
+  if (open) return <Editor key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
+  return (
+    <Screen title="Providers" about="Where your models come from: online accounts, and servers on your own computers." side={<Button look="main" onClick={() => setChoosing(true)}>Add a provider</Button>}>
+      {!all.providers.length && <Note>Nothing here yet. Add your first provider.</Note>}
+      <div className="grid grid-cols-2 gap-3">
+        {all.providers.map((p) => {
+          const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
+          const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
+          return (
+            <button key={p.id} type="button" onClick={() => setOpen({ provider: p, preset: presetOf(p.preset) })} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
+              <Mark name={p.name} />
+              <span className="min-w-0 flex-1">
+                <b>{p.name}</b> <span className="text-muted">· {p.models.length} on</span>
+                <span className="block truncate text-[13px] text-muted">{p.base_url}{p.key_hint && ` · ${p.key_hint}`}</span>
+                <span className="mt-1 block"><Chips services={kinds} /></span>
+                {p.key_missing && <span className="mt-1 block text-[13px] text-warn">! Paste its key again</span>}
+                {trouble && <span className="mt-1 block text-[13px] text-warn">! {trouble.message}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {choosing && <Choose onClose={() => setChoosing(false)} onChoose={(preset) => { setChoosing(false); setOpen({ provider: null, preset }); }}
+        onAdded={(provider) => { setChoosing(false); void reload(); setOpen({ provider, preset: presetOf(provider.preset) }); }} />}
+    </Screen>
+  );
+}

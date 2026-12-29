@@ -1,0 +1,59 @@
+// No console window: a double-click opens only the app. Pal Engine still reads the server's
+// stdout and stderr through the pipes it passes.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod calls;
+mod catalog;
+mod config;
+mod connect;
+mod elevenlabs;
+mod hub;
+mod lifecycle;
+mod logging;
+mod media;
+mod pal;
+mod presets;
+mod prices;
+mod programs;
+mod relay;
+mod routing;
+mod server;
+mod store;
+mod upstream;
+mod usage;
+mod vault;
+mod video;
+
+#[cfg(test)]
+mod gateway_tests;
+#[cfg(test)]
+mod hub_tests;
+
+use std::io::Write;
+use std::sync::Arc;
+
+fn open() -> (store::Store, usage::Usage) {
+    let home = store::Home::find();
+    let vault = Arc::new(vault::SystemVault::new(home.key_service.clone()));
+    (store::Store::new(vault, home.config_path(), home.old_files.clone()), usage::Usage::new(home.usage_path()))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |name: &str| args.iter().any(|a| a == name);
+    if has("--version") {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{}", env!("CARGO_PKG_VERSION"));
+        let _ = out.flush();
+        return;
+    }
+    if has("--serve") {
+        let code = pal::run(&args, open);
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // The stdin watcher may still be blocked in a read: leave without waiting on it.
+        std::process::exit(code);
+    }
+    let (store, usage) = open();
+    hub::run(store, usage, &args);
+}

@@ -1,0 +1,49 @@
+[package]
+name = "omni-ai-hub"
+version = "0.6.0"
+description = "One local address for all your AI models, with your own API keys"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "omni-ai-hub"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+# Keys keep their order: a model fills in a schema in the order it is written.
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+axum = { version = "0.8", features = ["multipart"] }
+tower = { version = "0.5", features = ["util"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+sha2 = "0.11"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "charset", "http2", "gzip", "json", "query", "multipart"] }
+futures-util = "0.3"
+bytes = "1"
+base64 = "0.22"
+rand = "0.8"
+regex = "1"
+url = "2"
+subtle = "2"
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = "4.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading"] }
+winreg = "0.56"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,112 @@
+name: Release
+
+# Only a pushed tag builds a release: push a tag like v0.6.0 that matches the version of the app.
+# The installers are published together, once all of them are ready.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash # stops at the first command that fails; pwsh reports only the last one
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check the tag matches the app
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit dependencies
+        run: |
+          npm audit --omit=dev --audit-level=moderate
+          cargo audit --file src-tauri/Cargo.lock
+      - name: Tests
+        run: |
+          npm ci
+          npm run ui:build
+          npm test
+          npm run test:release
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --manifest-path src-tauri/Cargo.toml
+          npm run test:contract
+
+  installers:
+    needs: tests
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, bundles: nsis }
+          - { os: ubuntu-24.04, bundles: "appimage,deb" }
+          - { os: macos-latest, bundles: dmg }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npx tauri build --bundles ${{ matrix.bundles }}
+      # Tauri names the files after the app, "Omni AI Hub_0.6.0_x64-setup.exe": awkward in a terminal.
+      - name: Collect the files, with names without spaces
+        run: |
+          mkdir out
+          find src-tauri/target/release/bundle -maxdepth 2 -type f -name 'Omni AI Hub*' | while IFS= read -r file; do
+            name=$(basename "$file")
+            cp "$file" "out/OmniAiHub${name#Omni AI Hub}"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: installers
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          files: files/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
