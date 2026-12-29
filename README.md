@@ -11,8 +11,11 @@ Ollama · LM Studio ────────────────────
 any OpenAI-compatible server ─────────────┘                    └─ your apps
 ```
 
-> **In development: there is no public release yet.** Version 0.6.0 works on Windows when built
-> from source; Linux and macOS are built and tested automatically but not yet used by people.
+**[Download](https://github.com/spasimirkirov/omni-ai-hub/releases/latest)** for Windows (`setup.exe`), macOS on
+Apple Silicon (`.dmg`) or Linux (`.AppImage`, `.deb`).
+
+> **An early version.** It is used on Windows. Linux and macOS are built and tested automatically, but not yet
+> used by people: please [tell us](https://github.com/spasimirkirov/omni-ai-hub/issues) what does not work.
 
 ## Open source, not signed yet
 
