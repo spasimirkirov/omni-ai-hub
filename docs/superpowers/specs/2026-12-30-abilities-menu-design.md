@@ -18,6 +18,10 @@ Usage · Settings. Under each ability, in small text, the model in use. Embeddin
 Three steps from nothing to working: add a provider, its recommended models are on, and every ability that had no
 model gets one. Nobody has to open the ability menus unless they want something else.
 
+- **Try it**: a button in every ability opens the Playground on that ability, with the model in use chosen.
+  The Playground stays one page with a tab for each ability. New in it: a tab for Vision (today a picture is added in
+  Chat) and one for `/generate`, and the microphone for Hearing (today only a file).
+
 ## Rules
 - Adding a provider fills only empty abilities. It never changes a choice.
 - Using a model also turns it on. Turning off the one in use asks which one takes over.
@@ -43,4 +47,4 @@ model gets one. Nobody has to open the ability menus unless they want something 
 The Models page goes away; "Your own names" moves to Settings.
 
 ## Order
-1. The choice per ability and the names behind it. 2. The menus. 3. The short addresses. 4. Basalt's page.
+1. The choice per ability and the names behind it. 2. The menus. 3. The short addresses. 4. The Playground. 5. Basalt's page.
