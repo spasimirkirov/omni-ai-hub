@@ -59,6 +59,13 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
         "/v1/chat/completions" => Json(json!({"ok": true, "model": request["model"]})).into_response(),
         "/v1/images/generations" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
         "/v1/audio/speech" => ([("content-type", "audio/mpeg")], "ID3audio").into_response(),
+        "/api/generation" if request["voice"] == "en_us_gone" => Json(json!({"success": false, "error": "No such voice"})).into_response(),
+        // Each piece of the text comes back as its own base64, with its own padding.
+        "/api/generation" => {
+            use base64::Engine;
+            let audio = base64::engine::general_purpose::STANDARD.encode(format!("[{}]", request["text"].as_str().unwrap()));
+            Json(json!({"success": true, "data": audio})).into_response()
+        }
         "/v1/audio/transcriptions" => Json(json!({"text": " szia, hogy vagy? "})).into_response(),
         path if path.starts_with("/v1/text-to-speech/") => ([("content-type", "audio/mpeg")], "ID3eleven").into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
@@ -70,6 +77,7 @@ async fn start_fake() -> (String, Seen) {
     let app = Router::new()
         .route("/v1/models", get(fake))
         .route("/v1/{*rest}", post(fake))
+        .route("/api/generation", post(fake))
         .with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -268,6 +276,41 @@ async fn pictures_and_speech() {
     assert_eq!(path, "/v1/text-to-speech/v%201");
     assert_eq!(headers.get("xi-api-key").unwrap(), KEY_B);
     assert!(headers.get("authorization").is_none());
+}
+
+#[tokio::test]
+async fn tiktok_voices_speak_long_texts_in_pieces() {
+    let (fake_url, seen) = start_fake().await;
+    let gw = start_gateway(vec![provider("tt", "tiktok", &fake_url, &[("tiktok", &["tts"])])], &[]).await;
+    let say = |text: &str, voice: &str, format: &str| {
+        gw.post("/v1/audio/speech", json!({"model": "tt/tiktok", "input": text, "voice": voice, "response_format": format})).send()
+    };
+
+    let long = "One sentence of a story. ".repeat(30);
+    let answer = say(&long, "en_us_001", "mp3").await.unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.headers().get("content-type").unwrap(), "audio/mpeg");
+    let audio = answer.text().await.unwrap();
+    assert!(seen.count() > 1, "one request holds 300 bytes at most");
+    assert_eq!(audio.replace("][", " ").trim_matches(['[', ']']).trim(), long.trim(), "whole and in order");
+    let (_, headers, body) = seen.last();
+    assert!(headers.get("authorization").is_none());
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["voice"], "en_us_001");
+
+    // It makes mp3 only: a program that wants wav gets that, marked as what it is.
+    assert_eq!(say("hi", "en_us_001", "wav").await.unwrap().headers().get("content-type").unwrap(), "audio/mpeg");
+    assert_eq!(say("hi", "en_us_001", "pcm").await.unwrap().status(), 400);
+    assert_eq!(say("hi", "", "mp3").await.unwrap().status(), 400);
+    let gone: Value = say("hi", "en_us_gone", "mp3").await.unwrap().json().await.unwrap();
+    assert!(gone["error"]["message"].as_str().unwrap().contains("No such voice"), "{gone}");
+
+    let before = seen.count();
+    let voices: Value = gw.get("/v1/audio/voices?model=tt/tiktok").send().await.unwrap().json().await.unwrap();
+    let voices = voices["data"].as_array().unwrap();
+    assert!(voices.iter().any(|v| v["id"] == "en_us_001" && v["language"] == "en-US" && v["gender"] == "female"));
+    let models: Value = gw.get("/v1/models").send().await.unwrap().json().await.unwrap();
+    assert!(models["data"].as_array().unwrap().iter().any(|m| m["id"] == "tt/tiktok"));
+    assert_eq!(seen.count(), before, "lists cost the service nothing");
 }
 
 #[tokio::test]

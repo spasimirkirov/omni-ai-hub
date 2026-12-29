@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use crate::calls::Call;
 use crate::config::Provider;
 use crate::elevenlabs;
+use crate::tiktok;
 use crate::relay::mark;
 use crate::routing::{find, split_model, try_targets, Need, Target};
 use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
@@ -209,6 +210,15 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             }
             return elevenlabs::speech(&state_ref.client, provider, &target.key, &target.model, text, voice, format, speed).await;
         }
+        if provider.adapter() == "tiktok" {
+            if !["mp3", "wav"].contains(&format) {
+                return Err(bad_request("TikTok voices come as mp3.", "invalid_format"));
+            }
+            if voice.is_empty() {
+                return Err(bad_request("TikTok voices need the id of a voice, such as en_us_001.", "invalid_voice"));
+            }
+            return Ok((tiktok::speech(&state_ref.client, provider, text, voice).await?, "audio/mpeg"));
+        }
         let mut upstream = json!({"model": target.model, "input": text, "response_format": format});
         if !voice.is_empty() {
             upstream["voice"] = json!(voice);
@@ -393,6 +403,8 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             Ok(voices) => voices,
             Err(error) => return error_answer(&error),
         }
+    } else if provider.adapter() == "tiktok" {
+        tiktok::voices()
     } else {
         let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
         if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {

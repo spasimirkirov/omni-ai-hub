@@ -28,8 +28,19 @@ A kind of model is offered only where the provider documents it (sources below).
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings; no key | depends on its version |
+| Basalt | `http://localhost:8080/v1` | chat, vision, reasoning; key optional | yes, both formats |
+| TikTok voices | `https://ottsy.weilbyte.dev` | voice (its own API, translated); no key; mp3 only, no speed. **Unofficial:** see below | |
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
+
+**Basalt** ([jesdga95/basalt](https://github.com/jesdga95/basalt), MIT) runs big open models on NVIDIA Blackwell
+cards (RTX 50 series), keeping in the computer's memory what does not fit on the card. It reads its own `.basalt`
+files, not GGUF. Install and start it yourself; the Hub connects to it. Written from its documentation, not yet
+tried with a running Basalt.
+
+**TikTok voices** are not TikTok's own service. The text goes to a public server that somebody runs for free (the
+open TikTok-TTS project), and it can stop at any time. Do not send anything private. The list of voices comes from
+[TikTok-Voice-TTS](https://github.com/mark-rez/TikTok-Voice-TTS) (MIT).
 
 ## Connect with OpenRouter
 

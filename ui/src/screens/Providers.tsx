@@ -9,6 +9,7 @@ import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
+  ['unofficial', 'Free voices, no account, unofficial'],
 ];
 
 const NoKeyYet = ({ onAdded }: { onAdded: (p: Provider) => void }) => (
@@ -148,22 +149,24 @@ function Editor({ provider, preset, onAdded, onDone }:
   };
   const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
   const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }) });
-  const fixed = preset.category === 'cloud';
+  const unofficial = preset.category === 'unofficial';
+  const fixed = preset.category === 'cloud' || unofficial;
 
   return (
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
       side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
+      {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       <Card>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-          <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
+          {!unofficial && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
             hint={<>{provider?.has_key && !key && (removeKey ? 'The key goes away when you save. ' : `Saved: ${provider.key_hint} `)}
               {provider?.has_key && preset.key_optional && <Button look="quiet" className="!px-1 !py-0" onClick={() => setRemoveKey(!removeKey)}>{removeKey ? 'Keep it' : 'Remove it'}</Button>}
               {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</>}>
             {(id) => <Input id={id} type="password" value={key} placeholder={provider?.has_key ? 'Paste to replace' : ''} onChange={(e) => setKey(e.target.value)} />}
-          </Field>
+          </Field>}
         </div>
         <details className="mt-3" open={!fixed}>
           <summary className="cursor-pointer text-muted">Address</summary>

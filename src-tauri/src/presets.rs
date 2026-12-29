@@ -16,7 +16,7 @@ pub struct Preset {
     pub name: &'static str,
     pub base_url: &'static str,
     /// "local" (LM Studio / Ollama, here or in the home network), "cloud" (an account with a key),
-    /// "custom"; "legacy" presets are not in the catalog, only kept for saved connections.
+    /// "custom", "unofficial" (free, no account, run by strangers); "legacy" presets are not in the catalog, only kept for saved connections.
     pub category: &'static str,
     /// Extra request headers some OpenAI-compatible endpoints want (never the key itself).
     #[serde(skip)]
@@ -25,7 +25,7 @@ pub struct Preset {
     #[serde(skip)]
     pub key_header: &'static str,
     pub services: &'static [&'static str],
-    /// "" = OpenAI-compatible; "elevenlabs" = the small TTS adapter; "cohere" = rerank and
+    /// "" = OpenAI-compatible; "elevenlabs" and "tiktok" = small TTS adapters; "cohere" = rerank and
     /// the model list live outside its OpenAI-compatible address.
     #[serde(skip)]
     pub adapter: &'static str,
@@ -53,6 +53,8 @@ pub struct Preset {
     pub pricing_url: &'static str,
     /// How one begins without paying, where the provider's docs promise it; never a price.
     pub free_start: &'static str,
+    /// Shown before one uses it: who gets the text, and that it may stop. Only "unofficial" ones.
+    pub warning: &'static str,
 }
 
 const BASE: Preset = Preset {
@@ -75,6 +77,7 @@ const BASE: Preset = Preset {
     key_url: "",
     pricing_url: "",
     free_start: "",
+    warning: "",
 };
 
 pub const CUSTOM: Preset = Preset {
@@ -296,6 +299,16 @@ pub const PRESETS: &[Preset] = &[
         services: CHAT_EMBED,
         ..BASE
     },
+    Preset {
+        id: "basalt",
+        name: "Basalt",
+        base_url: "http://localhost:8080/v1",
+        category: "local",
+        address_hint: "http://localhost:8080/v1",
+        key_optional: true,
+        description: "A fast engine for big open models on NVIDIA RTX 50 cards. Install and start it yourself; the port is the one in its config file.",
+        ..BASE
+    },
     // The two below are not in the catalog any more ("legacy"): LM Studio and Ollama (Local)
     // take any address. They stay so connections saved with them (0.3.x) still open.
     Preset {
@@ -316,6 +329,19 @@ pub const PRESETS: &[Preset] = &[
         key_optional: true,
         description: "Ollama running on a laptop or a second PC in your home network (OLLAMA_HOST=0.0.0.0 on that computer).",
         services: CHAT_EMBED,
+        ..BASE
+    },
+    Preset {
+        id: "tiktok",
+        name: "TikTok voices",
+        base_url: "https://ottsy.weilbyte.dev",
+        category: "unofficial",
+        services: &["tts"],
+        adapter: "tiktok",
+        key_optional: true,
+        description: "The voices known from TikTok videos, in several languages. Free, no account.",
+        warning: "This is not TikTok's own service. Every text you turn into speech goes to a public server that somebody runs for free (ottsy.weilbyte.dev). It can stop at any time. Do not send anything private.",
+        stream_usage: false,
         ..BASE
     },
     Preset {
@@ -362,11 +388,21 @@ mod tests {
     }
 
     #[test]
-    fn the_local_section_is_lm_studio_and_ollama() {
+    fn the_local_section_is_what_runs_on_your_own_computer() {
         let local: Vec<_> = PRESETS.iter().filter(|p| p.category == "local").map(|p| p.name).collect();
-        assert_eq!(local, ["LM Studio", "Ollama (Local)"]);
+        assert_eq!(local, ["LM Studio", "Ollama (Local)", "Basalt"]);
         // Connections saved with the old "on another computer" presets still find theirs.
         assert!(preset_for("lmstudio-network").is_some() && preset_for("ollama-network").is_some());
+    }
+
+    #[test]
+    fn unofficial_services_say_so_and_take_no_key() {
+        let unofficial: Vec<_> = PRESETS.iter().filter(|p| p.category == "unofficial").collect();
+        assert_eq!(unofficial.iter().map(|p| p.id).collect::<Vec<_>>(), ["tiktok"]);
+        for preset in PRESETS.iter() {
+            assert_eq!(preset.category == "unofficial", !preset.warning.is_empty(), "{}", preset.id);
+        }
+        assert!(unofficial.iter().all(|p| p.key_optional && p.key_url.is_empty() && p.base_url.starts_with("https://")));
     }
 
     #[test]

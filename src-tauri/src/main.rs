@@ -20,6 +20,7 @@ mod routing;
 mod server;
 mod signin;
 mod store;
+mod tiktok;
 mod update;
 mod upstream;
 mod usage;

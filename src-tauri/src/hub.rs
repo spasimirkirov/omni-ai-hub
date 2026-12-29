@@ -439,11 +439,11 @@ struct Found {
     models: usize,
 }
 
-/// Ollama and LM Studio running on this computer.
+/// Ollama and LM Studio running on this computer. Not Basalt: many other servers use its port 8080.
 #[tauri::command]
 async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
     let config = hub.store.config();
-    let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
+    let looking = PRESETS.iter().filter(|p| p.category == "local" && p.id != "basalt" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
         let client = hub.state.client.clone();
         async move {
             let provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
@@ -789,6 +789,16 @@ fn leave(app: &AppHandle) {
 
 fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        // Tests of the window (debug builds only) must not take the screen or the keyboard of
+        // whoever works on this computer: it opens outside every monitor and never takes the focus.
+        if cfg!(debug_assertions) && std::env::var_os("OMNI_HUB_OFFSCREEN").is_some() {
+            let _ = window.set_focusable(false);
+            let _ = window.set_skip_taskbar(true);
+            let _ = window.set_size(tauri::PhysicalSize::new(1920, 1009));
+            let _ = window.set_position(tauri::PhysicalPosition::new(-20000, -20000));
+            let _ = window.show();
+            return;
+        }
         if !app.state::<Hub>().shown.swap(true, Ordering::Relaxed) {
             let _ = window.maximize();
         }

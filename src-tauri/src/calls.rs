@@ -42,8 +42,8 @@ impl Call {
         self.price = match own {
             Some(price) => Some((price, "yours")),
             None if target.model.ends_with(":free") => Some((nothing, "free")),
-            // LM Studio and Ollama run on the user's own computers.
-            None if target.provider.preset().is_some_and(|p| matches!(p.category, "local" | "legacy")) => Some((nothing, "free")),
+            // Local models run on the user's own computers; the unofficial services have no accounts.
+            None if target.provider.preset().is_some_and(|p| matches!(p.category, "local" | "legacy" | "unofficial")) => Some((nothing, "free")),
             None => catalog::price(&target.provider, &target.model).map(|p| (p, "catalog")),
         };
     }

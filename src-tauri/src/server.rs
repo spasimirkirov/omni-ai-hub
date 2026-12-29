@@ -46,7 +46,7 @@ pub const PASS_HEADERS: [&str; 4] = ["content-type", "cache-control", "x-request
 /// The X-Pal-Purpose value to pass on to `provider`, or None: never to a cloud account, and only
 /// a short lowercase word (letters, digits, _ and -), so nothing else can ride along.
 pub fn purpose_for(provider: &Provider, incoming: &HeaderMap) -> Option<HeaderValue> {
-    if provider.preset().map(|p| p.category == "cloud").unwrap_or(false) {
+    if provider.preset().map(|p| matches!(p.category, "cloud" | "unofficial")).unwrap_or(false) {
         return None;
     }
     let value = incoming.get(PURPOSE_HEADER)?.to_str().ok()?.trim();

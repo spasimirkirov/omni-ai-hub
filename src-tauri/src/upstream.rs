@@ -346,8 +346,12 @@ pub fn cohere_root(provider: &Provider) -> &str {
     provider.base_url.trim_end_matches("/compatibility/v1")
 }
 
-/// OpenRouter shows its model list to anyone, so a wrong key must be found another way.
+/// OpenRouter shows its model list to anyone, so a wrong key must be found another way. The TikTok
+/// voices have no list to ask for: one word tells whether the service is still there.
 pub async fn check_key(client: &reqwest::Client, provider: &Provider, key: &str) -> Result<(), UpstreamError> {
+    if provider.adapter() == "tiktok" {
+        return crate::tiktok::speech(client, provider, "Hello", "en_us_001").await.map(drop);
+    }
     if provider.preset != "openrouter" {
         return Ok(());
     }
@@ -366,6 +370,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
     }
     if provider.adapter() == "elevenlabs" {
         return crate::elevenlabs::list_models(client, provider, key).await;
+    }
+    if provider.adapter() == "tiktok" {
+        return Ok(crate::tiktok::models());
     }
     let response = send_retry(
         client.get(models_url(provider)).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30)),
