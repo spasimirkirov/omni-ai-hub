@@ -1,5 +1,5 @@
 //! Which provider and model answer a request: one named directly, or those behind a name of the
-//! user's own (an alias), one after another until one works.
+//! user's own (an alias) or the models chosen for an ability, one after another until one works.
 //!
 //! A model asked for as "<provider>/<model>" is never swapped for another.
 
@@ -12,7 +12,7 @@ use rand::Rng;
 use serde::Serialize;
 
 use crate::calls::Call;
-use crate::config::Provider;
+use crate::config::{ability_named, Provider};
 use crate::server::{AppState, Caller};
 use crate::upstream::{Failover, UpstreamError};
 use crate::warn;
@@ -114,6 +114,26 @@ fn only_match(state: &AppState, model: &str) -> Option<String> {
     }
 }
 
+/// The models behind a name that can answer this request, in the order to try them.
+fn behind<'a>(state: &AppState, name: &str, models: impl Iterator<Item = (&'a str, u32)>, spread: bool, need: Need) -> Result<Route, UpstreamError> {
+    let mut problem = None;
+    let mut usable = Vec::new();
+    for (model, weight) in models {
+        match target(state, model, need) {
+            Ok(t) if need.vision && !t.provider.model_services(&t.model).is_some_and(|s| s.iter().any(|s| s == "vision")) => {
+                problem = problem.or(Some(refuse(400, format!("No model behind \"{name}\" sees pictures."), "unsupported_input")));
+            }
+            Ok(t) => usable.push((t, weight)),
+            Err(error) => problem = problem.or(Some(error)),
+        }
+    }
+    if usable.is_empty() {
+        return Err(problem.unwrap_or_else(|| refuse(404, format!("Nothing is behind \"{name}\"."), "model_not_found")));
+    }
+    let targets = order(usable, spread, |t| state.health.resting(&t.id()));
+    Ok(Route { targets, alias: Some(name.to_string()), agent: need.agent })
+}
+
 pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) -> Result<Route, UpstreamError> {
     let asked = model.unwrap_or("").trim();
     let denied = |what: String| Err(refuse(403, format!("{} may not use {what}. Change it in Omni AI Hub, Connections.", caller.name), "not_allowed"));
@@ -128,22 +148,22 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
         if !caller.allows_model(asked) {
             return denied(format!("\"{asked}\""));
         }
-        let mut problem = None;
-        let mut usable = Vec::new();
-        for entry in &alias.targets {
-            match target(state, &entry.model, need) {
-                Ok(t) if need.vision && !t.provider.model_services(&t.model).is_some_and(|s| s.iter().any(|s| s == "vision")) => {
-                    problem = problem.or(Some(refuse(400, format!("No model behind \"{asked}\" sees pictures."), "unsupported_input")));
-                }
-                Ok(t) => usable.push((t, entry.weight)),
-                Err(error) => problem = problem.or(Some(error)),
-            }
+        let models = alias.targets.iter().map(|t| (t.model.as_str(), t.weight));
+        return behind(state, asked, models, alias.spread, need);
+    }
+    let ability = if asked.is_empty() { Some(need.service) } else { ability_named(asked) };
+    if let Some(ability) = ability.filter(|_| !state.pal()) {
+        let ability = if ability == "chat" && need.vision { "vision" } else { ability };
+        let chosen = config.chosen(ability);
+        if chosen.is_empty() {
+            let message = format!("No model is chosen for {ability}. Choose one in Omni AI Hub, or name a model in the request.");
+            return Err(refuse(404, message, "model_not_found"));
         }
-        if usable.is_empty() {
-            return Err(problem.unwrap_or_else(|| refuse(404, format!("Nothing is behind \"{asked}\"."), "model_not_found")));
+        let allowed: Vec<_> = chosen.iter().filter(|m| caller.allows_model(m)).map(|m| (m.as_str(), 1)).collect();
+        if allowed.is_empty() {
+            return denied(format!("\"{}\", the model in use for {ability}", chosen[0]));
         }
-        let targets = order(usable, alias.spread, |t| state.health.resting(&t.id()));
-        return Ok(Route { targets, alias: Some(asked.to_string()), agent: need.agent });
+        return behind(state, ability, allowed.into_iter(), false, need);
     }
     let known = split_model(asked).is_some_and(|(provider, _)| config.provider(provider).is_some());
     let id = if known { asked.to_string() } else { only_match(state, asked).unwrap_or_else(|| asked.to_string()) };

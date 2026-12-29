@@ -100,6 +100,8 @@ struct Everything {
     services: &'static [&'static str],
     providers: Vec<ProviderView>,
     aliases: Vec<Alias>,
+    /// For each ability the model in use, then its backups.
+    uses: std::collections::BTreeMap<String, Vec<String>>,
     apps: Vec<AppEntry>,
     port: u16,
     theme: String,
@@ -206,6 +208,8 @@ impl Hub {
                 Some(slot) => *slot = provider.clone(),
                 None => config.providers.push(provider.clone()),
             }
+            config.prune_uses();
+            config.fill_uses(Some(&provider.id));
             Ok(())
         })
         .inspect_err(|_| {
@@ -337,6 +341,7 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         services: &SERVICES,
         providers: config.providers.iter().map(|p| hub.view(p, &config.pending_keys)).collect(),
         aliases: config.aliases.clone(),
+        uses: config.uses.clone(),
         apps: config.apps.clone(),
         port: if gateway.stop.is_some() { gateway.port } else { config.settings.port },
         theme: config.settings.theme.clone(),
@@ -369,6 +374,7 @@ fn delete_provider(hub: State<'_, Hub>, id: String) -> Answer<()> {
     hub.store.update(|config| {
         config.providers.retain(|p| p.id != id);
         config.pending_keys.retain(|p| p != &id);
+        config.prune_uses();
         Ok(())
     })?;
     hub.store.vault().delete(&id);
@@ -479,6 +485,12 @@ fn delete_alias(hub: State<'_, Hub>, name: String) -> Answer<()> {
         config.aliases.retain(|a| a.name != name);
         Ok(())
     })
+}
+
+/// Chooses who answers for an ability: the model in use, then its backups. None: nobody.
+#[tauri::command(async)]
+fn use_model(hub: State<'_, Hub>, ability: String, models: Vec<String>) -> Answer<()> {
+    hub.store.update(|config| config.use_for(&ability, models))
 }
 
 #[tauri::command]
@@ -903,7 +915,7 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

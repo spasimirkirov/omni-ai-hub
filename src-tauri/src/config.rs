@@ -1,6 +1,7 @@
 //! What the user set up: providers, model names of their own (aliases), apps and settings.
 //! Reading and checking only; the file itself and the keys are in store.rs. No key is ever here.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use regex::Regex;
@@ -16,6 +17,11 @@ pub const SERVICES: [&str; 10] =
     ["chat", "vision", "reasoning", "tts", "images", "stt", "embeddings", "rerank", "decision", "video"];
 /// What Pal Engine knows: with --serve only these are listed.
 pub const PAL_SERVICES: [&str; 5] = ["chat", "vision", "tts", "images", "stt"];
+/// What a request can ask for without naming a model, and the name that means "the model in use for it".
+const ABILITIES: [(&str, &str); 9] = [
+    ("chat", "chat"), ("vision", "vision"), ("images", "image"), ("tts", "tts"), ("stt", "stt"), ("decision", "decision"),
+    ("embeddings", "embeddings"), ("rerank", "rerank"), ("video", "video"),
+];
 /// Written by this version. A file with a higher number belongs to a newer one: never saved over.
 pub const FILE_VERSION: u64 = 3;
 pub const DEFAULT_PORT: u16 = 16664;
@@ -198,6 +204,16 @@ pub fn unique_id(name: &str, taken: &[String]) -> String {
         n += 1;
     }
     candidate
+}
+
+/// "image" -> "images": the ability a program means by a name.
+pub fn ability_named(name: &str) -> Option<&'static str> {
+    ABILITIES.iter().find(|(ability, short)| *ability == name || *short == name).map(|(ability, _)| *ability)
+}
+
+/// The abilities with the names programs ask for.
+pub fn abilities() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ABILITIES.into_iter()
 }
 
 /// Valid, ordered services; vision always comes with chat; nothing left means chat.
@@ -418,6 +434,8 @@ pub struct Config {
     pub providers: Vec<Provider>,
     pub aliases: Vec<Alias>,
     pub apps: Vec<AppEntry>,
+    /// For each ability the model that answers when a program names none, then its backups.
+    pub uses: BTreeMap<String, Vec<String>>,
     pub settings: Settings,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
@@ -425,7 +443,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 6] = ["version", "providers", "aliases", "apps", "settings", "pending_keys"];
+const KNOWN_FIELDS: [&str; 7] = ["version", "providers", "aliases", "apps", "uses", "settings", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -439,14 +457,22 @@ impl Config {
         let extra = data.as_object().map(|map| {
             map.iter().filter(|(k, _)| !KNOWN_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
         });
-        Config {
+        let uses = data.get("uses").and_then(|u| serde_json::from_value(u.clone()).ok());
+        let choose = uses.is_none();
+        let mut config = Config {
+            uses: uses.unwrap_or_default(),
             aliases,
             apps: list(data, "apps"),
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
+        };
+        // Saved before there were choices.
+        if choose {
+            config.fill_uses(None);
         }
+        config
     }
 
     pub fn to_json(&self) -> Value {
@@ -455,6 +481,7 @@ impl Config {
         map.insert("providers".into(), serde_json::to_value(&self.providers).unwrap_or_default());
         map.insert("aliases".into(), serde_json::to_value(&self.aliases).unwrap_or_default());
         map.insert("apps".into(), serde_json::to_value(&self.apps).unwrap_or_default());
+        map.insert("uses".into(), serde_json::to_value(&self.uses).unwrap_or_default());
         map.insert("settings".into(), serde_json::to_value(&self.settings).unwrap_or_default());
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());
@@ -467,6 +494,80 @@ impl Config {
     }
     pub fn alias(&self, name: &str) -> Option<&Alias> {
         self.aliases.iter().find(|a| a.name == name)
+    }
+
+    /// Is this model ("<provider>/<model>") on for the ability? A chat model can also decide.
+    fn can(&self, model: &str, ability: &str) -> bool {
+        let services = model.split_once('/').and_then(|(p, m)| self.provider(p)?.model_services(m));
+        services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == "decision" && s == "chat")))
+    }
+
+    /// The models chosen for an ability. Seeing and deciding are left to the chat model when nothing else was chosen.
+    pub fn chosen(&self, ability: &str) -> &[String] {
+        let list = |ability: &str| self.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
+        match list(ability) {
+            [] if matches!(ability, "vision" | "decision") => list("chat"),
+            chosen => chosen,
+        }
+    }
+
+    /// Chooses a model for every ability that has none, from one provider or from all: those on this
+    /// computer first, those run by strangers last. Never a video (each costs a lot), never a backup.
+    pub fn fill_uses(&mut self, provider: Option<&str>) {
+        let place = |p: &Provider| match p.preset().map(|preset| preset.category) {
+            Some("local") => 0,
+            Some("unofficial") => 2,
+            _ => 1,
+        };
+        let mut from: Vec<&Provider> = self.providers.iter().filter(|p| provider.is_none_or(|id| p.id == id)).collect();
+        from.sort_by_key(|p| place(p));
+        let first = |ability: &str| {
+            from.iter().find_map(|p| p.models.iter().find(|m| m.services.iter().any(|s| s == ability)).map(|m| format!("{}/{}", p.id, m.id)))
+        };
+        let mut found: Vec<(&str, String)> = abilities()
+            .filter(|(ability, _)| *ability != "video" && self.uses.get(*ability).is_none_or(Vec::is_empty))
+            .filter_map(|(ability, _)| Some((ability, first(ability)?)))
+            .collect();
+        let chat = self.uses.get("chat").and_then(|list| list.first()).or(found.iter().find(|(a, _)| *a == "chat").map(|(_, m)| m));
+        if chat.is_some_and(|model| self.can(model, "vision")) {
+            found.retain(|(ability, _)| *ability != "vision");
+        }
+        self.uses.extend(found.into_iter().map(|(ability, model)| (ability.to_string(), vec![model])));
+    }
+
+    /// Forgets choices that are gone or were turned off.
+    pub fn prune_uses(&mut self) {
+        let mut uses = std::mem::take(&mut self.uses);
+        for (ability, models) in &mut uses {
+            models.retain(|m| self.can(m, ability));
+        }
+        uses.retain(|_, models| !models.is_empty());
+        self.uses = uses;
+    }
+
+    /// The user's choice: the model in use, then its backups. They are turned on for it.
+    pub fn use_for(&mut self, ability: &str, models: Vec<String>) -> Result<(), String> {
+        let ability = ability_named(ability).ok_or("Unknown ability")?;
+        let mut chosen: Vec<String> = Vec::new();
+        for id in models {
+            let (provider, model) = id.split_once('/').filter(|(_, m)| !m.is_empty()).ok_or("Unknown model")?;
+            let provider = self.providers.iter().position(|p| p.id == provider).ok_or("This provider was deleted")?;
+            if !self.can(&id, ability) {
+                let models = &mut self.providers[provider].models;
+                match models.iter_mut().find(|m| m.id == model) {
+                    Some(entry) => {
+                        entry.services.push(ability.into());
+                        entry.services = normalize_services(&entry.services);
+                    }
+                    None => models.push(ModelEntry { id: model.into(), services: normalize_services(&[ability.into()]), ..Default::default() }),
+                }
+            }
+            if !chosen.contains(&id) {
+                chosen.push(id);
+            }
+        }
+        self.uses.insert(ability.into(), chosen);
+        Ok(())
     }
 }
 
@@ -588,5 +689,47 @@ mod tests {
         let (a, b) = (new_app_key(), new_app_key());
         assert!(a.starts_with("omni-") && a.len() == 48 && a != b);
         assert_eq!(sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    fn with_models(id: &str, preset: &str, models: Value) -> Provider {
+        Provider { preset: preset.into(), models: normalize_models(&models), ..provider(id, "http://127.0.0.1:1/v1") }
+    }
+
+    #[test]
+    fn a_new_provider_fills_only_what_is_empty() {
+        let mut config = Config::default();
+        config.providers.push(with_models("far", "openai", json!([{"id": "talk", "services": ["chat"]}, {"id": "film", "services": ["video"]}])));
+        config.fill_uses(Some("far"));
+        assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"]}), "a video is never chosen for the user");
+        config.providers.push(with_models("near", "basalt", json!([{"id": "eye", "services": ["vision"]}, {"id": "say", "services": ["tts"]}])));
+        config.fill_uses(Some("near"));
+        assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"], "vision": ["near/eye"], "tts": ["near/say"]}));
+    }
+
+    #[test]
+    fn an_older_setup_gets_its_choices_once_and_local_ones_first() {
+        let mut data = json!({"version": 3, "providers": [
+            {"id": "far", "name": "Far", "base_url": "https://a.com/v1", "models": [{"id": "talk", "services": ["chat"]}]},
+            {"id": "near", "name": "Near", "base_url": "http://127.0.0.1:1/v1", "preset": "basalt", "models": [{"id": "eye", "services": ["chat", "vision"]}]}]});
+        let config = Config::parse(&data);
+        assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["near/eye"]}), "vision follows a chat model that sees");
+        assert_eq!(Config::parse(&config.to_json()), config);
+        data["uses"] = json!({});
+        assert!(Config::parse(&data).uses.is_empty(), "nothing chosen stays nothing chosen");
+    }
+
+    #[test]
+    fn using_a_model_turns_it_on_and_a_gone_one_is_no_choice() {
+        let mut config = Config { providers: vec![with_models("a", "custom", json!([{"id": "m", "services": ["chat"]}]))], ..Default::default() };
+        config.use_for("vision", vec!["a/m".into(), "a/m".into()]).unwrap();
+        config.use_for("decision", vec!["a/m".into()]).unwrap();
+        assert_eq!(config.uses["vision"], ["a/m"]);
+        assert_eq!(config.providers[0].models[0].services, ["chat", "vision"], "a chat model decides as it is");
+        config.use_for("tts", vec!["a/new".into()]).unwrap();
+        assert_eq!(config.providers[0].model_services("new").unwrap(), ["tts"]);
+        assert!(config.use_for("chat", vec!["b/m".into()]).is_err() && config.use_for("dance", vec![]).is_err());
+        config.providers[0].models.remove(0);
+        config.prune_uses();
+        assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"tts": ["a/new"]}));
     }
 }

@@ -37,6 +37,9 @@ model gets one. Nobody has to open the ability menus unless they want something 
 - **`model` is optional everywhere**, also at `/v1/...`. Left out or empty: the model in use for that ability answers.
   Given: exactly that model answers, as today. A given name that is unknown or not allowed stays an error; another
   model never answers silently in its place.
+- `GET /v1/providers`: the providers that are set up, what each can do and how many models it gives.
+  `GET /v1/providers/{id}/models`: its models. Both, and `/v1/models`, take `?search=` (part of a name) and `?service=`
+  (`chat`, `vision`, `image`, `tts`, `stt`, `decision` ...). A program sees only what it may use.
 - `/generate`: one text in, one text out, by the Chat model.
 - Same key, permissions, limits and Usage as every other address. A user's own name that is already `chat` and so on
   wins. `/connect` and `--serve` do not change.

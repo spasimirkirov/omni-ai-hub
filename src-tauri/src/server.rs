@@ -18,17 +18,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 
-use crate::config::{sha256_hex, AppEntry, Provider, PAL_SERVICES};
+use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Provider, PAL_SERVICES, SERVICES};
 use crate::routing::Health;
 use crate::store::Store;
 use crate::upstream::{provider_models, GivenModel, UpstreamError};
@@ -101,6 +101,10 @@ impl AppState {
             requests: Default::default(),
             cache: Mutex::default(),
         }))
+    }
+
+    pub fn pal(&self) -> bool {
+        self.pal
     }
 
     pub fn token(&self) -> &str {
@@ -278,7 +282,16 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
                 data.push(json!({"id": alias.name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": services}));
             }
         }
+        // "chat" and the like: whatever is in use for it.
+        for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
+            if caller.allows_service(ability) && config.chosen(ability).iter().any(|m| caller.allows_model(m)) {
+                data.push(json!({"id": name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
+            }
+        }
     }
+    let in_use = |id: &str| -> Vec<&str> {
+        abilities().filter(|(ability, _)| config.chosen(ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
+    };
     for (provider, result) in futures_util::future::join_all(jobs).await {
         match result {
             Ok(entries) => {
@@ -286,8 +299,13 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
                     let id = format!("{}/{}", provider.id, entry.id);
                     let services = allowed(&entry.services);
                     if !services.is_empty() && caller.allows_model(&id) {
-                        data.push(json!({"id": id, "object": "model", "created": 0, "owned_by": provider.name,
-                            "provider_id": provider.id, "provider_name": provider.name, "free": entry.free, "services": services}));
+                        let mut model = json!({"id": id, "object": "model", "created": 0, "owned_by": provider.name,
+                            "provider_id": provider.id, "provider_name": provider.name, "free": entry.free, "services": services});
+                        if !state.pal {
+                            model["name"] = json!(entry.id);
+                            model["in_use"] = json!(in_use(&id));
+                        }
+                        data.push(model);
                     }
                 }
             }
@@ -300,8 +318,57 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
     (data, errors)
 }
 
-async fn models(State(state): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    let (data, errors) = list(&state, &caller).await;
+/// "?search=qwen&service=vision": every word in the name of the model or its provider, in any capitals.
+#[derive(Deserialize)]
+struct Wanted {
+    #[serde(default)]
+    search: String,
+    #[serde(default)]
+    service: String,
+}
+
+impl Wanted {
+    fn has(&self, model: &Value) -> bool {
+        let text = format!("{} {}", model["id"].as_str().unwrap_or(""), model["provider_name"].as_str().unwrap_or("")).to_lowercase();
+        let service = ability_named(&self.service).unwrap_or(&self.service);
+        self.search.to_lowercase().split_whitespace().all(|word| text.contains(word))
+            && (service.is_empty() || model["services"].as_array().is_some_and(|s| s.iter().any(|s| s == service)))
+    }
+}
+
+/// The providers this program can use now: those with a model it may ask for, and with their key.
+async fn providers(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(wanted): Query<Wanted>) -> Response {
+    let (models, errors) = list(&state, &caller).await;
+    let config = state.store.config();
+    let view = |p: &Provider| {
+        let mine: Vec<&Value> = models.iter().filter(|m| m["provider_id"] == p.id.as_str() && wanted.has(m)).collect();
+        let ready = p.key_optional() || !state.store.key(&p.id).is_empty();
+        let does = |s: &&&str| mine.iter().any(|m| m["services"].as_array().is_some_and(|list| list.iter().any(|x| x == **s)));
+        let services: Vec<&&str> = SERVICES.iter().filter(does).collect();
+        let local = p.preset().is_some_and(|preset| preset.category == "local");
+        (ready && !mine.is_empty())
+            .then(|| json!({"id": p.id, "object": "provider", "name": p.name, "local": local, "services": services, "models": mine.len()}))
+    };
+    let data: Vec<Value> = config.providers.iter().filter_map(view).collect();
+    Json(json!({"object": "list", "data": data, "errors": errors})).into_response()
+}
+
+async fn provider_list(
+    State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>, Query(wanted): Query<Wanted>,
+) -> Response {
+    let (mut data, _) = list(&state, &caller).await;
+    data.retain(|m| m["provider_id"] == id.as_str());
+    // One without a model for this program is not there for it.
+    if data.is_empty() {
+        return error_answer(&UpstreamError::new(404, format!("There is no provider \"{id}\"."), "provider_not_found", "invalid_request_error"));
+    }
+    data.retain(|m| wanted.has(m));
+    Json(json!({"object": "list", "data": data})).into_response()
+}
+
+async fn models(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(wanted): Query<Wanted>) -> Response {
+    let (mut data, errors) = list(&state, &caller).await;
+    data.retain(|m| wanted.has(m));
     // "errors" is an extension: Pal Engine shows which provider failed instead of an empty list.
     Json(json!({"object": "list", "data": data, "errors": errors})).into_response()
 }
@@ -326,6 +393,8 @@ pub fn router(state: Shared) -> Router {
         .route("/health", get(health))
         .route("/v1/models", get(models))
         .route("/v1/models/{*id}", get(model))
+        .route("/v1/providers", get(providers))
+        .route("/v1/providers/{id}/models", get(provider_list))
         .route("/v1/chat/completions", post(relay::chat))
         .route("/v1/responses", post(relay::responses))
         .route("/v1/messages", post(relay::messages))

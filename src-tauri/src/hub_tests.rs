@@ -563,3 +563,121 @@ async fn under_pal_engine_nobody_can_ask_to_connect() {
     assert_eq!(hub.client.get(&url).send().await.unwrap().status(), 401);
     assert_eq!(hub.client.get(&url).bearer_auth("t".repeat(40)).send().await.unwrap().status(), 404);
 }
+
+fn uses(config: &mut Config, ability: &str, models: &[&str]) {
+    config.uses.insert(ability.into(), models.iter().map(|m| m.to_string()).collect());
+}
+
+fn picture() -> Value {
+    json!([{"type": "image_url", "image_url": {"url": "data:,"}}])
+}
+
+#[tokio::test]
+async fn without_a_model_the_chosen_one_answers_and_a_named_one_overrides_it() {
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok"]);
+        uses(c, "vision", &["a/eye"]);
+        uses(c, "decision", &["a/ok2"]);
+        uses(c, "embeddings", &["a/emb"]);
+    })
+    .await;
+    let say = |model: Value, content: Value| hub.ask("/v1/chat/completions", json!({"model": model, "messages": [{"role": "user", "content": content}]}));
+    let (status, headers, _) = hub.ask("/v1/chat/completions", json!({"messages": []})).await;
+    assert_eq!((status, headers["x-omni-model"].to_str().unwrap()), (200, "a/ok"));
+    for (model, content, status) in [
+        (json!(""), json!("hi"), 200), (json!("chat"), json!("hi"), 200), (json!("decision"), json!("hi"), 200),
+        (json!("chat"), picture(), 200), (json!("vision"), json!("hi"), 200), (json!("a/ok2"), json!("hi"), 200),
+        (json!("gpt-9"), json!("hi"), 400), (json!("tts"), json!("hi"), 404),
+    ] {
+        assert_eq!(say(model.clone(), content).await.0, status, "{model}");
+    }
+    assert_eq!(hub.ask("/v1/embeddings", json!({"input": "x"})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["ok", "ok", "ok", "ok2", "eye", "eye", "ok2", "emb"]);
+    let (status, _, error) = hub.ask("/v1/rerank", json!({"query": "x", "documents": ["y"]})).await;
+    assert!(status == 404 && error["error"]["message"].as_str().unwrap().contains("No model is chosen for rerank"), "{error}");
+}
+
+#[tokio::test]
+async fn a_picture_needs_a_model_that_sees() {
+    let ask = json!({"messages": [{"role": "user", "content": picture()}]});
+    let hub = start(|c, _| uses(c, "chat", &["a/ok"])).await;
+    assert_eq!(hub.ask("/v1/chat/completions", ask.clone()).await.0, 400);
+    assert!(hub.seen.models().is_empty());
+    let hub = start(|c, _| uses(c, "chat", &["a/eye"])).await;
+    assert_eq!(hub.ask("/v1/chat/completions", ask).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_backup_answers_only_when_it_was_chosen_and_only_what_the_program_may_use() {
+    let limited = |c: &mut Config| c.apps.push(AppEntry { models: Some(vec!["a/ok2".into()]), ..app("some", "omni-some") });
+    let hub = start(|c, _| {
+        limited(c);
+        uses(c, "chat", &["a/s503", "a/ok2"]);
+    })
+    .await;
+    assert_eq!(hub.ask("/v1/chat/completions", json!({"messages": []})).await.0, 200);
+    assert_eq!(hub.seen.models().last().unwrap(), "ok2");
+    assert_eq!(hub.ask_as("omni-some", "/v1/chat/completions", json!({"messages": []})).await.0, 200);
+    let hub = start(|c, _| {
+        limited(c);
+        uses(c, "chat", &["a/ok"]);
+    })
+    .await;
+    assert_eq!(hub.ask_as("omni-some", "/v1/chat/completions", json!({"messages": []})).await.0, 403);
+    let hub = start(|c, _| uses(c, "chat", &["a/s503"])).await;
+    assert_ne!(hub.ask("/v1/chat/completions", json!({"messages": []})).await.0, 200);
+    assert!(hub.seen.models().iter().all(|m| m == "s503"));
+}
+
+#[tokio::test]
+async fn a_name_of_the_users_own_wins_over_an_ability() {
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok"]);
+        c.aliases.push(alias("chat", &["a/ok2"]));
+    })
+    .await;
+    assert_eq!(hub.chat("chat").await.0, 200);
+    assert_eq!(hub.seen.models(), ["ok2"]);
+    assert_eq!(hub.ids(KEY).await.iter().filter(|id| *id == "chat").count(), 1);
+}
+
+#[tokio::test]
+async fn providers_and_their_models_are_found_by_name() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("home", "basalt", base, &[("Qwen4-35B", "chat vision")]));
+        c.apps.push(AppEntry { models: Some(vec!["a/ok".into()]), ..app("some", "omni-some") });
+        uses(c, "chat", &["home/Qwen4-35B"]);
+    })
+    .await;
+    let get = |key: &'static str, path: &'static str| {
+        let request = hub.client.get(format!("{}{path}", hub.url)).bearer_auth(key);
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let all = get(KEY, "/v1/providers").await;
+    assert_eq!(all["data"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "home"]);
+    assert_eq!(all["data"][1], json!({"id": "home", "object": "provider", "name": "HOME", "local": true, "services": ["chat", "vision"], "models": 1}));
+    assert_eq!(all["data"][0]["local"], false);
+    let models = get(KEY, "/v1/providers/home/models").await;
+    let model = &models["data"][0];
+    assert_eq!((&model["id"], &model["name"], &model["in_use"]), (&json!("home/Qwen4-35B"), &json!("Qwen4-35B"), &json!(["chat", "vision", "decision"])));
+    assert_eq!(get(KEY, "/v1/providers/a/models?service=image").await["data"].as_array().unwrap().len(), 4);
+    assert_eq!(get(KEY, "/v1/providers/a/models?service=chat&search=EYE").await["data"][0]["id"], "a/eye");
+    assert_eq!(get(KEY, "/v1/providers/none/models").await["error"]["code"], "provider_not_found");
+    let text = format!("{all}{models}");
+    assert!(!text.contains("127.0.0.1") && !text.contains("sk-provider"), "no address and no key");
+
+    // Any capitals, every word, also the provider's name.
+    for path in ["/v1/providers?search=qwen", "/v1/providers?search=HOME%2035b", "/v1/providers?search=qwen&service=vision"] {
+        let found = get(KEY, path).await;
+        assert_eq!((found["data"].as_array().unwrap().len(), &found["data"][0]["id"]), (1, &json!("home")), "{path}");
+    }
+    assert_eq!(get(KEY, "/v1/providers?search=nothing-like-it").await["data"], json!([]));
+    assert_eq!(get(KEY, "/v1/providers?search=qwen&service=tts").await["data"], json!([]));
+    let models = get(KEY, "/v1/models?search=qwen").await;
+    assert_eq!((models["data"].as_array().unwrap().len(), &models["data"][0]["id"]), (1, &json!("home/Qwen4-35B")));
+    // A program sees only what it may use.
+    let some = get("omni-some", "/v1/providers").await;
+    assert_eq!((some["data"].as_array().unwrap().len(), &some["data"][0]["id"]), (1, &json!("a")));
+    assert_eq!(get("omni-some", "/v1/providers/home/models").await["error"]["code"], "provider_not_found");
+    assert!(hub.ids(KEY).await.contains(&"chat".to_string()) && !hub.ids("omni-some").await.contains(&"chat".to_string()));
+}
