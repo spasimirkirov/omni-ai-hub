@@ -363,6 +363,17 @@ pub async fn check_key(client: &reqwest::Client, provider: &Provider, key: &str)
     }
 }
 
+/// Is it this program that answers there? Asked of Basalt only: many other servers use its port.
+pub async fn is_running(client: &reqwest::Client, provider: &Provider) -> bool {
+    if provider.preset != "basalt" {
+        return true;
+    }
+    let url = format!("{}/health", provider.base_url.trim_end_matches("/v1"));
+    let Ok(response) = client.get(url).timeout(Duration::from_secs(5)).send().await else { return false };
+    let Ok(raw) = read_limited(response, MAX_ERROR_BODY).await else { return false };
+    serde_json::from_slice::<Value>(&raw).is_ok_and(|health| health["service"] == "basalt")
+}
+
 /// The models the provider offers (ids without the prefix), sorted.
 pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &str) -> Result<Vec<OfferedModel>, UpstreamError> {
     if key.is_empty() && !provider.key_optional() {

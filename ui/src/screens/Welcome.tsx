@@ -12,7 +12,7 @@ type Way = 'easy' | 'cheap' | 'local' | 'all';
 const WAYS: { id: Way; title: string; text: string }[] = [
   { id: 'easy', title: 'Easiest', text: 'Sign in once in your browser. Many models, free ones too.' },
   { id: 'cheap', title: 'Cheapest', text: 'Providers that let you begin without paying.' },
-  { id: 'local', title: 'On my computer', text: 'Ollama or LM Studio. Free and private. Bigger models need a strong PC.' },
+  { id: 'local', title: 'On my computer', text: 'Ollama, LM Studio or Basalt. Free and private. Bigger models need a strong PC.' },
   { id: 'all', title: 'All providers', text: 'You have a key already, or know which one you want.' },
 ];
 

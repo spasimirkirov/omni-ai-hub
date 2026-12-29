@@ -27,7 +27,7 @@ first time you open it. If you would rather not run an unsigned program, read th
 ## The first minute
 
 1. Start the app and choose how to begin: sign in to OpenRouter in your browser (no key to copy), a provider
-   with a free start, Ollama or LM Studio on your computer, or any API key you have.
+   with a free start, Ollama, LM Studio or Basalt on your computer, or any API key you have.
 2. Copy the address and the key into your program:
 
 ```

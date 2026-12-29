@@ -32,7 +32,7 @@ use crate::server::{router, AppState, Shared, Unknown};
 use crate::signin::{self, SignIn};
 use crate::store::Store;
 use crate::update::{self, Updates};
-use crate::upstream::{check_key, list_models, OfferedModel};
+use crate::upstream::{check_key, is_running, list_models, OfferedModel};
 use crate::usage::{Filter, Report, Row, Usage};
 use crate::{info, warn};
 
@@ -439,15 +439,16 @@ struct Found {
     models: usize,
 }
 
-/// Ollama and LM Studio running on this computer. Not Basalt: many other servers use its port 8080.
+/// Ollama, LM Studio and Basalt running on this computer.
 #[tauri::command]
 async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
     let config = hub.store.config();
-    let looking = PRESETS.iter().filter(|p| p.category == "local" && p.id != "basalt" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
+    let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
         let client = hub.state.client.clone();
         async move {
             let provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
-            let models = tokio::time::timeout(Duration::from_millis(2500), list_models(&client, &provider, "")).await.ok()?.ok()?;
+            let look = async { if is_running(&client, &provider).await { list_models(&client, &provider, "").await.ok() } else { None } };
+            let models = tokio::time::timeout(Duration::from_millis(2500), look).await.ok()??;
             Some(Found { preset: preset.id, name: preset.name, models: models.len() })
         }
     });

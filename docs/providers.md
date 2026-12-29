@@ -35,8 +35,8 @@ A kind of model is offered only where the provider documents it (sources below).
 
 **Basalt** ([jesdga95/basalt](https://github.com/jesdga95/basalt), MIT) runs big open models on NVIDIA Blackwell
 cards (RTX 50 series), keeping in the computer's memory what does not fit on the card. It reads its own `.basalt`
-files, not GGUF. Install and start it yourself; the Hub connects to it. Written from its documentation, not yet
-tried with a running Basalt.
+files, not GGUF. Install and start it yourself; the Hub connects to it. Tried with Qwen4-35B-A3B on an RTX 5080:
+chat, streaming, tools, and the formats of Claude Code and Codex.
 
 **TikTok voices** are not TikTok's own service. The text goes to a public server that somebody runs for free (the
 open TikTok-TTS project), and it can stop at any time. Do not send anything private. The list of voices comes from

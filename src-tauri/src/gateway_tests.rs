@@ -401,3 +401,62 @@ async fn a_recording_goes_to_the_hearing_model_as_multipart() {
     assert_eq!(send("own/kokoro").await.unwrap().status(), 404);
     assert_eq!(seen.count(), before);
 }
+
+#[tokio::test]
+async fn basalt_is_known_by_its_own_words_not_by_its_port() {
+    let client = crate::upstream::api_client();
+    let here = |health: Value| async {
+        let app = Router::new().route("/health", get(move || async move { Json(health) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        crate::upstream::is_running(&client, &provider("b", "basalt", &base, &[])).await
+    };
+    assert!(here(json!({"status": "ok", "service": "basalt", "loaded": true})).await);
+    assert!(!here(json!({"status": "ok"})).await, "a llama.cpp server on the same port");
+    assert!(crate::upstream::is_running(&client, &provider("o", "ollama-local", "http://127.0.0.1:1/v1", &[])).await, "only Basalt is asked");
+
+    let list = json!({"data": [
+        {"id": "Qwen4", "owned_by": "basalt", "architecture": {"input_modalities": ["text", "image"]}, "reasoning": {"supported_efforts": ["high", "none"]}},
+        {"id": "plain", "owned_by": "basalt", "architecture": {"input_modalities": ["text"]}},
+    ]});
+    let models = crate::upstream::parse_model_list(list.to_string().as_bytes(), &provider("b", "basalt", "http://x/v1", &[])).unwrap();
+    assert_eq!(models[0].services, ["chat", "vision", "reasoning"]);
+    assert_eq!(models[1].services, ["chat"]);
+}
+
+/// A Basalt running on this computer, by hand: cargo test a_running_basalt -- --ignored --nocapture
+#[tokio::test]
+#[ignore = "needs a running Basalt"]
+async fn a_running_basalt_answers_in_every_format() {
+    let base = "http://localhost:8080/v1";
+    let mut basalt = provider("basalt", "basalt", base, &[]);
+    let offered = crate::upstream::list_models(&crate::upstream::api_client(), &basalt, "").await.unwrap_or_else(|e| panic!("{}", e.message));
+    println!("offered: {offered:?}");
+    let model = &offered[0];
+    assert!(model.recommended && model.services.contains(&"reasoning".to_string()));
+    assert!(crate::upstream::is_running(&crate::upstream::api_client(), &basalt).await);
+    basalt.models = vec![ModelEntry { id: model.id.clone(), services: model.services.clone(), ..Default::default() }];
+    let gw = start_gateway(vec![basalt], &[]).await;
+    let id = format!("basalt/{}", model.id);
+    let ask = json!([{"role": "user", "content": "What is 2+3? Answer with the number only."}]);
+
+    let started = std::time::Instant::now();
+    let chat: Value = gw.post("/v1/chat/completions", json!({"model": id, "messages": ask, "max_tokens": 64, "reasoning_effort": "none"})).send().await.unwrap().json().await.unwrap();
+    println!("chat {:?}: {} {}", started.elapsed(), chat["choices"][0]["message"], chat["usage"]);
+    assert!(chat["choices"][0]["message"]["content"].as_str().unwrap().contains('5'), "{chat}");
+
+    let stream = gw.post("/v1/chat/completions", json!({"model": id, "messages": ask, "max_tokens": 64, "stream": true, "reasoning_effort": "none"})).send().await.unwrap().text().await.unwrap();
+    println!("stream: {} events, ends {:?}", stream.matches("data:").count(), &stream[stream.len().saturating_sub(260)..]);
+    assert!(stream.contains("[DONE]") && stream.contains("\"usage\""));
+
+    let tools = json!([{"type": "function", "function": {"name": "get_weather", "description": "The weather in a city", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]);
+    let call: Value = gw.post("/v1/chat/completions", json!({"model": id, "tools": tools, "max_tokens": 200, "reasoning_effort": "none", "messages": [{"role": "user", "content": "What is the weather in Sofia? Use the tool."}]})).send().await.unwrap().json().await.unwrap();
+    println!("tool: {}", call["choices"][0]["message"]["tool_calls"]);
+    assert_eq!(call["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "get_weather", "{call}");
+
+    let claude = gw.post("/v1/messages", json!({"model": id, "max_tokens": 400, "messages": ask})).send().await.unwrap();
+    println!("messages: {} {}", claude.status(), claude.text().await.unwrap().chars().take(500).collect::<String>());
+    let codex = gw.post("/v1/responses", json!({"model": id, "max_output_tokens": 400, "input": "What is 2+3? Answer with the number only."})).send().await.unwrap();
+    println!("responses: {} {}", codex.status(), codex.text().await.unwrap().chars().take(700).collect::<String>());
+}
