@@ -1,6 +1,6 @@
 [package]
 name = "omni-ai-hub"
-version = "0.7.0"
+version = "0.8.0"
 description = "One local address for all your AI models, with your own API keys"
 edition = "2021"
 license = "MIT"

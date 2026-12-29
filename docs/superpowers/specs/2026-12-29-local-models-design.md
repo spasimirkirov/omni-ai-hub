@@ -1,6 +1,6 @@
 # Local models (0.9.0 and after)
 
-Date: 2026-12-29 · Status: **draft, waits for the owner** · Nothing here is built yet.
+Date: 2026-12-29 · Status: **direction approved by the owner** · Nothing here is built yet.
 
 ## Goal
 A person with no technical knowledge gets chat, picture reading, picture making, voices and hearing on their own
@@ -15,6 +15,13 @@ same address as the online models. First user: Nixri, whose character looks at p
 - Engines listen on 127.0.0.1, on a free port, with a random key. Programs only ever see the Hub.
 - The Hub ends its engines when it closes, also after a crash (a job object on Windows).
 - A model shows its licence and size before it is downloaded.
+
+- **One loaded model serves every program.** Programs ask the Hub for what they need; whether a graphics card or an
+  online account answers is the Hub's setting, changed in one place.
+
+## The first screen of it: "What do you want to be able to do?"
+Chat · Look at pictures · Make pictures · Speak · Hear. Each line says whether it is ready and with what. When it is
+not: **Download** (runs on this computer) or **Add a key** (online). Both can be mixed freely.
 
 ## Engines
 | Engine | For | Licence | Runs on |
