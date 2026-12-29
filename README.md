@@ -33,7 +33,7 @@ first time you open it. If you would rather not run an unsigned program, read th
 ```
 Base URL   http://127.0.0.1:16664/v1
 API key    omni-…  (Copy key)
-Model      openai/gpt-5   or a name of your own, such as "fast"
+Model      chat   (whichever model is in use for chat), or an exact one such as openai/gpt-5
 ```
 
 The app shows ready examples for Claude Code, Codex, Python, JavaScript and curl. Closing the window
@@ -47,6 +47,8 @@ leaves it running in the tray.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
   embeddings, reranking and decision.
+- **One menu for each thing a model can do:** Chat, Vision, Pictures, Voice, Hearing, Decisions. Choose who does it
+  once, and every program that names no model uses it. A named model always overrides the choice.
 - **Your own names:** put one or several models behind a name such as `fast`. When the first model
   fails the next one answers, or the requests are spread between them.
 - **Programs connect with one click:** they find the app, you press Allow, nothing is copied.
@@ -55,6 +57,7 @@ leaves it running in the tray.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
+- **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **A playground** for every kind of model, with two chat models side by side.
 
 Later: MCP, and running GGUF models with llama.cpp. The full plan is in the
@@ -64,7 +67,9 @@ Later: MCP, and running GGUF models with llama.cpp. The full plan is in the
 
 | Endpoint | |
 |---|---|
-| `GET /v1/models` | the models this app key may use |
+| `GET /v1/providers` | the providers this app key can use: local or not, what they can do, how many models |
+| `GET /v1/providers/{id}/models` | the models of one provider |
+| `GET /v1/models` | all the models this app key may use |
 | `GET /connect`, `POST /connect` | a program [asks to be connected](docs/connect.md); no key |
 | `POST /v1/chat/completions` | chat, vision and reasoning, with streaming |
 | `POST /v1/responses`, `POST /v1/messages` | for Codex and Claude Code; only with providers that speak them |
@@ -72,6 +77,21 @@ Later: MCP, and running GGUF models with llama.cpp. The full plan is in the
 | `POST /v1/images/generations` | |
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `GET /v1/audio/voices` | |
 | `POST /v1/videos`, `GET /v1/videos/{id}`, `/v1/videos/{id}/content` | |
+
+The three lists take `?search=` (words in the name of the model or its provider) and `?service=` (`chat`, `vision`,
+`image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video`): `/v1/models?search=qwen&service=vision`.
+
+**`model` is optional.** Without it the model in use for that ability answers, and a request with a picture goes to the
+one for vision. The names `chat`, `vision`, `image`, `tts`, `stt` and `decision` mean the same, for programs that insist
+on a model. A model that does not exist is an error, never quietly another one.
+
+**Short addresses** for your own programs, with the same key and the same requests:
+
+| | |
+|---|---|
+| `POST /chat`, `/vision`, `/decision` | as `/v1/chat/completions`; `/decision` also takes `questions`, as `/v1/decisions` |
+| `POST /image`, `/tts`, `/stt` | as `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions` |
+| `POST /generate` | `{"prompt": "...", "system": "..."}` gives `{"text": "...", "model": "..."}` |
 
 ## Your keys and your data
 

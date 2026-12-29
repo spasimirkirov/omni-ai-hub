@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
-import { chatReader, choices, count, money, seconds, SERVICE_LABELS } from '../logic.ts';
+import { chatReader, choices, count, inUse, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
 import type { Row, Service } from '../types.ts';
 import { Button, Card, Copy, Field, Input, ModelSelect, Note, Screen, Select, Tabs, TextArea } from '../ui.tsx';
 
-type Kind = Exclude<Service, 'vision' | 'reasoning'>;
-const KINDS: Kind[] = ['chat', 'images', 'tts', 'stt', 'embeddings', 'rerank', 'decision', 'video'];
+type Kind = Exclude<Service, 'reasoning'> | 'generate';
+const KINDS: Kind[] = ['chat', 'vision', 'images', 'tts', 'stt', 'decision', 'generate', 'embeddings', 'rerank', 'video'];
+/** What another page asked to try. */
+export type Wanted = { kind: Service } | null;
+
+/** The models to choose from, the one in use first. */
+function useOptions(service: Service, as: Service = service) {
+  const { all } = useHub();
+  const chosen = inUse(all.uses, as)[0];
+  const options = choices(all.providers, all.aliases, service);
+  return options.sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
+}
 
 function Facts({ row, model }: { row: Row | null; model?: string }) {
   if (!row) return null;
@@ -80,9 +90,9 @@ function Talk({ turns }: { turns: Turn[] }) {
   );
 }
 
-function Chat() {
-  const { all, base } = useHub();
-  const options = choices(all.providers, all.aliases, 'chat');
+function Chat({ as = 'chat' }: { as?: 'chat' | 'vision' | 'decision' }) {
+  const { base } = useHub();
+  const options = useOptions(as === 'vision' ? 'vision' : 'chat', as);
   const [models, setModels] = useState<[string, string]>(['', '']);
   const [two, setTwo] = useState(false);
   const [effort, setEffort] = useState('');
@@ -106,9 +116,10 @@ function Chat() {
     setImage('');
   };
   const pick = (i: 0 | 1, id: string) => setModels(i ? [models[0], id] : [id, models[1]]);
-  if (!options.length) return <None kind="chat" />;
+  if (!options.length) return <None kind={as} />;
   return (
     <>
+      {as === 'vision' && !image && !a.turns.length && <Note>Add a picture, then ask about it.</Note>}
       <div className={two ? 'grid grid-cols-2 gap-3' : ''}>
         <Card title={<ModelSelect label="Model" value={first} onChange={(id) => pick(0, id)} options={options} />}><Talk turns={a.turns} /></Card>
         {two && <Card title={<ModelSelect label="Second model" value={second} onChange={(id) => pick(1, id)} options={options} />}><Talk turns={b.turns} /></Card>}
@@ -152,11 +163,11 @@ function None({ kind }: { kind: Service }) {
 
 /** One question, one answer: every kind but chat. */
 function Single({ kind, path, body, ready, fields, show, audio }: {
-  kind: Kind; path: string; body: (model: string) => unknown; ready: boolean; fields: (model: string) => ReactNode;
+  kind: Service; path: string; body: (model: string) => unknown; ready: boolean; fields: (model: string) => ReactNode;
   show: (answer: api.PlayAnswer) => ReactNode; audio?: { base64: string; type: string } | null;
 }) {
-  const { all, base } = useHub();
-  const options = choices(all.providers, all.aliases, kind);
+  const { base } = useHub();
+  const options = useOptions(kind);
   const [picked, setPicked] = useState('');
   const [state, setState] = useState<{ busy: boolean; error: string; shown: ReactNode }>({ busy: false, error: '', shown: null });
   const model = picked || options[0]?.id || '';
@@ -225,6 +236,47 @@ function Speech() {
     show={(a) => <audio controls autoPlay src={`data:${a.contentType};base64,${a.base64}`} />} />;
 }
 
+/** Records until it is pressed again; at most five minutes. */
+function Microphone({ onDone, onError }: { onDone: (file: File) => void; onError: (text: string) => void }) {
+  const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
+  const [since, setSince] = useState(0);
+  useEffect(() => {
+    if (!recorder) return;
+    const timer = setInterval(() => setSince((s) => s + 1), 1000);
+    const end = setTimeout(() => recorder.stop(), 5 * 60_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(end);
+      // Leaving the page turns the microphone off.
+      recorder.stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [recorder]);
+  const start = async () => {
+    onError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const made = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      made.ondataavailable = (e) => parts.push(e.data);
+      made.onstop = async () => {
+        setRecorder(null);
+        const context = new AudioContext({ sampleRate: 16000 });
+        try {
+          const sound = await context.decodeAudioData(await new Blob(parts).arrayBuffer());
+          onDone(new File([wav(sound.getChannelData(0), sound.sampleRate)], 'recording.wav', { type: 'audio/wav' }));
+        } catch { onError('Nothing was recorded.'); } finally { void context.close(); }
+      };
+      made.start();
+      setSince(0);
+      setRecorder(made);
+    } catch (e) {
+      const refused = e instanceof DOMException && e.name === 'NotAllowedError';
+      onError(refused ? 'The microphone is not allowed. Allow it for Omni AI Hub in the settings of your system.' : 'No microphone could be used.');
+    }
+  };
+  return recorder ? <Button look="danger" onClick={() => recorder.stop()}>Stop ({since} s)</Button> : <Button onClick={() => void start()}>Record</Button>;
+}
+
 function Hearing() {
   const [file, setFile] = useState<{ name: string; base64: string; type: string } | null>(null);
   const [error, setError] = useState('');
@@ -234,7 +286,7 @@ function Hearing() {
     void readFile(f).then((url) => setFile({ name: f.name, base64: url.split(',')[1] ?? '', type: f.type || 'audio/wav' }), (e) => setError(api.errorText(e)));
   };
   return <Single kind="stt" path="/audio/transcriptions" ready={!!file} body={() => null} audio={file}
-    fields={() => <div className="flex items-center gap-3"><Pick label="Choose a recording" accept="audio/*" onFile={take} /><span className="text-muted">{file?.name}</span>{error && <span className="text-bad">{error}</span>}</div>}
+    fields={() => <div className="flex items-center gap-3"><Microphone onDone={take} onError={setError} /><Pick label="Choose a recording" accept="audio/*" onFile={take} /><span className="text-muted">{file?.name}</span>{error && <span className="text-bad">{error}</span>}</div>}
     show={(a) => <p className="whitespace-pre-wrap select-text">{parsed<{ text: string }>(a).text}</p>} />;
 }
 
@@ -262,7 +314,7 @@ function Rerank() {
 }
 
 const QUESTIONS = '{\n  "tone": {\n    "type": "choice",\n    "instructions": "What is the tone of this message?",\n    "criteria": { "angry": "Upset or hostile", "calm": "Neutral or polite" }\n  }\n}';
-function Decision() {
+function Questions() {
   const [state, setState] = useState('I was charged twice this month. Please refund the extra charge.');
   const [questions, setQuestions] = useState(QUESTIONS);
   let read: unknown = null;
@@ -270,6 +322,21 @@ function Decision() {
   return <Single kind="decision" path="/decisions" ready={!!state.trim() && !!read} body={(model) => ({ model, state, questions: read })}
     fields={() => <><TextArea label="Text" value={state} onChange={setState} /><TextArea label="Questions" mono value={questions} onChange={setQuestions} rows={8} />{!read && <p className="text-bad">The questions are not valid JSON.</p>}</>}
     show={(a) => <pre className="overflow-auto rounded-lg bg-raised p-3 font-mono text-[13px] select-text">{JSON.stringify(parsed<{ answers?: unknown }>(a).answers ?? parsed<unknown>(a), null, 2)}</pre>} />;
+}
+
+/** A decision model answers questions; a chat model that decides is simply asked. */
+function Decision() {
+  const { all } = useHub();
+  const chosen = inUse(all.uses, 'decision')[0];
+  const real = choices(all.providers, all.aliases, 'decision');
+  return real.length && (!chosen || real.some((o) => o.id === chosen)) ? <Questions /> : <Chat as="decision" />;
+}
+
+function Generate() {
+  const [prompt, setPrompt] = useState('');
+  return <Single kind="chat" path="/generate" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
+    fields={() => <TextArea label="Prompt" placeholder="One text in, one text out" value={prompt} onChange={setPrompt} />}
+    show={(a) => <p className="whitespace-pre-wrap select-text">{parsed<{ text: string }>(a).text}</p>} />;
 }
 
 function VideoJob({ id }: { id: string }) {
@@ -314,14 +381,15 @@ function Video() {
     show={(a) => <VideoJob id={parsed<{ id: string }>(a).id} />} />;
 }
 
-const PANELS: Record<Kind, () => ReactNode> = { chat: Chat, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
+const PANELS: Record<Kind, () => ReactNode> = { chat: () => <Chat />, vision: () => <Chat as="vision" />, generate: Generate, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
 
-export default function Playground() {
+export default function Playground({ wanted }: { wanted: Wanted }) {
   const [kind, setKind] = useState<Kind>('chat');
+  useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
   const Panel = PANELS[kind];
   return (
     <Screen title="Playground" about="Try your models. Requests go the same way as those of your programs, and are billed the same.">
-      <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, SERVICE_LABELS[k]])} value={kind} onChange={setKind} />
+      <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, k === 'generate' ? 'Generate' : SERVICE_LABELS[k]])} value={kind} onChange={setKind} />
       <Panel key={kind} />
     </Screen>
   );

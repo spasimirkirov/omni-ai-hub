@@ -67,6 +67,7 @@ type Answer<T> = Result<T, String>;
 struct ProviderView {
     #[serde(flatten)]
     provider: Provider,
+    local: bool,
     has_key: bool,
     key_hint: String,
     /// Its key is still waiting to be copied from the older version.
@@ -147,6 +148,7 @@ impl Hub {
     fn view(&self, provider: &Provider, pending: &[String]) -> ProviderView {
         let key = self.store.key(&provider.id);
         ProviderView {
+            local: provider.is_local(),
             has_key: !key.is_empty(),
             key_hint: key_hint(&key),
             key_missing: key.is_empty() && pending.contains(&provider.id),
@@ -491,6 +493,44 @@ fn delete_alias(hub: State<'_, Hub>, name: String) -> Answer<()> {
 #[tauri::command(async)]
 fn use_model(hub: State<'_, Hub>, ability: String, models: Vec<String>) -> Answer<()> {
     hub.store.update(|config| config.use_for(&ability, models))
+}
+
+#[tauri::command(async)]
+fn switch_model(hub: State<'_, Hub>, ability: String, model: String, on: bool, offers: Vec<String>) -> Answer<()> {
+    hub.store.update(|config| config.switch_model(&ability, &model, on, &offers))
+}
+
+/// Everything the saved providers offer, for the menus of the abilities: also what is off.
+#[derive(Serialize)]
+struct Offers {
+    provider: String,
+    models: Vec<OfferedModel>,
+    problem: Option<String>,
+}
+
+#[tauri::command]
+async fn offers(hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
+    let config = hub.store.config();
+    let looks = config.providers.iter().map(|provider| {
+        let (client, key) = (hub.state.client.clone(), hub.store.key(&provider.id));
+        async move {
+            let look = tokio::time::timeout(Duration::from_secs(12), list_models(&client, provider, &key)).await;
+            let (models, problem) = match look {
+                Ok(Ok(models)) => (models, None),
+                Ok(Err(error)) => (vec![], Some(error.message)),
+                Err(_) => (vec![], Some(format!("{} did not answer in time.", provider.name))),
+            };
+            Offers { provider: provider.id.clone(), models, problem }
+        }
+    });
+    Ok(futures_util::future::join_all(looks).await)
+}
+
+/// What a local engine is doing now (live.rs), and its log lines after `after`.
+#[tauri::command]
+async fn engine_live(hub: State<'_, Hub>, id: String, after: Option<u64>) -> Answer<Value> {
+    let provider = hub.store.provider(&id).filter(crate::live::tells).ok_or("This provider does not tell what it is doing")?;
+    crate::live::look(&hub.state.client, &provider, &hub.store.key(&id), after).await
 }
 
 #[tauri::command]
@@ -915,7 +955,7 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import * as api from '../api.ts';
 import Connect from '../Connect.tsx';
-import { choices, dollarsToMicro, SERVICE_LABELS } from '../logic.ts';
+import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS } from '../logic.ts';
 import { useHub } from '../state.tsx';
 import type { AppEntry, Program, Service } from '../types.ts';
-import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, Note, Screen, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toggle } from '../ui.tsx';
 
 function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const { all, reload } = useHub();
@@ -12,6 +12,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const [services, setServices] = useState<Service[] | undefined>(app.services);
   const [models, setModels] = useState<string[] | undefined>(app.models);
   const [limit, setLimit] = useState(app.monthly_limit === undefined ? '' : String(app.monthly_limit / 1e6));
+  const [uses, setUses] = useState(app.uses ?? {});
   const [search, setSearch] = useState('');
   const [dialog, setDialog] = useState<'delete' | 'key' | null>(null);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
@@ -20,7 +21,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const save = async () => {
     try {
       await api.saveApp({
-        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }),
+        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }), ...(Object.keys(uses).length && { uses }),
         ...(limitValue !== undefined && { monthly_limit: limitValue }),
       });
       await reload();
@@ -59,6 +60,20 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
           </div>
           {!models.length && <p className="mt-2 text-warn">! Nothing is chosen, so it can use no model.</p>}
         </> : <p className="text-muted">It may use every model that is on, also ones you add later.</p>}
+      </Card>
+      <Card>
+        <details open={Object.keys(uses).length > 0}>
+          <summary className="cursor-pointer font-semibold">More: other models only for {app.name}</summary>
+          <p className="mt-1 mb-3 text-muted">Who answers when it names no model. Usually the same as for every program.</p>
+          <div className="grid grid-cols-2 gap-3">
+            {[...ABILITIES, ...RARE].map((a) => (
+              <Field key={a} label={SERVICE_LABELS[a]}>{(id) => (
+                <ModelSelect id={id} label={SERVICE_LABELS[a]} empty="The same as for every program" value={uses[a]?.[0] ?? ''} options={choices(all.providers, []).filter((o) => can(o.services, a))}
+                  onChange={(next) => setUses(({ [a]: _, ...rest }) => (next ? { ...rest, [a]: [next] } : rest))} />
+              )}</Field>
+            ))}
+          </div>
+        </details>
       </Card>
       <div><Button look="danger" onClick={() => setDialog('delete')}>{app.program ? 'Disconnect' : 'Delete'} {app.name}</Button></div>
       {dialog === 'delete' && <Confirm title={`${app.program ? 'Disconnect' : 'Delete'} ${app.name}?`} action={app.program ? 'Disconnect' : 'Delete'}

@@ -1,9 +1,9 @@
 // What the screens show and decide, without React: tested in logic.test.ts.
-import type { Alias, ModelEntry, OfferedModel, Preset, Provider, Service } from './types.ts';
+import type { Alias, ModelEntry, OfferedModel, Offers, Preset, Provider, Service, Uses } from './types.ts';
 
 export const SERVICE_LABELS: Record<Service, string> = {
   chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice', images: 'Pictures', stt: 'Hearing',
-  embeddings: 'Embeddings', rerank: 'Reranking', decision: 'Decision', video: 'Video',
+  embeddings: 'Embeddings', rerank: 'Reranking', decision: 'Decisions', video: 'Video',
 };
 const ORDER = Object.keys(SERVICE_LABELS) as Service[];
 
@@ -41,6 +41,48 @@ export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, 
     lines.set(m.id, { ...m, on: true, free: known?.free ?? false, listed: !!known, catalogPrice: known?.catalogPrice ?? null });
   }
   return [...lines.values()].sort((a, b) => Number(b.on) - Number(a.on) || a.id.localeCompare(b.id));
+}
+
+/** The abilities with a menu of their own, and the rarer ones behind "More". */
+export const ABILITIES: Service[] = ['chat', 'vision', 'images', 'tts', 'stt', 'decision'];
+export const RARE: Service[] = ['embeddings', 'rerank', 'video'];
+
+/** The models that answer for an ability. Seeing and deciding are left to the chat model when nothing else was chosen. */
+export function inUse(uses: Uses, ability: Service): string[] {
+  const own = uses[ability] ?? [];
+  return own.length || (ability !== 'vision' && ability !== 'decision') ? own : uses.chat ?? [];
+}
+
+/** A chat model can also decide. */
+export const can = (services: Service[], ability: Service): boolean => services.includes(ability) || (ability === 'decision' && services.includes('chat'));
+
+export interface AbilityLine { id: string; name: string; provider: string; local: boolean; on: boolean; free: boolean; services: Service[] }
+
+/** Every model that can do it, also those that are off: in use first, then on, then the rest. */
+export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses, ability: Service): AbilityLine[] {
+  const chosen = inUse(uses, ability);
+  const lines = providers.flatMap((p) => {
+    const offered = offers.find((o) => o.provider === p.id)?.models ?? [];
+    const line = (id: string, on: boolean, services: Service[]) =>
+      ({ id: `${p.id}/${id}`, name: id, provider: p.name, local: p.local, on, services, free: offered.find((m) => m.id === id)?.free ?? false });
+    const on = p.models.filter((m) => can(m.services, ability)).map((m) => line(m.id, true, m.services));
+    const known = new Set(on.map((l) => l.name));
+    // Hundreds of chat models are not offered for decisions: they are turned on in Chat.
+    return [...on, ...offered.filter((m) => !known.has(m.id) && m.services.includes(ability)).map((m) => line(m.id, false, m.services))];
+  });
+  const place = (l: AbilityLine) => { const i = chosen.indexOf(l.id); return i >= 0 ? i : l.on ? 100 : 101; };
+  return lines.sort((a, b) => place(a) - place(b) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
+}
+
+/** A recording as a .wav file, which every hearing model reads. */
+export function wav(samples: Float32Array, rate: number): Uint8Array<ArrayBuffer> {
+  const out = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at: number, s: string) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); out.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt '); out.setUint32(16, 16, true);
+  out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true);
+  out.setUint16(32, 2, true); out.setUint16(34, 16, true); text(36, 'data'); out.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 0x7fff, true));
+  return new Uint8Array(out.buffer);
 }
 
 /** Suggests the provider a key belongs to by its unmistakable beginning. The key is sent nowhere. */

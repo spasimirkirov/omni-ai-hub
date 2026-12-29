@@ -11,7 +11,7 @@ export interface OfferedModel {
 }
 export interface Provider {
   id: string; name: string; base_url: string; preset: string; models: ModelEntry[]; legacy_all_chat: boolean;
-  allow_key_over_http: boolean; has_key: boolean; key_hint: string; key_missing: boolean;
+  allow_key_over_http: boolean; local: boolean; has_key: boolean; key_hint: string; key_missing: boolean;
 }
 export interface ProviderDraft {
   id: string | null; name: string; preset: string; base_url: string; models: ModelEntry[]; allow_key_over_http: boolean;
@@ -23,14 +23,19 @@ export interface Preset {
   pricing_url: string; free_start: string; warning: string;
 }
 export interface Alias { name: string; spread: boolean; targets: { model: string; weight: number }[] }
+/** For each ability the model in use, then its backups. */
+export type Uses = Partial<Record<Service, string[]>>;
+export interface Offers { provider: string; models: OfferedModel[]; problem: string | null }
 export interface AppEntry {
   id: string; name: string; enabled: boolean; key_sha256?: string; services?: Service[]; models?: string[]; monthly_limit?: number;
+  /** Other models in use than everybody's. */
+  uses?: Uses;
   /** Set when the program connected by itself. */
   program?: string;
 }
 export interface Program { id: string; name: string; about: string; url: string; place: string; installed: boolean }
 export interface Everything {
-  version: string; services: Service[]; providers: Provider[]; aliases: Alias[]; apps: AppEntry[]; port: number;
+  version: string; services: Service[]; providers: Provider[]; aliases: Alias[]; uses: Uses; apps: AppEntry[]; port: number;
   theme: 'system' | 'light' | 'dark'; welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
   config_path: string; unknown: { model: string; app: string }[]; asking: { id: number; program: string; name: string }[];
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;

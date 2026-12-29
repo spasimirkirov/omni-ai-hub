@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import * as api from '../api.ts';
-import { choices, SERVICE_LABELS } from '../logic.ts';
+import { choices } from '../logic.ts';
 import { useHub } from '../state.tsx';
-import type { Alias, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, Copy, Field, Input, Modal, ModelSelect, Note, Screen, Select } from '../ui.tsx';
+import type { Alias } from '../types.ts';
+import { Button, Card, Chips, Confirm, Copy, Field, Input, Modal, ModelSelect, Note, Select } from '../ui.tsx';
 
 function AliasEditor({ alias, onClose }: { alias: Alias | null; onClose: () => void }) {
   const { all, reload } = useHub();
@@ -52,43 +52,25 @@ function AliasEditor({ alias, onClose }: { alias: Alias | null; onClose: () => v
   );
 }
 
-export default function Models() {
-  const { all, reload, go } = useHub();
+export default function Names() {
+  const { all, reload } = useHub();
   const [editing, setEditing] = useState<Alias | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Alias | null>(null);
-  const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<Service | ''>('');
-  const models = choices(all.providers, [], kind || undefined).filter((m) => m.id.toLowerCase().includes(search.toLowerCase()));
   return (
-    <Screen title="Models" about="What your programs can choose from. More models are turned on in Providers.">
-      <Card title="Your own names" side={<Button look="main" onClick={() => setEditing('new')} disabled={!all.providers.length}>New name</Button>}>
-        {!all.aliases.length && <p className="text-muted">Give a model a short name, or put several behind one name, so another answers when the first fails.</p>}
-        {all.aliases.map((a) => (
-          <div key={a.name} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
-            <b className="shrink-0">{a.name}</b>
-            <span className="min-w-0 flex-1 truncate text-muted">{a.targets.map((t) => t.model).join(a.spread ? ' + ' : ' → ')}</span>
-            <Copy text={a.name} look="quiet" />
-            <Button look="quiet" onClick={() => setEditing(a)}>Change</Button>
-            <Button look="quiet" onClick={() => setDeleting(a)}>Delete</Button>
-          </div>
-        ))}
-      </Card>
-      <Card title={`Models that are on (${models.length})`} side={<Button onClick={() => go('providers')}>Turn on more</Button>}>
-        <div className="mb-2 flex gap-2">
-          <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <Select aria-label="Kind" className="!w-44" value={kind} onChange={(e) => setKind(e.target.value as Service | '')}>
-            <option value="">Every kind</option>{all.services.map((s) => <option key={s} value={s}>{SERVICE_LABELS[s]}</option>)}
-          </Select>
+    <Card title="Your own names" side={<Button onClick={() => setEditing('new')} disabled={!all.providers.length}>New name</Button>}>
+      {!all.aliases.length && <p className="text-muted">For a program that insists on a name of its own, such as gpt-4o: choose which model answers to it. Several can stand behind one name.</p>}
+      {all.aliases.map((a) => (
+        <div key={a.name} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
+          <b className="shrink-0">{a.name}</b>
+          <span className="min-w-0 flex-1 truncate text-muted">{a.targets.map((t) => t.model).join(a.spread ? ' + ' : ' → ')}</span>
+          <Copy text={a.name} look="quiet" />
+          <Button look="quiet" onClick={() => setEditing(a)}>Change</Button>
+          <Button look="quiet" onClick={() => setDeleting(a)}>Delete</Button>
         </div>
-        <ul>{models.map((m) => (
-          <li key={m.id} className="flex items-center gap-3 border-t border-line py-1.5">
-            <span className="min-w-0 flex-1 truncate" title={m.id}>{m.id}</span><Chips services={m.services} /><Copy text={m.id} look="quiet" />
-          </li>
-        ))}</ul>
-      </Card>
+      ))}
       {editing && <AliasEditor alias={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {deleting && <Confirm title={`Delete “${deleting.name}”?`} text="Programs that ask for this name get an error until they use another one." action="Delete" onClose={() => setDeleting(null)}
         onConfirm={async () => { await api.deleteAlias(deleting.name); await reload(); }} />}
-    </Screen>
+    </Card>
   );
 }

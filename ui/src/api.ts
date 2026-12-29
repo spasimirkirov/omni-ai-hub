@@ -2,8 +2,9 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, UsageFilter,
+  Alias, AppEntry, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
+import type { Live } from './live.ts';
 
 export const catalog = () => invoke<{ presets: Preset[]; default_port: number }>('catalog');
 export const load = () => invoke<Everything>('load');
@@ -17,6 +18,12 @@ export const cancelSignIn = () => invoke<void>('cancel_sign_in');
 export const detectLocal = () => invoke<Found[]>('detect_local');
 export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
+/** The model in use for an ability, then its backups. */
+export const useModel = (ability: Service, models: string[]) => invoke<void>('use_model', { ability, models });
+/** `offers`: all it can do, for one that was off altogether. */
+export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
+export const offers = () => invoke<Offers[]>('offers');
+export const engineLive = (id: string, after: number | null) => invoke<Live>('engine_live', { id, after });
 export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
 export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });
 export const deleteApp = (id: string) => invoke<void>('delete_app', { id });

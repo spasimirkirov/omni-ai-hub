@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedServices, downloaded, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { abilityLines, allowedServices, downloaded, inUse, wav, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
-import type { Alias, OfferedModel, Preset, Provider } from './types.ts';
+import type { Alias, OfferedModel, Preset, Provider, Service, Uses } from './types.ts';
 
 const offered = (id: string, extra: Partial<OfferedModel> = {}): OfferedModel =>
   ({ id, free: false, services: ['chat'], price: null, recommended: false, released: '', ...extra });
@@ -107,4 +107,23 @@ test('every snippet has the address, and a quote cannot leave the command', () =
     assert.ok(s.code.includes('http://127.0.0.1:16664') && s.code.includes('fast'), s.id);
   }
   assert.ok(asCurl('http://x', '/chat', { a: "it's" }).includes("it'\\''s"));
+});
+
+test('an ability shows the one in use first, then what is on, then the rest', () => {
+  const p = (id: string, local: boolean, models: [string, Service[]][]) =>
+    ({ id, name: id, local, models: models.map(([m, services]) => ({ id: m, services })) }) as unknown as Provider;
+  const providers = [p('far', false, [['a', ['chat']], ['b', ['chat', 'vision']]]), p('near', true, [['c', ['chat']], ['say', ['tts']]])];
+  const offers = [{ provider: 'far', problem: null, models: ['a', 'new'].map((id) => offered(id, { services: ['chat', 'vision'] })) }];
+  const ids = (uses: Uses, ability: Service) => abilityLines(providers, offers, uses, ability).map((l) => l.id + (l.on ? '' : ' off'));
+  assert.deepEqual(ids({ chat: ['far/b'] }, 'chat'), ['far/b', 'near/c', 'far/a', 'far/new off']);
+  assert.deepEqual(ids({ chat: ['far/b'] }, 'vision'), ['far/b', 'far/a off', 'far/new off']);
+  assert.deepEqual(ids({}, 'decision'), ['near/c', 'far/a', 'far/b'], 'a chat model decides too');
+  assert.deepEqual([inUse({ chat: ['x'] }, 'vision'), inUse({ chat: ['x'], vision: ['y'] }, 'vision'), inUse({ chat: ['x'] }, 'tts')], [['x'], ['y'], []]);
+});
+
+test('a recording becomes a wav file', () => {
+  const file = wav(new Float32Array([0, 1, -2]), 16000);
+  assert.equal(file.length, 50);
+  assert.equal(String.fromCharCode(...file.slice(0, 4), ...file.slice(8, 12)), 'RIFFWAVE');
+  assert.deepEqual([...new Int16Array(file.buffer, 44)], [0, 32767, -32767]);
 });

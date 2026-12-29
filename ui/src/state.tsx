@@ -3,9 +3,10 @@ import { listen } from '@tauri-apps/api/event';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
-import type { Everything, Preset } from './types.ts';
+import type { Everything, Preset, Service } from './types.ts';
 
-export type Place = 'home' | 'providers' | 'models' | 'connections' | 'play' | 'usage' | 'settings';
+/** The ability menus are named by their ability. */
+export type Place = 'home' | 'providers' | 'connections' | 'play' | 'usage' | 'settings' | Service;
 interface Hub {
   all: Everything;
   presets: Preset[];
@@ -13,7 +14,8 @@ interface Hub {
   /** Without /v1 */
   base: string;
   reload: () => Promise<void>;
-  go: (place: Place) => void;
+  /** `kind`: what the Playground opens on. */
+  go: (place: Place, kind?: Service) => void;
 }
 const Context = createContext<Hub | null>(null);
 
@@ -23,7 +25,7 @@ export function useHub(): Hub {
   return hub;
 }
 
-export function HubProvider({ go, children }: { go: (place: Place) => void; children: ReactNode }) {
+export function HubProvider({ go, children }: { go: Hub['go']; children: ReactNode }) {
   const [all, setAll] = useState<Everything | null>(null);
   const [catalog, setCatalog] = useState<{ presets: Preset[]; default_port: number } | null>(null);
   const [error, setError] = useState('');

@@ -92,6 +92,11 @@ impl Provider {
         self.preset().map(|p| p.adapter).unwrap_or("")
     }
 
+    /// On this computer or in the home network: what is asked of it does not go out to the internet.
+    pub fn is_local(&self) -> bool {
+        Url::parse(&self.base_url).is_ok_and(|url| host_kind(&url) != HostKind::Public)
+    }
+
     pub fn key_optional(&self) -> bool {
         self.preset().map(|p| p.key_optional).unwrap_or(true)
     }
@@ -364,6 +369,9 @@ pub struct AppEntry {
     /// Micro-dollars a calendar month; requests with an unknown price do not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monthly_limit: Option<u64>,
+    /// Other models in use than everybody's, for each ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses: Option<BTreeMap<String, Vec<String>>>,
     /// The program that connected by itself (connect.rs), such as "pal-engine".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -502,20 +510,11 @@ impl Config {
         services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == "decision" && s == "chat")))
     }
 
-    /// The models chosen for an ability. Seeing and deciding are left to the chat model when nothing else was chosen.
-    pub fn chosen(&self, ability: &str) -> &[String] {
-        let list = |ability: &str| self.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
-        match list(ability) {
-            [] if matches!(ability, "vision" | "decision") => list("chat"),
-            chosen => chosen,
-        }
-    }
-
     /// Chooses a model for every ability that has none, from one provider or from all: those on this
     /// computer first, those run by strangers last. Never a video (each costs a lot), never a backup.
     pub fn fill_uses(&mut self, provider: Option<&str>) {
         let place = |p: &Provider| match p.preset().map(|preset| preset.category) {
-            Some("local") => 0,
+            _ if p.is_local() => 0,
             Some("unofficial") => 2,
             _ => 1,
         };
@@ -543,6 +542,33 @@ impl Config {
         }
         uses.retain(|_, models| !models.is_empty());
         self.uses = uses;
+    }
+
+    /// Turns a model on or off for one ability. One that was off altogether comes with everything it
+    /// `offers`; one that can do nothing any more goes off altogether.
+    pub fn switch_model(&mut self, ability: &str, id: &str, on: bool, offers: &[String]) -> Result<(), String> {
+        let ability = ability_named(ability).ok_or("Unknown ability")?;
+        let (provider, model) = id.split_once('/').filter(|(_, m)| !m.is_empty()).ok_or("Unknown model")?;
+        let provider = self.providers.iter_mut().find(|p| p.id == provider).ok_or("This provider was deleted")?;
+        let entry = provider.models.iter().position(|m| m.id == model);
+        let mut services = entry.map_or_else(|| offers.to_vec(), |i| provider.models[i].services.clone());
+        if on {
+            services.push(ability.into());
+        } else {
+            // Seeing and thinking are things a chat model does.
+            services.retain(|s| s != ability && !(ability == "chat" && (s == "vision" || s == "reasoning")));
+        }
+        match entry {
+            Some(i) if services.is_empty() => drop(provider.models.remove(i)),
+            Some(i) => provider.models[i].services = normalize_services(&services),
+            None if on => provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() }),
+            None => {}
+        }
+        if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision") {
+            self.uses.insert(ability.into(), vec![id.into()]);
+        }
+        self.prune_uses();
+        Ok(())
     }
 
     /// The user's choice: the model in use, then its backups. They are turned on for it.
@@ -731,5 +757,20 @@ mod tests {
         config.providers[0].models.remove(0);
         config.prune_uses();
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"tts": ["a/new"]}));
+    }
+
+    #[test]
+    fn a_switch_is_for_one_ability() {
+        let mut config = Config { providers: vec![with_models("a", "custom", json!([{"id": "m", "services": ["chat", "vision", "reasoning"]}]))], ..Default::default() };
+        config.fill_uses(None);
+        let services = |c: &Config| c.providers[0].model_services("m").map(<[String]>::to_vec);
+        config.switch_model("vision", "a/m", false, &[]).unwrap();
+        assert_eq!(services(&config).unwrap(), ["chat", "reasoning"]);
+        config.switch_model("chat", "a/m", false, &[]).unwrap();
+        assert!(services(&config).is_none() && config.uses.is_empty(), "it does nothing any more, so it is off");
+        config.switch_model("image", "a/new", true, &["images".into(), "chat".into(), "dance".into()]).unwrap();
+        assert_eq!(config.providers[0].model_services("new").unwrap(), ["chat", "images"], "a new one comes with all it can do");
+        assert_eq!(config.uses["images"], ["a/new"], "nothing was chosen yet");
+        assert!(config.switch_model("chat", "none/m", true, &[]).is_err());
     }
 }

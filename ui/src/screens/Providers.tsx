@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import * as api from '../api.ts';
+import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import SignIn from '../SignIn.tsx';
@@ -155,6 +156,7 @@ function Editor({ provider, preset, onAdded, onDone }:
   return (
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
       side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
+      {provider?.preset === 'basalt' && <EngineLive provider={provider} />}
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
@@ -237,8 +239,10 @@ export default function Providers() {
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and servers on your own computers." side={<Button look="main" onClick={() => setChoosing(true)}>Add a provider</Button>}>
       {!all.providers.length && <Note>Nothing here yet. Add your first provider.</Note>}
+      {([[true, 'Local'], [false, 'Cloud']] as const).map(([local, title]) => all.providers.some((p) => p.local === local) && <section key={title}>
+      <h2 className="mb-2 font-semibold text-muted">{title}</h2>
       <div className="grid grid-cols-2 gap-3">
-        {all.providers.map((p) => {
+        {all.providers.filter((p) => p.local === local).map((p) => {
           const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
           const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
           return (
@@ -255,6 +259,7 @@ export default function Providers() {
           );
         })}
       </div>
+      </section>)}
       {choosing && <Choose onClose={() => setChoosing(false)} onChoose={(preset) => { setChoosing(false); setOpen({ provider: null, preset }); }}
         onAdded={added} />}
     </Screen>

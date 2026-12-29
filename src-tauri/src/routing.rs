@@ -154,7 +154,7 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
     let ability = if asked.is_empty() { Some(need.service) } else { ability_named(asked) };
     if let Some(ability) = ability.filter(|_| !state.pal()) {
         let ability = if ability == "chat" && need.vision { "vision" } else { ability };
-        let chosen = config.chosen(ability);
+        let chosen = caller.chosen(&config, ability);
         if chosen.is_empty() {
             let message = format!("No model is chosen for {ability}. Choose one in Omni AI Hub, or name a model in the request.");
             return Err(refuse(404, message, "model_not_found"));

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import * as api from '../api.ts';
 import { pricesFrom } from '../logic.ts';
+import Names from './Names.tsx';
 import { useHub } from '../state.tsx';
 import { Button, Card, Field, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
 
@@ -69,6 +70,7 @@ export default function SettingsScreen() {
         </div>
         <p className="mt-2 text-[13px] text-muted">The public list of models.dev is downloaded. Nothing about you or your models is sent.</p>
       </Card>
+      <Names />
       <Card title="Your data">
         <p className="text-muted">Keys are in the key store of your system. Your conversations, pictures and recordings are never saved. The rest of the setup is in</p>
         <code className="mt-1 block font-mono text-[13px] break-all select-text">{all.config_path}</code>

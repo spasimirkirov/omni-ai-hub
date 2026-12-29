@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 
-use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Provider, PAL_SERVICES, SERVICES};
+use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Config, Provider, PAL_SERVICES, SERVICES};
 use crate::routing::Health;
 use crate::store::Store;
 use crate::upstream::{provider_models, GivenModel, UpstreamError};
@@ -137,6 +137,17 @@ pub struct Caller {
 impl Caller {
     pub fn allows_service(&self, service: &str) -> bool {
         self.app.as_ref().is_none_or(|a| a.allows_service(service))
+    }
+    /// The models that answer this program for an ability: its own choice, or everybody's.
+    pub fn chosen<'a>(&'a self, config: &'a Config, ability: &str) -> &'a [String] {
+        let own = |ability: &str| self.app.as_ref().and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
+        let every = |ability: &str| config.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
+        let mut lists = vec![own(ability), every(ability)];
+        // Seeing and deciding are left to the chat model when nothing else was chosen.
+        if matches!(ability, "vision" | "decision") {
+            lists.extend([own("chat"), every("chat")]);
+        }
+        lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default()
     }
     pub fn allows_model(&self, model: &str) -> bool {
         self.app.as_ref().is_none_or(|a| a.allows_model(model))
@@ -284,13 +295,13 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         }
         // "chat" and the like: whatever is in use for it.
         for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
-            if caller.allows_service(ability) && config.chosen(ability).iter().any(|m| caller.allows_model(m)) {
+            if caller.allows_service(ability) && caller.chosen(&config, ability).iter().any(|m| caller.allows_model(m)) {
                 data.push(json!({"id": name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
             }
         }
     }
     let in_use = |id: &str| -> Vec<&str> {
-        abilities().filter(|(ability, _)| config.chosen(ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
+        abilities().filter(|(ability, _)| caller.chosen(&config, ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
     };
     for (provider, result) in futures_util::future::join_all(jobs).await {
         match result {
@@ -345,9 +356,8 @@ async fn providers(State(state): State<Shared>, Extension(caller): Extension<Cal
         let ready = p.key_optional() || !state.store.key(&p.id).is_empty();
         let does = |s: &&&str| mine.iter().any(|m| m["services"].as_array().is_some_and(|list| list.iter().any(|x| x == **s)));
         let services: Vec<&&str> = SERVICES.iter().filter(does).collect();
-        let local = p.preset().is_some_and(|preset| preset.category == "local");
         (ready && !mine.is_empty())
-            .then(|| json!({"id": p.id, "object": "provider", "name": p.name, "local": local, "services": services, "models": mine.len()}))
+            .then(|| json!({"id": p.id, "object": "provider", "name": p.name, "local": p.is_local(), "services": services, "models": mine.len()}))
     };
     let data: Vec<Value> = config.providers.iter().filter_map(view).collect();
     Json(json!({"object": "list", "data": data, "errors": errors})).into_response()
@@ -390,6 +400,7 @@ pub fn router(state: Shared) -> Router {
     let connecting = if state.pal { Router::new() } else { connect::routes() };
     Router::new()
         .merge(connecting)
+        .merge(crate::short::routes(recordings))
         .route("/health", get(health))
         .route("/v1/models", get(models))
         .route("/v1/models/{*id}", get(model))

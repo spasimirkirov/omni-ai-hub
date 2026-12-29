@@ -645,6 +645,7 @@ async fn a_name_of_the_users_own_wins_over_an_ability() {
 async fn providers_and_their_models_are_found_by_name() {
     let hub = start(|c, base| {
         c.providers.push(provider("home", "basalt", base, &[("Qwen4-35B", "chat vision")]));
+        c.providers.push(provider("far", "openai", "https://api.example.com/v1", &[("cloudy", "chat")]));
         c.apps.push(AppEntry { models: Some(vec!["a/ok".into()]), ..app("some", "omni-some") });
         uses(c, "chat", &["home/Qwen4-35B"]);
     })
@@ -654,9 +655,9 @@ async fn providers_and_their_models_are_found_by_name() {
         async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
     };
     let all = get(KEY, "/v1/providers").await;
-    assert_eq!(all["data"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "home"]);
+    assert_eq!(all["data"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "home", "far"]);
     assert_eq!(all["data"][1], json!({"id": "home", "object": "provider", "name": "HOME", "local": true, "services": ["chat", "vision"], "models": 1}));
-    assert_eq!(all["data"][0]["local"], false);
+    assert_eq!(all["data"][2]["local"], false);
     let models = get(KEY, "/v1/providers/home/models").await;
     let model = &models["data"][0];
     assert_eq!((&model["id"], &model["name"], &model["in_use"]), (&json!("home/Qwen4-35B"), &json!("Qwen4-35B"), &json!(["chat", "vision", "decision"])));
@@ -680,4 +681,56 @@ async fn providers_and_their_models_are_found_by_name() {
     assert_eq!((some["data"].as_array().unwrap().len(), &some["data"][0]["id"]), (1, &json!("a")));
     assert_eq!(get("omni-some", "/v1/providers/home/models").await["error"]["code"], "provider_not_found");
     assert!(hub.ids(KEY).await.contains(&"chat".to_string()) && !hub.ids("omni-some").await.contains(&"chat".to_string()));
+}
+
+#[tokio::test]
+async fn the_short_addresses_do_the_same_as_the_long_ones() {
+    let hub = start(|c, _| {
+        for (ability, model) in [("chat", "a/ok"), ("vision", "a/eye"), ("decision", "a/ok2"), ("images", "a/img"), ("stt", "a/whisper")] {
+            uses(c, ability, &[model]);
+        }
+    })
+    .await;
+    let words = json!({"messages": [{"role": "user", "content": "hi"}]});
+    for (path, body) in [("/chat", words.clone()), ("/vision", words.clone()), ("/decision", words.clone()), ("/image", json!({"prompt": "a cat"}))] {
+        assert_eq!(hub.ask(path, body).await.0, 200, "{path}");
+    }
+    assert_eq!(hub.ask("/vision", json!({"model": "a/ok2", "messages": []})).await.0, 200, "a named model overrides it");
+    assert_eq!(hub.ask("/decision", json!({"model": "a/jev", "state": "x", "questions": {}})).await.0, 200);
+    assert_eq!(hub.seen.last().0, "/v1/decisions");
+    assert_eq!(hub.seen.models(), ["ok", "eye", "ok2", "img", "ok2", "jev"]);
+    let heard = hub.client.post(format!("{}/stt", hub.url)).bearer_auth(KEY).header("content-type", "audio/wav").body("RIFF").send().await.unwrap();
+    assert_eq!(heard.status(), 200);
+    assert_eq!(hub.client.post(format!("{}/chat", hub.url)).json(&words).send().await.unwrap().status(), 401, "with the same key");
+}
+
+#[tokio::test]
+async fn generate_takes_a_text_and_gives_a_text() {
+    let hub = start(|c, _| uses(c, "chat", &["a/ok"])).await;
+    let (status, _, answer) = hub.ask("/generate", json!({"prompt": "Hi", "system": "Be brief", "temperature": 0.5})).await;
+    assert_eq!((status, answer), (200, json!({"text": SECRET, "model": "a/ok"})));
+    let sent: Value = serde_json::from_slice(&hub.seen.last().2).unwrap();
+    assert_eq!(sent["messages"], json!([{"role": "system", "content": "Be brief"}, {"role": "user", "content": "Hi"}]));
+    assert!(sent["temperature"] == 0.5 && sent.get("prompt").is_none() && sent.get("system").is_none());
+    assert_eq!(hub.ask("/v1/generate", json!({"prompt": "Hi", "model": "a/ok2"})).await.2["model"], "a/ok2");
+    assert_eq!(hub.ask("/generate", json!({"prompt": " "})).await.0, 400);
+    assert_eq!(hub.ask("/generate", json!({"prompt": "Hi", "stream": true})).await.0, 400);
+    assert_eq!(hub.ask("/generate", json!({"prompt": "Hi", "model": "a/s401"})).await.2["error"]["code"].as_str().map(|c| c.is_empty()), Some(false));
+}
+
+#[tokio::test]
+async fn one_program_can_have_another_choice() {
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok"]);
+        let own = |ability: &str, model: &str| std::collections::BTreeMap::from([(ability.to_string(), vec![model.to_string()])]);
+        c.apps.push(AppEntry { uses: Some(own("chat", "a/eye")), ..app("own", "omni-own") });
+        c.apps.push(AppEntry { uses: Some(own("tts", "a/x")), ..app("same", "omni-same") });
+    })
+    .await;
+    let words = |content: Value| json!({"messages": [{"role": "user", "content": content}]});
+    for key in [KEY, "omni-own", "omni-same"] {
+        assert_eq!(hub.ask_as(key, "/v1/chat/completions", words(json!("hi"))).await.0, 200);
+    }
+    assert_eq!(hub.ask_as("omni-own", "/v1/chat/completions", words(picture())).await.0, 200, "its own chat model sees");
+    assert_eq!(hub.seen.models(), ["ok", "eye", "ok", "eye"]);
 }
