@@ -1,5 +1,6 @@
 import { Component, useState } from 'react';
 import type { ReactNode } from 'react';
+import * as api from './api.ts';
 import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
 import Home from './screens/Home.tsx';
@@ -54,6 +55,9 @@ function Frame({ place, go }: { place: Place; go: (p: Place) => void }) {
           {all.running ? `Running on port ${all.port}` : 'Not running'}
           <div>Version {all.version}</div>
         </div>
+        {/* The window's ✕ only hides it: this one ends it. */}
+        <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
+          onClick={() => void api.quit()}>Close Omni AI Hub</Button>
       </nav>
       <main className="min-h-0 overflow-auto">
         <Safe key={place}>

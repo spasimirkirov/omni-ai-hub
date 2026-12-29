@@ -85,7 +85,7 @@ a model does, and **Add by hand** adds one the provider does not list, with its 
 - Groq: [text to speech](https://console.groq.com/docs/text-to-speech) (`/openai/v1/audio/speech`, Orpheus models; voice list is only the docs' examples).
 - Google Gemini: [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) (chat, `images/generations` with `b64_json`, models; no speech).
 - OpenRouter: [image generation](https://openrouter.ai/docs/features/multimodal/image-generation) (its own `/api/v1/images`, not the OpenAI path: pictures not enabled).
-- OpenRouter sign-in: [OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth). Tested against a pretend server; not yet with a real account.
+- OpenRouter sign-in: [OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth). Tried with a real account on 2026-12-29.
 - Cerebras: [quickstart](https://inference-docs.cerebras.ai/quickstart), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), its public model list. Not tried with a real key.
 - Free ways to begin (first screen): [OpenRouter](https://openrouter.ai/docs/faq), [Groq](https://console.groq.com/docs/billing-faqs), [Gemini](https://ai.google.dev/gemini-api/docs/billing), [Cohere](https://docs.cohere.com/docs/rate-limits). Checked 2026-12-29. Mistral's free mode [includes no API usage](https://docs.mistral.ai/deployment/ai-studio/tier).
 - DeepInfra: [llms.txt index](https://docs.deepinfra.com/llms.txt), [OpenAI Images Generations](https://docs.deepinfra.com/api-reference/image-generation/openai-images-generations.md), [OpenAI Audio Speech](https://docs.deepinfra.com/api-reference/audio/openai-audio-speech.md), [OpenAI Models](https://docs.deepinfra.com/api-reference/models/openai-models.md).
@@ -95,7 +95,7 @@ a model does, and **Add by hand** adds one the provider does not list, with its 
 - Anthropic, Mistral, Ollama Cloud: chat and vision only (no image or speech endpoint is used).
 - API key pages: from each provider's quickstart where it names one (DeepSeek, Groq, Ollama, Gemini, OpenRouter, Together, Fireworks); OpenAI, Anthropic, Mistral, DeepInfra and ElevenLabs links are the providers' usual console pages, not quoted in the docs fetched.
 
-Nothing new in 0.6.0 (video, embeddings, reranking, decision, xAI, Cohere, TypeSafe, `/v1/responses`,
+Nothing that came with 0.6.0 (video, embeddings, reranking, decision, xAI, Cohere, TypeSafe, `/v1/responses`,
 `/v1/messages`) was tried with a paid account yet; it follows the documentation and passes tests
 against pretend servers. Also not verified against a live account: DeepInfra's audio response body (if it is JSON with a base64
 `audio` field the gateway decodes it, otherwise it passes audio bytes through), the exact

@@ -45,7 +45,7 @@ export default function SettingsScreen() {
           </div>
           <div className="flex items-center justify-between gap-4">
             <span className="text-muted">{all.stays ? 'Closing the window leaves the gateway running in the tray.' : 'Another program opened this window: closing it ends the app.'}</span>
-            <Button look="danger" onClick={() => void api.quit()}>Quit</Button>
+            <Button look="danger" onClick={() => void api.quit()}>Close Omni AI Hub</Button>
           </div>
         </div>
       </Card>
