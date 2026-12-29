@@ -40,8 +40,14 @@ not: **Download** (runs on this computer) or **Add a key** (online). Both can be
 One setting: **Keep everything loaded** · **Swap when needed** (default) · **I decide** (only Start and Stop).
 - **What fits.** The Hub reads the total and free memory of the graphics card and the computer, and works out what a
   model needs from its file (weights), the context size and the engine. Every model in a list, also before it is
-  downloaded, carries one of three marks: **Fits** (all on the card) · **Slower** (part of it in the computer's
-  memory) · **Too big**. Models that fit come first, the best of them is suggested.
+  downloaded, carries one mark: **Fits** (beside what is loaded now) · **Needs a swap** (fits after another model is
+  unloaded, and it says which) · **Slower** (part of it in the computer's memory) · **Too big**. Models that fit come
+  first, the best of them is suggested.
+- **The whole set counts**, not each model alone: one bar shows what every loaded model, other programs and the
+  reserve take, and what is left.
+- **Reserve**: how much graphics and computer memory always stays free for the rest. **Gaming mode** is one switch
+  that raises it to the user's number and unloads what no longer fits, after the running answers end.
+- On Windows the commit charge is watched too, not only free RAM: a load can fail for it while RAM looks free.
 - **Too big is refused**, with the numbers and with what would help: a smaller version of the model, a shorter
   context, or unloading something. How careful it is, is a setting (Careful · Usual · Off), because an estimate can be
   wrong. The numbers are measured again after every load and correct the next estimate.
@@ -82,12 +88,20 @@ first screen makes it visible.
   notice, so there are several sources, tried in turn.
 - The Hub offers its tools to programs as an **MCP server** on its own address, with the same key and permissions as
   models. A program that knows only chat can ask the Hub to run the tools itself.
+- First tools: `web_search`, `web_fetch`, `calculator`, `datetime`, `weather`, `image_generate` (with the chosen
+  picture provider), `file_read` (only in folders the user picked). Each connection has its own list of allowed tools.
+- Web search is an ability with providers and a fallback, like chat: no key, an own SearXNG, or a key (Brave Search).
+- `file_read` and the web in one conversation could carry a private file out: with both on, every address that did
+  not come from the user or from the search results is asked about.
+- Adding an MCP server is done by a person in the Hub's window. It is never a tool that a model can call.
 - The Hub can **use other MCP servers** that the user adds. One that starts a program on the computer is added only
   after the user has seen the exact command. A tool that changes something asks before it runs.
 - A page from the internet is data, never an order to the model: it is marked so, and it cannot start another tool
   that sends or changes something without asking. Addresses in the home network are never fetched.
 
 ## Not the Hub's work
+The Playground stays a place to try models. The Hub does not become another chat program.
+
 Memories, feelings and relations of a character (SQLite FTS5) belong to the program that has the character. The Hub
 keeps no conversations: that promise stays.
 
