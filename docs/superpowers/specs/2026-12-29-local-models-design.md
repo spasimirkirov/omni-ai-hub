@@ -50,6 +50,7 @@ sizes (light, balanced, best); searching all of Hugging Face comes later.
 | Pictures, light | SD 1.5 with LCM | OpenRAIL: has rules of use, show them |
 | Pictures, better | Z-Image Turbo, GGUF | Apache-2.0 |
 | Voice, English | Kokoro 82M | Apache-2.0 |
+| Voice, many languages, Bulgarian too | Supertonic 3, 122 MB, ready for sherpa | OpenRAIL: has rules of use, show them |
 | Voice, Bulgarian | Piper `bg_BG-dimitar` (not among sherpa's ready packages) | MIT, data CC0 |
 | Hearing | Whisper turbo or Parakeet v3, 465 to 537 MB; Whisper base, 197 MB, for weak computers | MIT / CC-BY-4.0 |
 
