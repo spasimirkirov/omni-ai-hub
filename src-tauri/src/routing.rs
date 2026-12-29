@@ -219,7 +219,14 @@ where
     let mut last = None;
     for target in &route.targets {
         call.asks(target);
-        match ask(target.clone()).await {
+        let mut target = target.clone();
+        // One the Hub runs itself is started first, or refused when it does not fit.
+        let ready = if target.provider.preset == crate::local::PRESET { crate::local::prepare(state, &mut target).await } else { Ok(()) };
+        let answer = match ready {
+            Ok(()) => ask(target.clone()).await,
+            Err(error) => Err(error),
+        };
+        match answer {
             Ok(answer) => {
                 call.row.error.clear();
                 if !call.silent {

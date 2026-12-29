@@ -99,8 +99,10 @@ function Chat({ as = 'chat' }: { as?: 'chat' | 'vision' | 'decision' }) {
   const [text, setText] = useState('');
   const [image, setImage] = useState('');
   const [error, setError] = useState('');
-  const first = models[0] || options[0]?.id || '';
-  const second = models[1] || options[1]?.id || first;
+  // A model picked here may be gone by now.
+  const [one, other] = models.map((id) => (options.some((o) => o.id === id) ? id : ''));
+  const first = one || options[0]?.id || '';
+  const second = other || options[1]?.id || first;
   const active = two ? [first, second] : [first];
   const can = (s: Service) => active.every((id) => options.find((o) => o.id === id)?.services.includes(s));
   const thinking = can('reasoning') ? effort : '';
@@ -170,7 +172,7 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
   const options = useOptions(kind);
   const [picked, setPicked] = useState('');
   const [state, setState] = useState<{ busy: boolean; error: string; shown: ReactNode }>({ busy: false, error: '', shown: null });
-  const model = picked || options[0]?.id || '';
+  const model = options.some((o) => o.id === picked) ? picked : options[0]?.id || '';
   if (!options.length) return <None kind={kind} />;
   const run = async () => {
     setState({ busy: true, error: '', shown: null });

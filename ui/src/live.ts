@@ -1,8 +1,8 @@
 // What a local engine says about itself (src-tauri/src/live.rs). Any field may be missing: another
 // version of the engine must not break the page.
 
-export interface LogLine { id: number; t: number; src: string; lvl: string; msg: string }
-interface Slot { id?: number; state?: string; tok_s?: number; generated?: number; ctx_used?: number; n_ctx?: number; prompt_tokens?: number }
+export interface LogLine { id: number; t: number | null; src: string; lvl: string; msg: string }
+interface Slot { id?: number | string; state?: string; tok_s?: number; generated?: number; ctx_used?: number; n_ctx?: number; prompt_tokens?: number }
 interface Past {
   id?: string; time?: number; slot?: number | null; prompt_tokens?: number; reused?: number | null; output_tokens?: number;
   decode_tok_s?: number | null; ttft_s?: number | null; duration_s?: number; finish?: string;

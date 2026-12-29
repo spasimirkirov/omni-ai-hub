@@ -41,6 +41,25 @@ export interface Everything {
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;
   update_prices: boolean; look_for_updates: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;
 }
+/** Does it fit in the memory now: beside the rest, after another model leaves, partly outside the card, if other programs close. */
+export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
+export interface LocalSettings {
+  build: string; downloads: string; folders: string[]; keep_card: number; keep_ram: number; care: 'careful' | 'usual' | 'off';
+  context: number; contexts: Record<string, number>; rest_minutes: number; paused: boolean; known: string[];
+}
+export interface LocalModel {
+  id: string; size: number; services: Service[]; state: string; need: number; fit: Fit; held: [number, number] | null;
+  context: number; context_most: number; ours: boolean;
+}
+export interface ReadyModel { id: string; name: string; about: string; licence: string; page: string; size: number; need: number; fit: Fit; sees: boolean }
+/** The models the Hub runs itself (src-tauri/src/local.rs). */
+export interface Local {
+  installed: string | null; old: boolean; running: boolean;
+  machine: { ram_total: number; ram_free: number; cards: { name: string; total: number; free: number | null }[]; shared: boolean };
+  room: [number, number]; builds: { id: string; size: number; suits: boolean }[]; models: LocalModel[]; ready: ReadyModel[];
+  jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
+  disk_free: number | null; others: [string, string][];
+}
 export interface Found { preset: string; name: string; models: number }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;

@@ -4,13 +4,12 @@ import * as api from './api.ts';
 import type { Live, LogLine } from './live.ts';
 import { addLogs, gigabytes, share, spark } from './live.ts';
 import { count } from './logic.ts';
-import type { Provider } from './types.ts';
 import { Button, Card, cx, Note, Tabs, Toggle } from './ui.tsx';
 
 type Tab = 'now' | 'requests' | 'slots' | 'hardware' | 'logs';
 const TABS: [Tab, string][] = [['now', 'Now'], ['requests', 'Requests'], ['slots', 'Slots'], ['hardware', 'Hardware'], ['logs', 'Logs']];
 const rate = (n: number | null | undefined) => (typeof n === 'number' ? n.toFixed(1) : '–');
-const clock = (s: number | undefined) => (s ? new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–');
+const clock = (s: number | null | undefined) => (s ? new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–');
 
 function Figure({ name, value, unit }: { name: string; value: string; unit?: string }) {
   return <div><p className="text-[13px] text-muted">{name}</p><p className="text-[22px] font-semibold tabular-nums">{value}{unit && <span className="ml-1 text-[13px] font-normal text-muted">{unit}</span>}</p></div>;
@@ -58,7 +57,8 @@ function Logs({ lines }: { lines: LogLine[] }) {
   );
 }
 
-export default function EngineLive({ provider }: { provider: Provider }) {
+/** `look` asks for the figures and the log lines after a number; it stays the same while this is open. */
+export default function EngineLive({ name: engine, look: ask }: { name: string; look: (after: number | null) => Promise<Live> }) {
   const [tab, setTab] = useState<Tab>('now');
   const [live, setLive] = useState<Live | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -72,7 +72,7 @@ export default function EngineLive({ provider }: { provider: Provider }) {
       let wait = 1000;
       if (!document.hidden) {
         try {
-          const next = await api.engineLive(provider.id, last.current);
+          const next = await ask(last.current);
           if (!current) return;
           setLive(next);
           setError('');
@@ -88,9 +88,9 @@ export default function EngineLive({ provider }: { provider: Provider }) {
     };
     void look();
     return () => { current = false; clearTimeout(timer); };
-  }, [provider.id, again]);
+  }, [ask, again]);
   if (error) return <Note tone="warn" side={<Button onClick={() => setAgain(again + 1)}>Look again</Button>}>{error} Its figures come here once it runs.</Note>;
-  if (!live) return <p role="status" className="text-muted">Asking {provider.name}…</p>;
+  if (!live) return <p role="status" className="text-muted">Asking {engine}…</p>;
   const { metrics, slots } = live;
   const now = metrics?.live;
   const gpus = metrics?.hardware?.gpus ?? [];
@@ -100,7 +100,7 @@ export default function EngineLive({ provider }: { provider: Provider }) {
   const at = has[tab] ? tab : tabs[0]?.[0];
   const line = metrics?.history?.tok_s ?? [];
   return (
-    <Card title={metrics?.engine?.model ?? provider.name} side={now?.state && <span className="text-[13px] text-muted"><span aria-hidden className={['unloaded', 'asleep'].includes(now.state) ? 'text-muted' : 'text-good'}>● </span>{now.state}</span>}>
+    <Card title={metrics?.engine?.model ?? engine} side={now?.state && <span className="text-[13px] text-muted"><span aria-hidden className={['unloaded', 'asleep', 'not started', 'nothing loaded'].includes(now.state) ? 'text-muted' : 'text-good'}>● </span>{now.state}</span>}>
       {at && <div className="mb-3"><Tabs label="Parts" tabs={tabs} value={at} onChange={setTab} /></div>}
       {!at && <p className="text-muted">This version of it does not give any figures.</p>}
       {at === 'now' && <>
@@ -108,7 +108,7 @@ export default function EngineLive({ provider }: { provider: Provider }) {
           <Figure name="Speed" value={rate(now?.tok_s ?? 0)} unit="tokens a second" />
           <Figure name="Requests running" value={count(now?.slots?.active)} />
           <Figure name="Waiting" value={count(now?.slots?.queue_depth)} />
-          <Figure name="Best so far" value={rate(metrics?.best?.decode?.tok_s)} unit="tokens a second" />
+          {metrics?.best && <Figure name="Best so far" value={rate(metrics.best.decode?.tok_s)} unit="tokens a second" />}
         </div>
         {line.length > 1 && <figure>
           <svg viewBox="0 0 600 90" preserveAspectRatio="none" className="h-24 w-full border-b border-line" role="img" aria-label={`Tokens a second in the last minute, at most ${rate(Math.max(...line.map((v) => v ?? 0)))}`}>
@@ -136,7 +136,7 @@ export default function EngineLive({ provider }: { provider: Provider }) {
             <p className="mt-1 text-[13px] text-muted tabular-nums">Graphics memory {gigabytes(g.mem_used)} of {gigabytes(g.mem_total)}</p>
           </div>))}
         <div>
-          <p className="mb-1 flex justify-between"><b>Computer</b><span className="text-muted tabular-nums">processor {typeof metrics?.hardware?.cpu === 'number' ? Math.round(metrics.hardware.cpu) : '–'}% busy</span></p>
+          <p className="mb-1 flex justify-between"><b>Computer</b><span className="text-muted tabular-nums">{typeof metrics?.hardware?.cpu === 'number' && `processor ${Math.round(metrics.hardware.cpu)}% busy`}</span></p>
           <Bar part={metrics?.hardware?.ram_used} whole={metrics?.hardware?.ram_total} label={`Memory used: ${share(metrics?.hardware?.ram_used, metrics?.hardware?.ram_total)}`} />
           <p className="mt-1 text-[13px] text-muted tabular-nums">Memory {gigabytes(metrics?.hardware?.ram_used)} of {gigabytes(metrics?.hardware?.ram_total)}</p>
         </div>

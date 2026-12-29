@@ -14,7 +14,7 @@
 //!   to the user's own servers (LM Studio, Ollama, custom), never to a cloud account.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -75,6 +75,8 @@ pub struct AppState {
     pub download: reqwest::Client,
     pub usage: Option<Arc<Usage>>,
     pub health: Health,
+    /// The models the Hub runs itself. Not under Pal Engine.
+    pub local: OnceLock<Arc<crate::local::Local>>,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -97,6 +99,7 @@ impl AppState {
             download: crate::upstream::download_client(),
             usage,
             health: Health::default(),
+            local: OnceLock::new(),
             unknown: Mutex::default(),
             requests: Default::default(),
             cache: Mutex::default(),
@@ -272,7 +275,8 @@ async fn given_models(state: &Shared, provider: &Provider) -> Result<Vec<GivenMo
 
 async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
     let config = state.store.config();
-    let jobs = config.providers.iter().map(|p| async move { (p, given_models(state, p).await) });
+    let there = config.providers.iter().filter(|p| !state.pal || p.preset != crate::local::PRESET);
+    let jobs = there.map(|p| async move { (p, given_models(state, p).await) });
     let (mut data, mut errors) = (Vec::new(), Vec::new());
     let allowed = |services: &[String]| -> Vec<String> {
         services.iter().filter(|s| caller.allows_service(s) && (!state.pal || PAL_SERVICES.contains(&s.as_str()))).cloned().collect()

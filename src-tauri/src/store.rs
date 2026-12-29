@@ -64,6 +64,13 @@ impl Home {
     pub fn config_path(&self) -> PathBuf {
         self.dir.join("config.json")
     }
+    /// Engines and models: many gigabytes, so not in the part of the profile Windows copies between computers.
+    pub fn local_dir(&self) -> PathBuf {
+        match std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows) && self.key_service == KEY_SERVICE) {
+            Some(dir) => PathBuf::from(dir).join("OmniAIHub"),
+            None => self.dir.join("local"),
+        }
+    }
     pub fn usage_path(&self) -> PathBuf {
         self.dir.join("usage.db")
     }

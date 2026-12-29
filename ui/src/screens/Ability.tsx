@@ -14,12 +14,14 @@ const ABOUT: Record<Service, string> = {
   video: 'Who makes videos. One can cost a few dollars, so nobody is ever chosen for you.',
 };
 const SHOWN = 60;
+/** What the Hub can run itself, with models it knows. */
+const LOCAL: Service[] = ['chat', 'vision', 'decision'];
 
 /** What the providers offer, asked again after five minutes or when a provider changed. */
 let known: { of: string; at: number; offers: Offers[] } | null = null;
 function useOffers(): { offers: Offers[]; busy: boolean } {
   const { all } = useHub();
-  const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint]));
+  const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint, p.preset === 'this-computer' && p.models.length]));
   const [offers, setOffers] = useState<Offers[]>(known?.offers ?? []);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -111,7 +113,7 @@ export default function Ability({ ability }: { ability: Service }) {
       <Card title="Models that can do it" side={<span className="text-[13px] text-muted" role="status">{busy ? 'Asking your providers…' : ''}</span>}>
         {lines.length > 5 && <Input aria-label="Search models" placeholder="Search by name or provider" className="mb-2" value={search} onChange={(e) => setSearch(e.target.value)} />}
         {offers.filter((o) => o.problem).map((o) => <p key={o.provider} className="mb-1 text-[13px] text-warn">! {all.providers.find((p) => p.id === o.provider)?.name}: {o.problem}</p>)}
-        {!lines.length && !busy && <Note side={<Button look="main" onClick={() => go('providers')}>Add a provider</Button>}>None of your providers has a model for this.</Note>}
+        {!lines.length && !busy && <Note side={<>{LOCAL.includes(ability) && <Button onClick={() => go('computer')}>Run one here</Button>}<Button look="main" onClick={() => go('providers')}>Add a provider</Button></>}>None of your providers has a model for this.</Note>}
         <ul>
           {shown.slice(0, SHOWN).map((l) => {
             // A chat model that decides is switched in Chat.

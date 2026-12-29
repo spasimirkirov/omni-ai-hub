@@ -1,13 +1,12 @@
 //! Programs that run models on this computer (llama.cpp first). The Hub runs no model itself: it
 //! downloads a fixed version, checks it, starts it for itself only and ends it when it ends.
-// Work in progress: the commands and the window that use this come next.
-#![allow(dead_code)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -24,34 +23,91 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+const LOST: &str = "The download stopped. Check your internet and try again.";
+/// How often a cut download goes on by itself before it says so.
+const TRIES: u32 = 6;
+
+/// For files of many gigabytes: only a silent connection ends it, not the time it takes.
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_gzip()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.url().scheme() == "https" && attempt.previous().len() < 5 { attempt.follow() } else { attempt.stop() }
+        }))
+        .user_agent("OmniAiHub")
+        .build()
+        .expect("http client")
+}
+
 /// Downloads to `to`. What arrives is checked while it is written: a file of another size or
-/// content is deleted and refused. `seen` hears how many bytes are there.
+/// content is deleted and refused. A cut download goes on where it stopped, also when it is asked
+/// for again later. `seen` hears how many bytes are there.
 pub async fn download(
     client: &reqwest::Client, package: &Package, to: &Path, cancel: &AtomicBool, seen: impl Fn(u64),
 ) -> Result<(), String> {
-    let result = write_checked(client, package, to, cancel, seen).await;
-    if result.is_err() {
-        let _ = fs::remove_file(to);
+    let mut tries = 0;
+    loop {
+        let before = fs::metadata(to).map_or(0, |m| m.len());
+        let result = write_checked(client, package, to, cancel, &seen).await;
+        let Err(problem) = result else { return Ok(()) };
+        if problem != LOST {
+            let _ = fs::remove_file(to);
+            return Err(problem);
+        }
+        // As long as something arrives it is worth going on.
+        tries = if fs::metadata(to).map_or(0, |m| m.len()) > before + 1024 * 1024 { 0 } else { tries + 1 };
+        if tries >= TRIES {
+            return Err(problem);
+        }
+        let wait = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(1 << tries) };
+        tokio::time::sleep(wait).await;
     }
-    result
 }
 
 async fn write_checked(
-    client: &reqwest::Client, package: &Package, to: &Path, cancel: &AtomicBool, seen: impl Fn(u64),
+    client: &reqwest::Client, package: &Package, to: &Path, cancel: &AtomicBool, seen: &impl Fn(u64),
 ) -> Result<(), String> {
-    let lost = "The download stopped. Check your internet and try again.";
-    let response = client.get(&package.url).send().await.map_err(|_| lost.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("The file could not be downloaded ({}).", response.status().as_u16()));
-    }
+    let lost = LOST;
     let disk = |e: std::io::Error| format!("The file could not be saved: {e}");
-    let mut file = fs::File::create(to).map_err(disk)?;
-    let (mut hash, mut done) = (Sha256::new(), 0u64);
+    let mut done = fs::metadata(to).map_or(0, |m| m.len());
+    if done >= package.size {
+        // Not ours, or whole but never checked: from the beginning.
+        fs::remove_file(to).map_err(disk)?;
+        done = 0;
+    }
+    let mut request = client.get(&package.url);
+    if done > 0 {
+        request = request.header("range", format!("bytes={done}-"));
+    }
+    let response = tokio::select! {
+        response = request.send() => response.map_err(|_| lost.to_string())?,
+        _ = cancelled(cancel) => return Err("Stopped.".into()),
+    };
+    let status = response.status().as_u16();
+    if matches!(status, 408 | 429 | 500..=599) {
+        return Err(lost.into());
+    }
+    if !response.status().is_success() {
+        return Err(format!("The file could not be downloaded ({status})."));
+    }
+    let mut hash = Sha256::new();
+    let mut file = if done > 0 && status == 206 {
+        let (path, start) = (to.to_path_buf(), hash);
+        hash = tokio::task::spawn_blocking(move || hashed(&path, start)).await.map_err(|e| e.to_string())?.map_err(disk)?;
+        fs::OpenOptions::new().append(true).open(to).map_err(disk)?
+    } else {
+        done = 0;
+        fs::File::create(to).map_err(disk)?
+    };
     let mut body = response.bytes_stream();
-    while let Some(part) = body.next().await {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Stopped.".into());
-        }
+    loop {
+        let part = tokio::select! {
+            part = body.next() => part,
+            _ = cancelled(cancel) => return Err("Stopped.".into()),
+        };
+        let Some(part) = part else { break };
         let part = part.map_err(|_| lost.to_string())?;
         done += part.len() as u64;
         if done > package.size {
@@ -68,6 +124,24 @@ async fn write_checked(
         return Err("The downloaded file is not the one we expect, so it was deleted.".into());
     }
     file.sync_all().map_err(disk)
+}
+
+async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Goes on with a hash over what is in a file already.
+fn hashed(path: &Path, mut hash: Sha256) -> std::io::Result<Sha256> {
+    let mut file = fs::File::open(path)?;
+    let mut part = vec![0; 1024 * 1024];
+    loop {
+        match file.read(&mut part)? {
+            0 => return Ok(hash),
+            n => hash.update(&part[..n]),
+        }
+    }
 }
 
 /// Unpacks a .zip or .tar.gz. Neither crate writes outside `into`, whatever the names in it say.
@@ -290,6 +364,29 @@ mod tests {
         // Once there, nothing is asked of the network.
         let nowhere = Package { url: "http://127.0.0.1:1/engine.zip".into(), ..good };
         assert_eq!(install(&client, &[nowhere], &dir, "engine", &go, |_| {}).await.unwrap(), program);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cut_download_goes_on_where_it_stopped() {
+        use axum::http::{HeaderMap, StatusCode};
+        let content: Vec<u8> = (0..5000u32).map(|n| n as u8).collect();
+        let package = Package { url: String::new(), size: 5000, sha256: hex(&Sha256::digest(&content)) };
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let app = axum::Router::new().route("/m", get(move |headers: HeaderMap| async move {
+            let from = headers.get("range").map_or(0, |r| r.to_str().unwrap()[6..].trim_end_matches('-').parse().unwrap());
+            seen.lock().unwrap().push(from);
+            let end = (from + 2000).min(content.len());
+            (if from > 0 { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK }, content[from..end].to_vec())
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let package = Package { url: format!("http://127.0.0.1:{}/m", listener.local_addr().unwrap().port()), ..package };
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let home = place();
+        download(&reqwest::Client::new(), &package, &home.join("m"), &AtomicBool::new(false), |_| {}).await.unwrap();
+        assert_eq!(*asked.lock().unwrap(), [0, 2000, 4000]);
+        assert_eq!(fs::metadata(home.join("m")).unwrap().len(), 5000);
         fs::remove_dir_all(home).unwrap();
     }
 

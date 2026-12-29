@@ -8,10 +8,14 @@ mod config;
 mod connect;
 mod elevenlabs;
 mod engine;
+mod fit;
+mod gguf;
 mod hub;
 mod lifecycle;
 mod live;
+mod local;
 mod logging;
+mod machine;
 mod media;
 mod pal;
 mod presets;
@@ -61,5 +65,5 @@ fn main() {
         std::process::exit(code);
     }
     let (store, usage) = open();
-    hub::run(store, usage, &args);
+    hub::run(store, usage, store::Home::find().local_dir(), &args);
 }

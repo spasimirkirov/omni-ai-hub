@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
@@ -100,6 +100,7 @@ const SHOWN = 100;
 function Editor({ provider, preset, onAdded, onDone }:
   { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onDone: () => void }) {
   const { reload } = useHub();
+  const live = useCallback((after: number | null) => api.engineLive(provider?.id ?? '', after), [provider?.id]);
   const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
   const [place, setPlace] = useState(splitBaseUrl(provider?.base_url ?? preset.base_url));
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
@@ -156,7 +157,7 @@ function Editor({ provider, preset, onAdded, onDone }:
   return (
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
       side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
-      {provider?.preset === 'basalt' && <EngineLive provider={provider} />}
+      {provider?.preset === 'basalt' && <EngineLive name={provider.name} look={live} />}
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
@@ -230,7 +231,8 @@ function Editor({ provider, preset, onAdded, onDone }:
 }
 
 export default function Providers() {
-  const { all, presets, reload } = useHub();
+  const { all, presets, reload, go } = useHub();
+  const own = all.providers.find((p) => p.preset === 'this-computer');
   const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
@@ -238,11 +240,17 @@ export default function Providers() {
   if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and servers on your own computers." side={<Button look="main" onClick={() => setChoosing(true)}>Add a provider</Button>}>
-      {!all.providers.length && <Note>Nothing here yet. Add your first provider.</Note>}
-      {([[true, 'Local'], [false, 'Cloud']] as const).map(([local, title]) => all.providers.some((p) => p.local === local) && <section key={title}>
+      {([[true, 'Local'], [false, 'Cloud']] as const).map(([local, title]) => (local || all.providers.some((p) => !p.local)) && <section key={title}>
       <h2 className="mb-2 font-semibold text-muted">{title}</h2>
       <div className="grid grid-cols-2 gap-3">
-        {all.providers.filter((p) => p.local === local).map((p) => {
+        {local && (
+          <button type="button" onClick={() => go('computer')} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
+            <Mark name="This computer" />
+            <span className="min-w-0 flex-1"><b>This computer</b> {own && <span className="text-muted">· {own.models.length} on</span>}
+              <span className="block text-[13px] text-muted">Models the Hub runs by itself: free, private, no other program needed.</span></span>
+          </button>
+        )}
+        {all.providers.filter((p) => p.local === local && p !== own).map((p) => {
           const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
           const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
           return (

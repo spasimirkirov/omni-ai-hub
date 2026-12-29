@@ -6,6 +6,7 @@ use serde::Serialize;
 pub const ALL_SERVICES: &[&str] = &crate::config::SERVICES;
 const CHAT: &[&str] = &["chat", "vision", "reasoning"];
 const CHAT_EMBED: &[&str] = &["chat", "vision", "reasoning", "embeddings"];
+const CHAT_EMBED_RANK: &[&str] = &["chat", "vision", "reasoning", "embeddings", "rerank"];
 const OPENAI_VOICES: &[&str] = &[
     "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar",
 ];
@@ -16,7 +17,7 @@ pub struct Preset {
     pub name: &'static str,
     pub base_url: &'static str,
     /// "local" (LM Studio / Ollama, here or in the home network), "cloud" (an account with a key),
-    /// "custom", "unofficial" (free, no account, run by strangers); "legacy" presets are not in the catalog, only kept for saved connections.
+    /// "custom", "unofficial" (free, no account, run by strangers), "own" (run by the Hub itself); "legacy" presets are not in the catalog, only kept for saved connections.
     pub category: &'static str,
     /// Extra request headers some OpenAI-compatible endpoints want (never the key itself).
     #[serde(skip)]
@@ -307,6 +308,16 @@ pub const PRESETS: &[Preset] = &[
         address_hint: "http://localhost:8080/v1",
         key_optional: true,
         description: "A fast engine for big open models on NVIDIA RTX 50 cards. Install and start it yourself; the port is the one in its config file.",
+        ..BASE
+    },
+    // The engine the Hub runs itself (local.rs). It has a page of its own, so it is not in the list to add.
+    Preset {
+        id: "this-computer",
+        name: "This computer",
+        category: "own",
+        services: CHAT_EMBED_RANK,
+        key_optional: true,
+        description: "Models the Hub runs itself, with llama.cpp.",
         ..BASE
     },
     // The two below are not in the catalog any more ("legacy"): LM Studio and Ollama (Local)

@@ -12,7 +12,7 @@ type Way = 'easy' | 'cheap' | 'local' | 'all';
 const WAYS: { id: Way; title: string; text: string }[] = [
   { id: 'easy', title: 'Easiest', text: 'Sign in once in your browser. Many models, free ones too.' },
   { id: 'cheap', title: 'Cheapest', text: 'Providers that let you begin without paying.' },
-  { id: 'local', title: 'On my computer', text: 'Ollama, LM Studio or Basalt. Free and private. Bigger models need a strong PC.' },
+  { id: 'local', title: 'On my computer', text: 'Free and private. Bigger models need a strong PC.' },
   { id: 'all', title: 'All providers', text: 'You have a key already, or know which one you want.' },
 ];
 
@@ -48,7 +48,7 @@ export default function Welcome() {
   };
   const signedIn = (provider: Provider) => { setAdded(provider); void reload(); };
   const choose = (next: Way) => { setWay(next); setChosen(''); setError(''); };
-  const finish = async (to?: 'providers') => {
+  const finish = async (to?: 'providers' | 'computer') => {
     await api.saveSettings({ welcomed: true }).catch((e) => setError(api.errorText(e)));
     if (to) go(to);
     await reload();
@@ -115,6 +115,7 @@ export default function Welcome() {
       {way === 'local' && (
         <Card title="Models on this computer" side={<Button onClick={look} busy={!found}>Look again</Button>}>
           <div className="flex flex-col gap-3">
+            <Note side={<Button look="main" onClick={() => void finish('computer')}>Choose a model</Button>}><b>The Hub can run models by itself.</b> It looks at your computer and shows which ones fit. No other program is needed.</Note>
             {found?.map((f) => (
               <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
                 {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
@@ -122,7 +123,7 @@ export default function Welcome() {
             ))}
             {found && !found.length && (
               <>
-                <p className="text-muted">Nothing is running yet. Install one of these, download a model in it, start it and look again.</p>
+                <p className="text-muted">Or use another program: install one of these, download a model in it, start it and look again.</p>
                 <div className="flex gap-4"><Link url="https://ollama.com/download">Get Ollama</Link><Link url="https://lmstudio.ai/download">Get LM Studio</Link></div>
                 <p className="text-[13px] text-muted">In LM Studio also turn on its server: Developer › Start Server.</p>
               </>

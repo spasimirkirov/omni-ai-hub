@@ -1,5 +1,5 @@
 // What the screens show and decide, without React: tested in logic.test.ts.
-import type { Alias, ModelEntry, OfferedModel, Offers, Preset, Provider, Service, Uses } from './types.ts';
+import type { Alias, Fit, ModelEntry, OfferedModel, Offers, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
 export const SERVICE_LABELS: Record<Service, string> = {
   chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice', images: 'Pictures', stt: 'Hearing',
@@ -75,6 +75,18 @@ export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses
 }
 
 /** A recording as a .wav file, which every hearing model reads. */
+/** What to tell of a model that may or may not fit. */
+export const FITS: Record<Fit, [string, 'good' | 'warn' | 'bad']> = {
+  fits: ['Fits', 'good'], swap: ['Fits, another one leaves', 'good'], slower: ['Works, but slower', 'warn'], busy: ['Close other programs first', 'warn'],
+  too_big: ['Too big', 'bad'],
+};
+
+/** The biggest one that runs well; when none does, the smallest there is. Without a graphics card a big one fits, but takes minutes to answer. */
+export function suggested(ready: ReadyModel[], card: boolean): string {
+  const well = ready.filter((m) => (m.fit === 'fits' || m.fit === 'swap') && (card || m.need < 6 * 2 ** 30)).sort((a, b) => b.need - a.need);
+  return (well[0] ?? [...ready].sort((a, b) => a.need - b.need)[0])?.id ?? '';
+}
+
 export function wav(samples: Float32Array, rate: number): Uint8Array<ArrayBuffer> {
   const out = new DataView(new ArrayBuffer(44 + samples.length * 2));
   const text = (at: number, s: string) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
