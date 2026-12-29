@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const PROVIDERS = {
   openai: 'openai', anthropic: 'anthropic', gemini: 'google', deepseek: 'deepseek', groq: 'groq', mistral: 'mistral',
   deepinfra: 'deepinfra', together: 'togetherai', fireworks: 'fireworks-ai', ollama: 'ollama-cloud', xai: 'xai', cohere: 'cohere',
+  cerebras: 'cerebras',
 };
 const source = process.argv[2];
 const all = source

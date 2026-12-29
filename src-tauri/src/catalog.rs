@@ -216,6 +216,8 @@ pub fn recommend(provider: &Provider, models: &mut [OfferedModel]) {
         for lab in ["openai/", "anthropic/", "google/", "deepseek/", "x-ai/"] {
             chosen.extend(order.iter().find(|i| models[**i].id.starts_with(lab) && is_chat(&models[**i]) && plain(&models[**i])));
         }
+        // A new account has no credit yet: this one answers all the same.
+        chosen.extend(order.iter().find(|i| models[**i].id == "openrouter/free"));
     } else {
         let current = |m: &OfferedModel| find(&provider.preset, &m.id).is_some_and(|k| k.text && !k.old);
         chosen.extend(order.iter().filter(|i| is_chat(&models[**i]) && plain(&models[**i]) && current(&models[**i])).take(5));
@@ -296,6 +298,24 @@ mod tests {
         assert_eq!(models[0].price, Some(Price { input: 300_000, output: 1_200_000, cached: None }));
         assert!(models[0].recommended && !models[1].recommended);
         assert_eq!((models[2].services[0].as_str(), models[3].services[0].as_str()), ("decision", "video"));
+    }
+
+    #[test]
+    fn a_new_openrouter_account_has_a_free_model_on() {
+        let models = list("openrouter", json!([
+            {"id": "openai/a", "created": 5, "endpoints": ["/api/v1/chat/completions"]},
+            {"id": "openrouter/free", "created": 1, "endpoints": ["/api/v1/chat/completions"]},
+            {"id": "openrouter/auto", "created": 1, "endpoints": ["/api/v1/chat/completions"]}
+        ]));
+        assert_eq!(models.iter().filter(|m| m.recommended).map(|m| m.id.as_str()).collect::<Vec<_>>(), ["openai/a", "openrouter/free"]);
+    }
+
+    #[test]
+    fn cerebras_models_have_prices_and_abilities() {
+        assert!(price(&provider("cerebras"), "gpt-oss-120b").is_some());
+        let models = list("cerebras", json!([{"id": "gpt-oss-120b"}, {"id": "qwen-3.8-27b"}]));
+        assert_eq!(models[0].services, ["chat", "reasoning"]);
+        assert_eq!(models[1].services, ["chat", "vision", "reasoning"]);
     }
 
     #[test]

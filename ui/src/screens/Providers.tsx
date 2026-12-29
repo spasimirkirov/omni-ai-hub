@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
+import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
 import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toggle } from '../ui.tsx';
@@ -31,6 +32,10 @@ function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void;
         <Button look="main" type="submit" className="mb-[26px]" busy={state.busy} disabled={!found}>Add {found?.name}</Button>
       </form>
       {state.error && <div className="mb-4"><Note tone="bad">{state.error}</Note></div>}
+      <div className="mb-5 flex items-start justify-between gap-4 rounded-lg border border-line p-3">
+        <span><b>No key yet?</b><span className="block text-[13px] text-muted">Sign in to OpenRouter in your browser. Its key comes by itself.</span></span>
+        <SignIn onAdded={onAdded} />
+      </div>
       {GROUPS.map(([category, title]) => (
         <div key={category} className="mb-4">
           <h3 className="mb-2 font-semibold text-muted">{title}</h3>

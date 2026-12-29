@@ -74,6 +74,20 @@ export function modelFor(agent: string | undefined, providers: Provider[], alias
   return usable.find((c) => !allowed || allowed.includes(c.id))?.id ?? null;
 }
 
+/** The model a new connection is tried with: a free one if it has one, a new account may hold no credit. */
+export const trialModel = (provider: Provider): ModelEntry | undefined => {
+  const chats = provider.models.filter((m) => m.services.includes('chat'));
+  return chats.find((m) => m.id === 'openrouter/free' || m.id.endsWith(':free')) ?? chats[0];
+};
+
+/** How far a download is; `total` is 0 when its size is not known. */
+export function downloaded(done: number, total: number): { part: number | null; text: string } {
+  const mb = (n: number) => (n / 1e6).toFixed(1);
+  if (!done) return { part: 0, text: 'Starting…' };
+  if (!total) return { part: null, text: `${mb(done)} MB` };
+  return done >= total ? { part: 1, text: 'Installing…' } : { part: done / total, text: `${mb(done)} of ${mb(total)} MB` };
+}
+
 const NANO = 1e9;
 
 /** Never shows an unknown price as $0. */

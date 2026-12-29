@@ -11,6 +11,9 @@ export const saveProvider = (draft: ProviderDraft, key: KeyChange) => invoke<Pro
 export const deleteProvider = (id: string) => invoke<void>('delete_provider', { id });
 export const fetchModels = (draft: ProviderDraft, key: KeyChange) => invoke<OfferedModel[]>('fetch_models', { draft, key });
 export const quickAdd = (preset: string, key: string) => invoke<Provider>('quick_add', { preset, key });
+/** Ends when the browser came back, after `cancelSignIn`, or when nobody did anything for long. */
+export const openrouterSignIn = () => invoke<Provider>('openrouter_sign_in');
+export const cancelSignIn = () => invoke<void>('cancel_sign_in');
 export const detectLocal = () => invoke<Found[]>('detect_local');
 export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
@@ -24,8 +27,16 @@ export const programs = () => invoke<Program[]>('programs');
 export const openProgram = (id: string) => invoke<void>('open_program', { id });
 export const setPort = (port: number) => invoke<void>('set_port', { port });
 export const freePort = () => invoke<number>('free_port');
-export const saveSettings = (change: { theme?: string; welcomed?: boolean; updatePrices?: boolean }) => invoke<void>('save_settings', change);
+export const saveSettings = (change: { theme?: string; welcomed?: boolean; updatePrices?: boolean; lookForUpdates?: boolean }) => invoke<void>('save_settings', change);
 export const updatePrices = () => invoke<void>('update_prices');
+/** True when there is a newer version of the app. */
+export const lookForUpdate = () => invoke<boolean>('look_for_update');
+/** Ends only when it did not work: otherwise the app closes and the new one opens. */
+export function installUpdate(onProgress: (done: number, total: number) => void): Promise<void> {
+  const progress = new Channel<[number, number]>();
+  progress.onmessage = ([done, total]) => onProgress(done, total);
+  return invoke<void>('install_update', { progress });
+}
 export const setAutostart = (on: boolean) => invoke<void>('set_autostart', { on });
 export const usageReport = (filter: UsageFilter) => invoke<Report>('usage_report', { filter });
 export const usageRecent = (limit: number) => invoke<Row[]>('usage_recent', { limit });

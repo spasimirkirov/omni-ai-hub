@@ -12,6 +12,7 @@ import Welcome from './screens/Welcome.tsx';
 import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
+import Update from './Update.tsx';
 import { Button, cx } from './ui.tsx';
 
 const PLACES: [Place, string][] = [
@@ -47,7 +48,8 @@ function Frame({ place, go }: { place: Place; go: (p: Place) => void }) {
             {name}
           </button>
         ))}
-        <div className="mt-auto px-2 text-[13px] text-muted">
+        <div className="mt-auto"><Update /></div>
+        <div className="px-2 text-[13px] text-muted">
           <span className={all.running ? 'text-good' : 'text-bad'} aria-hidden>● </span>
           {all.running ? `Running on port ${all.port}` : 'Not running'}
           <div>Version {all.version}</div>

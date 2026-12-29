@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import * as api from './api.ts';
-import { chatReader, seconds } from './logic.ts';
+import { chatReader, seconds, trialModel } from './logic.ts';
 import type { Provider } from './types.ts';
 import { Button, Input, Note } from './ui.tsx';
 
 /** One question to a new connection, to see it work. */
 export default function QuickChat({ provider }: { provider: Provider }) {
-  const model = provider.models.find((m) => m.services.includes('chat'));
+  const model = trialModel(provider);
   const [question, setQuestion] = useState('Say hello in three languages.');
   const [answer, setAnswer] = useState('');
   const [state, setState] = useState<{ busy: boolean; error: string; ms: number | null }>({ busy: false, error: '', ms: null });

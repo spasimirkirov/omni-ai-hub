@@ -40,8 +40,8 @@ export function HubProvider({ go, children }: { go: (place: Place) => void; chil
     // Another window or program may have changed something.
     const again = () => void reload();
     window.addEventListener('focus', again);
-    const asked = listen('asking', again);
-    return () => { window.removeEventListener('focus', again); void asked.then((stop) => stop()); };
+    const heard = [listen('asking', again), listen('update', again)];
+    return () => { window.removeEventListener('focus', again); heard.forEach((h) => void h.then((stop) => stop())); };
   }, [reload]);
   useEffect(() => {
     const dark = window.matchMedia('(prefers-color-scheme: dark)');

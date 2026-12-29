@@ -29,7 +29,9 @@ use crate::presets::{preset_for, CUSTOM, PRESETS};
 use crate::programs::{ProgramView, Starter};
 use crate::routing::Trouble;
 use crate::server::{router, AppState, Shared, Unknown};
+use crate::signin::{self, SignIn};
 use crate::store::Store;
+use crate::update::{self, Updates};
 use crate::upstream::{check_key, list_models, OfferedModel};
 use crate::usage::{Filter, Report, Row, Usage};
 use crate::{info, warn};
@@ -52,6 +54,9 @@ pub struct Hub {
     playing: Mutex<HashMap<u32, oneshot::Sender<()>>>,
     /// Tell other programs where to find this one (hub.json). Not when it is Pal Engine's own copy.
     announces: bool,
+    pub updates: Updates,
+    /// Ends the sign-in that waits for the browser.
+    signing: Mutex<Option<oneshot::Sender<()>>>,
     /// The window was shown once: from then on its size is the user's.
     shown: AtomicBool,
 }
@@ -91,7 +96,7 @@ pub enum KeyChange {
 
 #[derive(Serialize)]
 struct Everything {
-    version: &'static str,
+    version: String,
     services: &'static [&'static str],
     providers: Vec<ProviderView>,
     aliases: Vec<Alias>,
@@ -111,6 +116,9 @@ struct Everything {
     autostart: bool,
     stays: bool,
     update_prices: bool,
+    look_for_updates: bool,
+    /// A newer version of the app, when there is one.
+    update: Option<update::View>,
     /// When the prices were last checked; none while the built-in ones are used.
     prices_checked: Option<i64>,
 }
@@ -325,7 +333,7 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
     let config = hub.store.config();
     let gateway = hub.gateway.lock().unwrap();
     Everything {
-        version: env!("CARGO_PKG_VERSION"),
+        version: app.package_info().version.to_string(),
         services: &SERVICES,
         providers: config.providers.iter().map(|p| hub.view(p, &config.pending_keys)).collect(),
         aliases: config.aliases.clone(),
@@ -343,6 +351,8 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         stays: hub.stays.load(Ordering::Relaxed),
         update_prices: config.settings.update_prices,
+        look_for_updates: config.settings.look_for_updates,
+        update: hub.updates.view(),
         prices_checked: crate::catalog::checked(),
     }
 }
@@ -376,7 +386,11 @@ async fn fetch_models(hub: State<'_, Hub>, draft: ProviderDraft, key: KeyChange)
 /// Adds a known provider in one step: checks the key, turns on a few good models, saves.
 #[tauri::command]
 async fn quick_add(hub: State<'_, Hub>, preset: String, key: String) -> Answer<ProviderView> {
-    let preset = preset_for(&preset).filter(|p| !p.base_url.is_empty()).ok_or("Unknown provider")?;
+    add_known(&hub, &preset, key).await
+}
+
+async fn add_known(hub: &Hub, preset: &str, key: String) -> Answer<ProviderView> {
+    let preset = preset_for(preset).filter(|p| !p.base_url.is_empty()).ok_or("Unknown provider")?;
     let mut draft = ProviderDraft {
         id: None,
         name: preset.name.into(),
@@ -395,6 +409,27 @@ async fn quick_add(hub: State<'_, Hub>, preset: String, key: String) -> Answer<P
     let on = offered.into_iter().filter(|m| m.recommended);
     draft.models = on.map(|m| ModelEntry { id: m.id, services: m.services, ..Default::default() }).collect();
     hub.save_provider(hub.provider_from(&draft)?, &change, &key)
+}
+
+/// The user signs in in the browser and the key comes by itself: nothing to copy.
+#[tauri::command]
+async fn openrouter_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<ProviderView> {
+    let signin = SignIn::begin().await?;
+    let (stop, stopped) = oneshot::channel();
+    // One at a time: an earlier one ends here.
+    *hub.signing.lock().unwrap() = Some(stop);
+    app.opener().open_url(signin.url.as_str(), None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"))?;
+    let key = tokio::select! {
+        key = signin.key(&hub.state.client, signin::KEYS_URL, signin::WAIT) => key,
+        _ = stopped => return Err("The sign-in was cancelled.".into()),
+    };
+    show(&app);
+    add_known(&hub, "openrouter", key?).await
+}
+
+#[tauri::command]
+fn cancel_sign_in(hub: State<'_, Hub>) {
+    hub.signing.lock().unwrap().take();
 }
 
 #[derive(Serialize)]
@@ -557,13 +592,20 @@ async fn free_port(hub: State<'_, Hub>) -> Answer<u16> {
 }
 
 #[tauri::command(async)]
-fn save_settings(hub: State<'_, Hub>, theme: Option<String>, welcomed: Option<bool>, update_prices: Option<bool>) -> Answer<()> {
+fn save_settings(
+    hub: State<'_, Hub>,
+    theme: Option<String>,
+    welcomed: Option<bool>,
+    update_prices: Option<bool>,
+    look_for_updates: Option<bool>,
+) -> Answer<()> {
     hub.store.update(|config| {
         if let Some(theme) = theme.filter(|t| ["system", "light", "dark"].contains(&t.as_str())) {
             config.settings.theme = theme;
         }
         config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
         config.settings.update_prices = update_prices.unwrap_or(config.settings.update_prices);
+        config.settings.look_for_updates = look_for_updates.unwrap_or(config.settings.look_for_updates);
         Ok(())
     })
 }
@@ -571,6 +613,18 @@ fn save_settings(hub: State<'_, Hub>, theme: Option<String>, welcomed: Option<bo
 #[tauri::command]
 async fn update_prices(hub: State<'_, Hub>) -> Answer<()> {
     crate::prices::update(&hub.store).await.map_err(|e| format!("The prices were not updated: {e}"))
+}
+
+/// True when there is a newer version of the app.
+#[tauri::command]
+async fn look_for_update(app: AppHandle, hub: State<'_, Hub>) -> Answer<bool> {
+    update::look(&app, &hub.updates).await
+}
+
+/// Installs it. The page hears how much is downloaded: [so far, all or 0].
+#[tauri::command]
+async fn install_update(app: AppHandle, hub: State<'_, Hub>, progress: Channel<(u64, u64)>) -> Answer<()> {
+    update::install(&app, &hub.updates, |done, all| drop(progress.send((done, all))), || hub.usage.flush()).await
 }
 
 #[tauri::command(async)]
@@ -778,7 +832,7 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
     let (hidden, from_pal) = (has(args, "--hidden"), has(args, "--settings"));
     let (store, usage) = (Arc::new(store), Arc::new(usage));
     let state = AppState::new(store.clone(), Some(usage.clone()), random_token(), false).expect("the token is long enough");
-    let hub = Hub { store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), announces: !from_pal, shown: AtomicBool::new(false) };
+    let hub = Hub { store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             if !has(&args, "--settings") {
@@ -790,6 +844,7 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(hub)
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -804,6 +859,10 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
                 warn!("{problem}");
             }
             tauri::async_runtime::spawn(crate::prices::keep_fresh(hub.store.clone()));
+            // Pal Engine replaces its own copy itself.
+            if hub.announces {
+                tauri::async_runtime::spawn(update::keep_looking(handle.clone(), hub.store.clone()));
+            }
             let (state, window) = (hub.state.clone(), handle.clone());
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -833,8 +892,8 @@ pub fn run(store: Store, usage: Usage, args: &[String]) {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, detect_local, save_alias, delete_alias,
-            forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, set_autostart,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias,
+            forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])
         .build(tauri::generate_context!())

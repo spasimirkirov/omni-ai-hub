@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedServices, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService } from './logic.ts';
+import { allowedServices, downloaded, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider } from './types.ts';
 
@@ -85,6 +85,21 @@ test('a streamed answer is read wherever it is cut', () => {
     for (let i = 0; i < text.length; i += size) read(text.slice(i, i + size));
     assert.deepEqual([said, thought], ['Hi', 'hm']);
   }
+});
+
+test('the first question goes to a free model when there is one', () => {
+  const provider = (...ids: string[]) => ({ models: ids.map((id) => ({ id, services: id === 'pic:free' ? ['images'] : ['chat'] })) }) as unknown as Provider;
+  assert.equal(trialModel(provider('anthropic/a', 'openrouter/free'))?.id, 'openrouter/free');
+  assert.equal(trialModel(provider('a', 'pic:free', 'b:free'))?.id, 'b:free');
+  assert.equal(trialModel(provider('a', 'b'))?.id, 'a');
+  assert.equal(trialModel(provider('pic:free')), undefined);
+});
+
+test('a download shows how far it is, also when its size is not known', () => {
+  assert.deepEqual(downloaded(0, 0), { part: 0, text: 'Starting…' });
+  assert.deepEqual(downloaded(5_000_000, 10_000_000), { part: 0.5, text: '5.0 of 10.0 MB' });
+  assert.deepEqual(downloaded(2_500_000, 0), { part: null, text: '2.5 MB' });
+  assert.deepEqual(downloaded(12, 10), { part: 1, text: 'Installing…' });
 });
 
 test('every snippet has the address, and a quote cannot leave the command', () => {

@@ -10,6 +10,15 @@ export default function SettingsScreen() {
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const run = (job: Promise<unknown>, done = '') =>
     job.then(() => setMessage(done ? { tone: 'good', text: done } : null), (e) => setMessage({ tone: 'bad', text: api.errorText(e) })).then(reload);
+  const [looking, setLooking] = useState(false);
+  const look = async () => {
+    setLooking(true);
+    const text = await api.lookForUpdate().then(
+      (newer) => ({ tone: 'good' as const, text: newer ? 'There is a new version: press Update on the left.' : 'You have the newest version.' }),
+      (e) => ({ tone: 'bad' as const, text: api.errorText(e) }));
+    setMessage(text);
+    setLooking(false);
+  };
   return (
     <Screen title="Settings">
       {message && <Note tone={message.tone}>{message.text}</Note>}
@@ -39,6 +48,16 @@ export default function SettingsScreen() {
             <Button look="danger" onClick={() => void api.quit()}>Quit</Button>
           </div>
         </div>
+      </Card>
+      <Card title="New versions">
+        <div className="flex items-center justify-between gap-4">
+          <span>Look for a new version every day <span className="text-muted">({all.update ? `${all.update.version} is ready` : `you have ${all.version}`})</span></span>
+          <span className="flex items-center gap-3">
+            <Button busy={looking} onClick={() => void look()}>Look now</Button>
+            <Toggle label="Look for a new version every day" on={all.look_for_updates} onChange={(on) => void run(api.saveSettings({ lookForUpdates: on }))} />
+          </span>
+        </div>
+        <p className="mt-2 text-[13px] text-muted">GitHub is asked for the newest version. Nothing about you is sent, and nothing is installed until you say so.</p>
       </Card>
       <Card title="Prices">
         <div className="flex items-center justify-between gap-4">

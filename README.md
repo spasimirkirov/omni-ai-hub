@@ -16,14 +16,15 @@ any OpenAI-compatible server ─────────────┘         
 
 ## Open source, not signed yet
 
-Omni AI Hub is free and open source under the [MIT license](LICENSE). The installers are **not
-signed yet**, so Windows or macOS may warn you that the developer is unknown, or stop the app the
+Omni AI Hub is free and open source under the [MIT license](LICENSE). Updates carry our own signature,
+which the app checks before it installs them. The installers have **no paid certificate**, so Windows or macOS may warn you that the developer is unknown, or stop the app the
 first time you open it. If you would rather not run an unsigned program, read the code and
 [build it yourself](#development).
 
 ## The first minute
 
-1. Start the app and paste an API key, or click **Use it** if Ollama or LM Studio is running.
+1. Start the app and choose how to begin: sign in to OpenRouter in your browser (no key to copy), a provider
+   with a free start, Ollama or LM Studio on your computer, or any API key you have.
 2. Copy the address and the key into your program:
 
 ```
@@ -37,10 +38,10 @@ leaves it running in the tray.
 
 ## What it does
 
-- **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Mistral, xAI, Cohere,
+- **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
   DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Ollama and LM Studio on
   this computer or in your home network, and any other OpenAI-compatible server.
-  [Details](docs/providers.md)
+  [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
   embeddings, reranking and decision.
 - **Your own names:** put one or several models behind a name such as `fast`. When the first model
@@ -49,6 +50,8 @@ leaves it running in the tray.
   [For developers](docs/connect.md)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
+- **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
+  and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **A playground** for every kind of model, with two chat models side by side.
 
 Later: MCP, and running GGUF models with llama.cpp. The full plan is in the
@@ -99,6 +102,11 @@ npm run test:contract                                 # the built program, from 
 Set `OMNI_HUB_HOME` to an empty folder to try things without touching your own setup and keys.
 
 Installers: `npx tauri build`.
+
+A release is made by pushing a tag with the version of the app: set the same version in `package.json`,
+`src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `integrations/pal-engine/manifest.json`, then `git tag v0.7.0 && git push origin v0.7.0`. GitHub
+runs the tests, builds and signs the installers and publishes them; installed apps then offer the update. The
+key that signs updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
 
 | Folder | What is in it |
 |---|---|

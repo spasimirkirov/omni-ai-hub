@@ -21,7 +21,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_LIST: usize = 48 * 1024 * 1024;
 
 /// Our preset and the name models.dev has for it. The same as in scripts/update-catalog.mjs.
-const PROVIDERS: [(&str, &str); 12] = [
+const PROVIDERS: [(&str, &str); 13] = [
     ("openai", "openai"),
     ("anthropic", "anthropic"),
     ("gemini", "google"),
@@ -34,6 +34,7 @@ const PROVIDERS: [(&str, &str); 12] = [
     ("ollama", "ollama-cloud"),
     ("xai", "xai"),
     ("cohere", "cohere"),
+    ("cerebras", "cerebras"),
 ];
 
 #[derive(Default, Serialize, Deserialize)]

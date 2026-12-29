@@ -20,7 +20,7 @@ export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } 
 export interface Preset {
   id: string; name: string; base_url: string; category: 'local' | 'cloud' | 'custom' | 'legacy'; services: Service[];
   agents: string[]; key_prefix: string; key_optional: boolean; address_hint: string; description: string; key_url: string;
-  pricing_url: string;
+  pricing_url: string; free_start: string;
 }
 export interface Alias { name: string; spread: boolean; targets: { model: string; weight: number }[] }
 export interface AppEntry {
@@ -34,7 +34,7 @@ export interface Everything {
   theme: 'system' | 'light' | 'dark'; welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
   config_path: string; unknown: { model: string; app: string }[]; asking: { id: number; program: string; name: string }[];
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;
-  update_prices: boolean; prices_checked: number | null;
+  update_prices: boolean; look_for_updates: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;
 }
 export interface Found { preset: string; name: string; models: number }
 export interface Row {

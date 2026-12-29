@@ -400,5 +400,10 @@
   "tiny-aya-fire": {"text":true,"released":"2026-02-17"},
   "tiny-aya-global": {"text":true,"released":"2026-02-17"},
   "tiny-aya-water": {"text":true,"released":"2026-02-17"}
+},
+"cerebras": {
+  "gpt-oss-120b": {"in":350000,"out":750000,"cached":350000,"reasoning":true,"text":true,"released":"2025-08-05"},
+  "inkling-2-small": {"in":190000,"out":1500000,"cached":190000,"vision":true,"reasoning":true,"text":true,"released":"2026-11-05"},
+  "qwen-3.8-27b": {"in":990000,"out":1490000,"cached":990000,"vision":true,"reasoning":true,"text":true,"released":"2026-08-14"}
 }
 }

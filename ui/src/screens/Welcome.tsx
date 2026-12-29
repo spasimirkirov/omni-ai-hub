@@ -3,21 +3,36 @@ import * as api from '../api.ts';
 import Connect from '../Connect.tsx';
 import { presetForKey } from '../logic.ts';
 import QuickChat from '../QuickChat.tsx';
+import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import type { Found, Provider } from '../types.ts';
-import { Button, Card, Copy, Field, Input, Link, Note, Toggle } from '../ui.tsx';
+import { Button, Card, Copy, cx, Field, Input, Link, Note, Toggle } from '../ui.tsx';
+
+type Way = 'easy' | 'cheap' | 'local' | 'all';
+const WAYS: { id: Way; title: string; text: string }[] = [
+  { id: 'easy', title: 'Easiest', text: 'Sign in once in your browser. Many models, free ones too.' },
+  { id: 'cheap', title: 'Cheapest', text: 'Providers that let you begin without paying.' },
+  { id: 'local', title: 'On my computer', text: 'Ollama or LM Studio. Free and private. Bigger models need a strong PC.' },
+  { id: 'all', title: 'All providers', text: 'You have a key already, or know which one you want.' },
+];
 
 export default function Welcome() {
   const { all, presets, reload, go } = useHub();
   const [key, setKey] = useState('');
   const [chosen, setChosen] = useState('');
-  const [found, setFound] = useState<Found[]>([]);
+  const [way, setWay] = useState<Way>('easy');
+  const [found, setFound] = useState<Found[] | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [added, setAdded] = useState<Provider | null>(null);
-  useEffect(() => { api.detectLocal().then(setFound, () => {}); }, []);
+  const look = () => {
+    setFound(null);
+    api.detectLocal().then(setFound, () => setFound([]));
+  };
+  useEffect(look, []);
 
-  const cloud = presets.filter((p) => p.category === 'cloud');
+  const online = presets.filter((p) => p.category === 'cloud');
+  const cloud = way === 'cheap' ? online.filter((p) => p.free_start) : online;
   const preset = cloud.find((p) => p.id === chosen) ?? presetForKey(key, cloud);
   const add = async (id: string, withKey: string) => {
     setBusy(id);
@@ -31,6 +46,8 @@ export default function Welcome() {
     }
     setBusy('');
   };
+  const signedIn = (provider: Provider) => { setAdded(provider); void reload(); };
+  const choose = (next: Way) => { setWay(next); setChosen(''); setError(''); };
   const finish = async (to?: 'providers') => {
     await api.saveSettings({ welcomed: true }).catch((e) => setError(api.errorText(e)));
     if (to) go(to);
@@ -77,25 +94,73 @@ export default function Welcome() {
           Your {all.providers.length} providers from the earlier version are here: {all.providers.map((p) => p.name).join(', ')}.
         </Note>
       )}
-      {found.map((f) => (
-        <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
-          {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
-        </Note>
-      ))}
-      <Card>
-        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (preset && key.trim() && !busy) void add(preset.id, key); }}>
-          <Field label="Paste an API key" hint={preset ? <>This goes to <b className="text-ink">{preset.name}</b> only. {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</> : key.trim() ? 'Which provider is it from? Choose below.' : 'It is kept in the key store of your computer.'}>
-            {(id) => <Input id={id} type="password" autoFocus value={key} placeholder="sk-…" onChange={(e) => setKey(e.target.value)} />}
-          </Field>
-          <div role="group" aria-label="Provider" className="flex flex-wrap gap-1.5">
-            {cloud.map((p) => (
-              <Button key={p.id} look={preset?.id === p.id ? 'main' : 'plain'} aria-pressed={preset?.id === p.id} onClick={() => setChosen(p.id)}>{p.name}</Button>
+      <div role="group" aria-label="How to begin" className="grid grid-cols-2 gap-2">
+        {WAYS.map((w) => (
+          <button key={w.id} type="button" aria-pressed={way === w.id} disabled={!!busy} onClick={() => choose(w.id)}
+            className={cx('rounded-xl border p-4 text-left transition', way === w.id ? 'border-accent bg-accent-soft' : 'border-line bg-panel hover:border-accent')}>
+            <b className="block text-[15px]">{w.title}</b>
+            <span className="text-[13px] text-muted">{w.id === 'local' && found?.length ? `${found.map((f) => f.name).join(' and ')} ${found.length === 1 ? 'is' : 'are'} running now.` : w.text}</span>
+          </button>
+        ))}
+      </div>
+      {way === 'easy' && (
+        <Card title="One sign-in for many models">
+          <p className="mb-3 text-muted">
+            OpenRouter opens in your browser. Sign in or make a free account, allow Omni AI Hub, and come back here.
+            Free models have a daily limit. For the others you add credit there, whenever you want.
+          </p>
+          <SignIn onAdded={signedIn} />
+        </Card>
+      )}
+      {way === 'local' && (
+        <Card title="Models on this computer" side={<Button onClick={look} busy={!found}>Look again</Button>}>
+          <div className="flex flex-col gap-3">
+            {found?.map((f) => (
+              <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
+                {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
+              </Note>
             ))}
+            {found && !found.length && (
+              <>
+                <p className="text-muted">Nothing is running yet. Install one of these, download a model in it, start it and look again.</p>
+                <div className="flex gap-4"><Link url="https://ollama.com/download">Get Ollama</Link><Link url="https://lmstudio.ai/download">Get LM Studio</Link></div>
+                <p className="text-[13px] text-muted">In LM Studio also turn on its server: Developer › Start Server.</p>
+              </>
+            )}
+            {error && <Note tone="bad">{error}</Note>}
           </div>
-          {error && <Note tone="bad">{error}</Note>}
-          <Button look="main" type="submit" busy={!!busy} disabled={!preset || !key.trim()}>Add {preset?.name ?? 'provider'}</Button>
-        </form>
-      </Card>
+        </Card>
+      )}
+      {(way === 'cheap' || way === 'all') && (
+        <Card>
+          <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (preset && key.trim() && !busy) void add(preset.id, key); }}>
+            {way === 'cheap' ? (
+              <div role="group" aria-label="Provider" className="flex flex-col gap-2">
+                {cloud.map((p) => (
+                  <div key={p.id} className={cx('flex items-center justify-between gap-3 rounded-lg border p-3', preset?.id === p.id ? 'border-accent' : 'border-line')}>
+                    <button type="button" aria-pressed={preset?.id === p.id} onClick={() => setChosen(p.id)} className="min-w-0 flex-1 text-left">
+                      <b>{p.name}</b><span className="block text-[13px] text-muted">{p.free_start}</span>
+                    </button>
+                    <span className="shrink-0"><Link url={p.key_url}>Get a key</Link></span>
+                  </div>
+                ))}
+                <p className="text-[13px] text-muted">Limits and rules are the provider's own and change. Check them on its page.</p>
+              </div>
+            ) : (
+              <div role="group" aria-label="Provider" className="flex flex-wrap gap-1.5">
+                {cloud.map((p) => (
+                  <Button key={p.id} look={preset?.id === p.id ? 'main' : 'plain'} aria-pressed={preset?.id === p.id} onClick={() => setChosen(p.id)}>{p.name}</Button>
+                ))}
+              </div>
+            )}
+            <Field label="Paste an API key" hint={preset ? <>This goes to <b className="text-ink">{preset.name}</b> only. {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</> : key.trim() ? 'Which provider is it from? Choose above.' : 'It is kept in the key store of your computer.'}>
+              {(id) => <Input id={id} type="password" value={key} placeholder="sk-…" onChange={(e) => setKey(e.target.value)} />}
+            </Field>
+            {error && <Note tone="bad">{error}</Note>}
+            <Button look="main" type="submit" busy={!!busy} disabled={!preset || !key.trim()}>Add {preset?.name ?? 'provider'}</Button>
+          </form>
+        </Card>
+      )}
       <div className="flex justify-between">
         <Button look="quiet" onClick={() => void finish('providers')}>Another server or address</Button>
         <Button look="quiet" onClick={() => void finish()}>Skip</Button>

@@ -29,6 +29,11 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match version $version"
             exit 1
           fi
+      # Without it nobody's app could take this version as an update: stop before the long builds.
+      - name: Check the key that signs updates is here
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: test -n "$KEY" || { echo "Add the repository secret TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -57,7 +62,7 @@ jobs:
         include:
           - { os: windows-latest, bundles: nsis }
           - { os: ubuntu-24.04, bundles: "appimage,deb" }
-          - { os: macos-latest, bundles: dmg }
+          - { os: macos-latest, bundles: "app,dmg" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -78,7 +83,12 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: npx tauri build --bundles ${{ matrix.bundles }}
+      # Only here: whoever builds from source has no key and needs none.
+      - name: Build, with signed files for the updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
       # Tauri names the files after the app, "Omni AI Hub_0.6.0_x64-setup.exe": awkward in a terminal.
       - name: Collect the files, with names without spaces
         run: |
@@ -99,10 +109,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: files
           merge-multiple: true
+      - name: The list installed apps read
+        run: node scripts/latest-json.mjs files "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}

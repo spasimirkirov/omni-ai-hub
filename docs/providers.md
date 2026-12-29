@@ -1,6 +1,7 @@
 # Providers and models
 
 What each provider offers through Omni AI Hub, and how models are registered.
+Not sure which to pick? See [What to use for what](recommendations.md).
 
 ## Presets
 
@@ -15,6 +16,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | chat, vision, reasoning, pictures, embeddings | |
 | DeepSeek | `https://api.deepseek.com/v1` | chat, reasoning | |
 | Groq | `https://api.groq.com/openai/v1` | chat, vision, reasoning, voice, hearing | Codex |
+| Cerebras | `https://api.cerebras.ai/v1` | chat, vision (pictures as data, not web links), reasoning | |
 | Mistral | `https://api.mistral.ai/v1` | chat, vision, reasoning, embeddings | |
 | xAI | `https://api.x.ai/v1` | chat, vision, reasoning, pictures | Codex |
 | Cohere | `https://api.cohere.ai/compatibility/v1` | chat, vision, reasoning, embeddings, reranking | |
@@ -28,6 +30,14 @@ A kind of model is offered only where the provider documents it (sources below).
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings; no key | depends on its version |
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
+
+## Connect with OpenRouter
+
+**Connect with OpenRouter**, on the first screen and in **Add a provider**, opens OpenRouter in your own
+browser. Sign in and allow Omni AI Hub: OpenRouter makes a key named "Omni AI Hub" and the app stores it like
+any other key. Nothing is copied. The app never sees your password, and you can delete the key on
+[OpenRouter's key page](https://openrouter.ai/keys) at any time. A new connection also turns on
+`openrouter/free`, which picks a free model, so it answers before you have added credit.
 
 ## Another computer in your home network
 
@@ -75,6 +85,9 @@ a model does, and **Add by hand** adds one the provider does not list, with its 
 - Groq: [text to speech](https://console.groq.com/docs/text-to-speech) (`/openai/v1/audio/speech`, Orpheus models; voice list is only the docs' examples).
 - Google Gemini: [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) (chat, `images/generations` with `b64_json`, models; no speech).
 - OpenRouter: [image generation](https://openrouter.ai/docs/features/multimodal/image-generation) (its own `/api/v1/images`, not the OpenAI path: pictures not enabled).
+- OpenRouter sign-in: [OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth). Tested against a pretend server; not yet with a real account.
+- Cerebras: [quickstart](https://inference-docs.cerebras.ai/quickstart), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), its public model list. Not tried with a real key.
+- Free ways to begin (first screen): [OpenRouter](https://openrouter.ai/docs/faq), [Groq](https://console.groq.com/docs/billing-faqs), [Gemini](https://ai.google.dev/gemini-api/docs/billing), [Cohere](https://docs.cohere.com/docs/rate-limits). Checked 2026-12-29. Mistral's free mode [includes no API usage](https://docs.mistral.ai/deployment/ai-studio/tier).
 - DeepInfra: [llms.txt index](https://docs.deepinfra.com/llms.txt), [OpenAI Images Generations](https://docs.deepinfra.com/api-reference/image-generation/openai-images-generations.md), [OpenAI Audio Speech](https://docs.deepinfra.com/api-reference/audio/openai-audio-speech.md), [OpenAI Models](https://docs.deepinfra.com/api-reference/models/openai-models.md).
 - Together AI: [OpenAI compatibility](https://docs.together.ai/docs/openai-api-compatibility), [audio speech](https://docs.together.ai/reference/audio-speech), [image generation](https://docs.together.ai/reference/post-images-generations) (`width`/`height`, `response_format: base64`).
 - Fireworks AI: [OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility) (completions and chat only). Its image generation is a separate non-OpenAI API and is not enabled.

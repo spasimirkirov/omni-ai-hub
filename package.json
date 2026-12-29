@@ -8,7 +8,7 @@
     "ui:build": "tsc -p ui && vite build ui",
     "test": "node --test \"ui/src/**/*.test.ts\"",
     "test:contract": "node --test integrations/pal-engine/contract.test.mjs",
-    "test:release": "node --test integrations/pal-engine/check-release.test.mjs",
+    "test:release": "node --test integrations/pal-engine/check-release.test.mjs scripts/latest-json.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

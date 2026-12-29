@@ -392,6 +392,9 @@ pub struct Settings {
     /// Look once a day for new prices (prices.rs).
     #[serde(default = "yes")]
     pub update_prices: bool,
+    /// Look once a day for a new version of the app (update.rs).
+    #[serde(default = "yes")]
+    pub look_for_updates: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -406,7 +409,7 @@ fn default_theme() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: DEFAULT_PORT, theme: default_theme(), welcomed: false, update_prices: true, extra: Map::new() }
+        Settings { port: DEFAULT_PORT, theme: default_theme(), welcomed: false, update_prices: true, look_for_updates: true, extra: Map::new() }
     }
 }
 

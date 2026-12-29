@@ -51,6 +51,8 @@ pub struct Preset {
     pub description: &'static str,
     pub key_url: &'static str,
     pub pricing_url: &'static str,
+    /// How one begins without paying, where the provider's docs promise it; never a price.
+    pub free_start: &'static str,
 }
 
 const BASE: Preset = Preset {
@@ -72,6 +74,7 @@ const BASE: Preset = Preset {
     description: "",
     key_url: "",
     pricing_url: "",
+    free_start: "",
 };
 
 pub const CUSTOM: Preset = Preset {
@@ -120,6 +123,7 @@ pub const PRESETS: &[Preset] = &[
         services: ALL_SERVICES,
         agents: &["responses", "messages"],
         images_style: "openrouter",
+        free_start: "Free models from several labs, with a daily limit.",
         key_prefix: "sk-or-",
         ..BASE
     },
@@ -134,13 +138,24 @@ pub const PRESETS: &[Preset] = &[
         pricing_url: "https://groq.com/pricing",
         agents: &["responses"],
         key_prefix: "gsk_",
+        free_start: "Free tier with limits. A card is asked for only when you upgrade.",
+        ..BASE
+    },
+    Preset {
+        id: "cerebras",
+        name: "Cerebras",
+        base_url: "https://api.cerebras.ai/v1",
+        description: "A few open models on its own chips, made for very fast answers. Pictures only as files, not as web links.",
+        key_url: "https://cloud.cerebras.ai",
+        pricing_url: "https://www.cerebras.ai/pricing",
+        stream_usage: false,
         ..BASE
     },
     Preset {
         id: "mistral",
         name: "Mistral",
         base_url: "https://api.mistral.ai/v1",
-        description: "European models: Mistral Large, Pixtral for vision, a free tier for testing.",
+        description: "European models: Mistral Large, Pixtral for vision, and embeddings.",
         key_url: "https://console.mistral.ai/api-keys",
         pricing_url: "https://mistral.ai/pricing",
         services: CHAT_EMBED,
@@ -165,6 +180,7 @@ pub const PRESETS: &[Preset] = &[
         key_url: "https://aistudio.google.com/apikey",
         pricing_url: "https://ai.google.dev/gemini-api/docs/pricing",
         key_prefix: "AIza",
+        free_start: "Free tier with limits. Google may use what you send there to improve its products.",
         ..BASE
     },
     Preset {
@@ -233,6 +249,7 @@ pub const PRESETS: &[Preset] = &[
         adapter: "cohere",
         description: "Search models: embeddings and reranking in many languages, and Command for chat.",
         key_url: "https://dashboard.cohere.com/api-keys",
+        free_start: "Free trial key with a monthly limit.",
         pricing_url: "https://cohere.com/pricing",
         ..BASE
     },
@@ -350,6 +367,23 @@ mod tests {
         assert_eq!(local, ["LM Studio", "Ollama (Local)"]);
         // Connections saved with the old "on another computer" presets still find theirs.
         assert!(preset_for("lmstudio-network").is_some() && preset_for("ollama-network").is_some());
+    }
+
+    #[test]
+    fn cerebras_is_ready_to_use() {
+        let preset = preset_for("cerebras").expect("a preset");
+        assert_eq!((preset.base_url, preset.category), ("https://api.cerebras.ai/v1", "cloud"));
+        assert_eq!(preset.services, CHAT);
+        assert!(preset.key_url.starts_with("https://cloud.cerebras.ai"));
+    }
+
+    #[test]
+    fn free_ways_to_begin_name_no_price() {
+        let free: Vec<_> = PRESETS.iter().filter(|p| !p.free_start.is_empty()).collect();
+        assert_eq!(free.iter().map(|p| p.id).collect::<Vec<_>>(), ["openrouter", "groq", "gemini", "cohere"]);
+        for preset in free {
+            assert!(preset.category == "cloud" && !preset.free_start.contains(['$', '€']), "{}", preset.id);
+        }
     }
 
     #[test]
