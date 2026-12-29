@@ -76,6 +76,25 @@ sizes (light, balanced, best); searching all of Hugging Face comes later.
 
 The light chat model above reads no pictures: Nixri needs one with vision beside it.
 
+## What an engine is doing, live
+One page in the Hub for every local engine, with the same parts; a part the engine has no figures for is not shown.
+- **Now**: tokens per second (answering and reading), with a chart of the last minute; running and waiting requests.
+- **Requests**: the recent ones, with model, tokens, share from cache, time to first token, speed.
+- **Slots**: what each one does, and how full its context is.
+- **Hardware**: load, temperature and memory of each card, processor, computer memory.
+- **Logs**: the last lines, all or warnings only.
+
+Where it comes from:
+- **Basalt**: `/metrics` (JSON: `live`, `requests`, `best`, `totals`, `hardware`, `history`), `/slots`, `/api/logs?after=`.
+  It works also for a Basalt the Hub did not start. `/api/state/stream` feeds Basalt's own page and allows eight
+  clients, so the Hub uses the endpoints meant for other programs.
+- **llama.cpp**: `/metrics` (Prometheus text, started with `--metrics`), `/slots`, and the log file the Hub writes. It
+  keeps no list of past requests: the Hub's own Usage has them.
+
+Asked about once a second, only while the page is open, by the Hub and not by the page (the key stays in the Hub).
+Every field may be missing: another version of the engine must not break the page. Logs are shown, never saved or
+sent on by the Hub. Load, unload and sleep are buttons of the memory part, not of this page's first version.
+
 ## A provider for each ability
 Chat, decisions, pictures in, pictures out, voice and hearing are each set on their own, local or online: a small local
 model for decisions, Gemini for vision, a voice on the processor. Aliases and their fallbacks do this already; the
