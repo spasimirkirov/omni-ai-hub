@@ -7,6 +7,7 @@ mod catalog;
 mod config;
 mod connect;
 mod elevenlabs;
+mod engine;
 mod hub;
 mod lifecycle;
 mod logging;
