@@ -31,6 +31,7 @@ use crate::programs::{ProgramView, Starter};
 use crate::catalog;
 use crate::routing::{split_model, Trouble};
 use crate::server::{router, AppState, Shared, Unknown};
+use crate::comfy::{self, Comfy};
 use crate::signin::{self, SignIn};
 use crate::store::Store;
 use crate::update::{self, Updates};
@@ -46,6 +47,8 @@ struct Gateway {
 }
 
 pub struct Hub {
+    /// Where pictures and videos are kept (made.rs).
+    made: std::path::PathBuf,
     store: Arc<Store>,
     usage: Arc<Usage>,
     state: Shared,
@@ -235,7 +238,16 @@ impl Hub {
         }
     }
 
+    fn comfy(&self) -> &Arc<Comfy> {
+        self.state.comfy.get().expect("it is set before the window opens")
+    }
+
     async fn offered(&self, provider: &Provider, key: &str) -> Answer<Vec<OfferedModel>> {
+        if provider.preset == comfy::PRESET {
+            self.comfy().ready(provider).await.map_err(|e| e.message)?;
+            let models = list_models(&self.state.client, provider, key).await.map_err(|e| e.message)?;
+            return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
+        }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
     }
@@ -606,6 +618,99 @@ fn local_open_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     app.opener().open_path(hub.local().open_folder()?.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Minutes after which a ComfyUI the Hub started ends when nobody asks for pictures.
+const COMFY_RESTS: u64 = 15;
+
+impl Hub {
+    /// The connection to ComfyUI, or what it would be.
+    fn comfy_provider(&self) -> Provider {
+        let preset = preset_for(comfy::PRESET).expect("it is in the list");
+        let found = self.store.config().providers.iter().find(|p| p.preset == preset.id).cloned();
+        found.unwrap_or_else(|| Provider { id: preset.id.into(), name: preset.name.into(), base_url: preset.base_url.into(), kind: "llm".into(), preset: preset.id.into(), ..Default::default() })
+    }
+}
+
+#[tauri::command]
+async fn comfy_view(hub: State<'_, Hub>) -> Answer<comfy::View> {
+    Ok(hub.comfy().view(&hub.comfy_provider()).await)
+}
+
+/// Uses the ComfyUI in this folder ("" = only one that runs already): starts it, and turns on what it can make.
+#[tauri::command]
+async fn comfy_use(hub: State<'_, Hub>, folder: String) -> Answer<ProviderView> {
+    let folder = match folder.trim().trim_matches('"') {
+        "" => String::new(),
+        named => comfy::recognise(std::path::Path::new(named)).ok_or("There is no ComfyUI in this folder. Choose the one that holds python_embeded, or main.py with its venv.")?.folder.display().to_string(),
+    };
+    hub.store.update(|config| {
+        config.comfy_folder = folder;
+        Ok(())
+    })?;
+    let mut provider = hub.comfy_provider();
+    for model in hub.offered(&provider, "").await? {
+        if !provider.models.iter().any(|m| m.id == model.id) {
+            provider.models.push(ModelEntry { id: model.id, services: model.services, ..Default::default() });
+        }
+    }
+    hub.save_provider(provider, &KeyChange::Keep, "")
+}
+
+#[tauri::command]
+async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
+    hub.comfy().rest(Some(&hub.comfy_provider())).await;
+    Ok(())
+}
+
+/// A workflow of the user becomes a model like the others.
+#[tauri::command(async)]
+fn comfy_save_workflow(hub: State<'_, Hub>, name: String, text: String) -> Answer<()> {
+    let id = format!("workflow/{}", hub.comfy().save_workflow(&name, &text)?);
+    let mut provider = hub.comfy_provider();
+    if !provider.models.iter().any(|m| m.id == id) {
+        provider.models.push(ModelEntry { id, services: vec!["images".into()], ..Default::default() });
+        hub.save_provider(provider, &KeyChange::Keep, "")?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn comfy_delete_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
+    hub.comfy().delete_workflow(&name)?;
+    let mut provider = hub.comfy_provider();
+    provider.models.retain(|m| m.id != format!("workflow/{name}"));
+    hub.save_provider(provider, &KeyChange::Keep, "").map(drop)
+}
+
+/// Downloads a set of files for ComfyUI. Ends when the model is there and turned on; `comfy_view` tells how far it is.
+#[tauri::command]
+async fn comfy_get(hub: State<'_, Hub>, id: String) -> Answer<String> {
+    let model = hub.comfy().get_set(&hub.comfy_provider(), &id).await?;
+    let mut provider = hub.comfy_provider();
+    if !provider.models.iter().any(|m| m.id == model) {
+        provider.models.push(ModelEntry { id: model.clone(), services: vec!["images".into()], ..Default::default() });
+        hub.save_provider(provider, &KeyChange::Keep, "")?;
+    }
+    Ok(model)
+}
+
+#[tauri::command]
+fn comfy_cancel(hub: State<'_, Hub>, id: String) {
+    hub.comfy().downloads.cancel(&id);
+}
+
+/// Keeps a picture or a video of the Playground as a file, and says where it is.
+#[tauri::command(async)]
+fn keep_made(hub: State<'_, Hub>, kind: String, session: String, base64: String) -> Answer<String> {
+    let raw = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|_| "The file could not be read")?;
+    crate::made::keep(&hub.made, &kind, &session, &raw).map(|p| p.display().to_string())
+}
+
+#[tauri::command(async)]
+fn open_made(app: AppHandle, hub: State<'_, Hub>, kind: String, session: Option<String>) -> Answer<()> {
+    let place = crate::made::place(&hub.made, &kind, session.as_deref())?;
+    app.opener().open_path(place.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn forget_unknown(hub: State<'_, Hub>, model: String) {
     hub.state.forget_unknown(&model);
@@ -910,6 +1015,7 @@ fn leave(app: &AppHandle) {
     if let Some(hub) = app.try_state::<Hub>() {
         hub.usage.flush();
         hub.local().end();
+        hub.comfy().end();
     }
     app.exit(0);
 }
@@ -969,12 +1075,15 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let (hidden, from_pal) = (has(args, "--hidden"), has(args, "--settings"));
     let (store, usage) = (Arc::new(store), Arc::new(usage));
     let state = AppState::new(store.clone(), Some(usage.clone()), random_token(), false).expect("the token is long enough");
+    let comfy = Arc::new(Comfy::new(local_dir.join("comfyui"), store.clone()));
+    let _ = state.comfy.set(comfy.clone());
+    let made = local_dir.clone();
     let local = Arc::new(Local::new(local_dir, store.clone()));
     if let Err(problem) = local.refresh() {
         warn!("The models on this computer were not read: {problem}");
     }
     let _ = state.local.set(local);
-    let hub = Hub { store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
+    let hub = Hub { made, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             if !has(&args, "--settings") {
@@ -1001,6 +1110,12 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                 warn!("{problem}");
             }
             tauri::async_runtime::spawn(crate::prices::keep_fresh(hub.store.clone()));
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    comfy.rest_when_idle(COMFY_RESTS).await;
+                }
+            });
             // Pal Engine replaces its own copy itself.
             if hub.announces {
                 tauri::async_runtime::spawn(update::keep_looking(handle.clone(), hub.store.clone()));
@@ -1036,6 +1151,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
+            comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, open_made,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

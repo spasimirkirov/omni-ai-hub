@@ -57,7 +57,7 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
         )
             .into_response(),
         "/v1/chat/completions" => Json(json!({"ok": true, "model": request["model"]})).into_response(),
-        "/v1/images/generations" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
+        "/v1/images/generations" | "/v1/images/edits" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
         "/v1/audio/speech" => ([("content-type", "audio/mpeg")], "ID3audio").into_response(),
         "/api/generation" if request["voice"] == "en_us_gone" => Json(json!({"success": false, "error": "No such voice"})).into_response(),
         // Each piece of the text comes back as its own base64, with its own padding.
@@ -260,6 +260,23 @@ async fn pictures_and_speech() {
     gw.post("/v1/images/generations", json!({"model": "a/dall-e-3", "prompt": "cat"})).send().await.unwrap();
     let sent: Value = serde_json::from_slice(&seen.last().2).unwrap();
     assert_eq!(sent["response_format"], "b64_json");
+    // Changing a picture: as JSON or as OpenAI's form, it reaches the provider as the form.
+    let png = b"\x89PNG-picture";
+    let encoded = format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png));
+    let asked = json!({"model": "a/gpt-image-1", "prompt": "make it blue", "images": [{"image_url": encoded}]});
+    let form = reqwest::multipart::Form::new().text("model", "a/gpt-image-1").text("prompt", "make it blue")
+        .part("image[]", reqwest::multipart::Part::bytes(png.to_vec()).file_name("x.png"));
+    for request in [gw.post("/v1/images/edits", asked), gw.client.post(format!("{}/v1/images/edits", gw.url)).bearer_auth(TOKEN).multipart(form)] {
+        let changed: Value = request.send().await.unwrap().json().await.unwrap();
+        assert_eq!(changed["data"][0]["b64_json"], "aGk=", "{changed}");
+        let (path, _, body) = seen.last();
+        let text = String::from_utf8_lossy(&body).into_owned();
+        assert!(path.contains("/v1/images/edits") && text.contains("PNG-picture") && text.contains("make it blue") && text.contains("name=\"image\""));
+    }
+    for wrong in [json!({"model": "a/gpt-image-1", "prompt": "x"}), json!({"model": "a/gpt-image-1", "prompt": "x", "images": ["http://192.168.1.1/a.png"]})] {
+        let refused: Value = gw.post("/v1/images/edits", wrong).send().await.unwrap().json().await.unwrap();
+        assert_eq!(refused["error"]["code"], "invalid_image");
+    }
     // A chat model cannot make pictures; a picture model cannot chat.
     let wrong = gw.post("/v1/chat/completions", json!({"model": "a/dall-e-3"})).send().await.unwrap();
     assert_eq!(wrong.status(), 404);

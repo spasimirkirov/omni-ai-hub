@@ -109,11 +109,113 @@ fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, aske
 }
 
 pub async fn images(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
-    let (body, route) = match parse_object(&raw).and_then(|body| {
-        let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("images"))?;
-        Ok((body, route))
-    }) {
-        Ok(found) => found,
+    match parse_object(&raw) {
+        Ok(body) => make_pictures(state, caller, body, vec![]).await,
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// A picture inside a request: a data address or bare base64. Never an address to fetch: it could
+/// lead into the home network.
+fn picture_in(value: &Value) -> Result<Vec<u8>, UpstreamError> {
+    let text = [&value["image_url"]["url"], &value["image_url"], &value["b64_json"], value].into_iter().find_map(Value::as_str);
+    let text = text.ok_or_else(|| bad_request("A picture is missing.", "invalid_image"))?;
+    let base64 = if text.starts_with("data:") { text.split_once(',').map_or("", |(_, b)| b) } else { text };
+    let raw = base64::engine::general_purpose::STANDARD.decode(base64).ok().filter(|r| !r.is_empty());
+    raw.ok_or_else(|| bad_request("Send the picture itself (base64 or a data: address), not a link to it.", "invalid_image"))
+}
+
+/// The form of OpenAI (image or image[], prompt, ...), or JSON with "images".
+async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u8>>), UpstreamError> {
+    let kind = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let broken = || bad_request("The request could not be read, or it is too big.", "invalid_input");
+    let (mut body, mut pictures) = (Map::new(), Vec::new());
+    if kind.starts_with("multipart/form-data") {
+        let mut form = Multipart::from_request(request, &()).await.map_err(|_| broken())?;
+        while let Some(field) = form.next_field().await.map_err(|_| broken())? {
+            let name = field.name().unwrap_or("").to_string();
+            match name.trim_end_matches("[]") {
+                "image" => pictures.push(field.bytes().await.map_err(|_| broken())?.to_vec()),
+                "mask" => return Err(bad_request("A mask is not supported: say in words what to change.", "unsupported_parameter")),
+                _ => {
+                    let text = field.text().await.map_err(|_| broken())?;
+                    let number = ["n", "seed", "steps", "cfg"].contains(&name.as_str()).then(|| serde_json::from_str::<Value>(&text).ok()).flatten();
+                    body.insert(name, number.unwrap_or(Value::String(text)));
+                }
+            }
+        }
+    } else {
+        body = parse_object(&Bytes::from_request(request, &()).await.map_err(|_| broken())?)?;
+        for name in ["images", "image"] {
+            match body.remove(name) {
+                Some(Value::Array(list)) => pictures.extend(list.iter().map(picture_in).collect::<Result<Vec<_>, _>>()?),
+                Some(one) => pictures.push(picture_in(&one)?),
+                None => {}
+            }
+        }
+    }
+    if pictures.is_empty() || pictures.iter().any(Vec::is_empty) {
+        return Err(bad_request("The picture to change is missing.", "invalid_image"));
+    }
+    if pictures.len() > 10 {
+        return Err(bad_request("Ten pictures at most.", "invalid_image"));
+    }
+    Ok((body, pictures))
+}
+
+pub async fn edits(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
+    match edit_request(request).await {
+        Ok((body, pictures)) => make_pictures(state, caller, body, pictures).await,
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// OpenAI's form for changing pictures.
+fn edit_form(model: &str, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> reqwest::multipart::Form {
+    let mut form = reqwest::multipart::Form::new().text("model", model.to_string()).text("prompt", prompt.to_string()).text("n", n.to_string());
+    if let Some(size) = size {
+        form = form.text("size", size.to_string());
+    }
+    for name in IMAGE_OPTIONS {
+        if let Some(value) = asked.get(name) {
+            form = form.text(name, value.as_str().map_or_else(|| value.to_string(), String::from));
+        }
+    }
+    for (i, picture) in pictures.iter().enumerate() {
+        let (kind, ending) = if picture.starts_with(b"\xff\xd8") { ("image/jpeg", "jpg") } else if picture.starts_with(b"RIFF") { ("image/webp", "webp") } else { ("image/png", "png") };
+        let part = reqwest::multipart::Part::bytes(picture.clone()).file_name(format!("picture-{i}.{ending}")).mime_str(kind).expect("a known type");
+        form = form.part(if pictures.len() > 1 { "image[]" } else { "image" }, part);
+    }
+    form
+}
+
+/// With the user's ComfyUI. Its own words beside OpenAI's: seed, steps, cfg, negative_prompt.
+async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
+    let comfy = state.comfy.get().ok_or_else(|| {
+        UpstreamError::new(503, "ComfyUI is used only while Omni AI Hub is open.", "comfyui_not_running", "api_error").failover(crate::upstream::Failover::Safe)
+    })?;
+    comfy.ready(&target.provider).await?;
+    // The language models of the Hub make room when they hold much of the card; they come back by themselves.
+    if let (Some(local), true) = (state.local.get(), comfy.is_crowded(&target.provider).await) {
+        let _ = local.unload(None).await;
+    }
+    let (width, height) = parse_size(size.unwrap_or("1024x1024"));
+    let whole = |side: u32| side.clamp(256, 4096) / 16 * 16;
+    let first = asked.get("seed").and_then(Value::as_u64).unwrap_or_else(|| rand::random::<u32>().into());
+    let mut made = Vec::new();
+    for i in 0..n {
+        let wish = crate::comfy_recipes::Wish {
+            prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
+            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![],
+        };
+        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
+    }
+    Ok(made)
+}
+
+async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
+    let route = match find(&state, &caller, body.get("model").and_then(Value::as_str), need("images")) {
+        Ok(route) => route,
         Err(error) => return error_answer(&error),
     };
     let Some(prompt) = body.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
@@ -122,16 +224,28 @@ pub async fn images(State(state): State<Shared>, Extension(caller): Extension<Ca
     let n = body.get("n").and_then(Value::as_u64).filter(|n| (1..=10).contains(n)).unwrap_or(1);
     let size = body.get("size").and_then(Value::as_str);
     let mut call = Call::new(&state, &caller, "images", route.alias.clone());
-    let (state_ref, body): (&Arc<AppState>, _) = (&state, &body);
+    let (state_ref, body, sources): (&Arc<AppState>, _, _) = (&state, &body, &sources);
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
+        if provider.adapter() == "comfyui" {
+            return Ok((with_comfy(state_ref, &target, prompt, n, size, body, sources).await?, Tokens::default()));
+        }
         if provider.adapter() == "elevenlabs" {
             let message = format!("{} does not make pictures.", provider.name);
             return Err(bad_request(message, "unsupported_service"));
         }
-        let (path, upstream) = image_request(&target, prompt, n, size, body);
-        let request = state_ref.client.post(upstream_url(provider, path)).headers(auth_headers(provider, &target.key));
-        let response = send_retry(request.json(&upstream).timeout(IMAGES_TIMEOUT)).await.map_err(|e| connection_error(provider, &e))?;
+        let response = if sources.is_empty() {
+            let (path, upstream) = image_request(&target, prompt, n, size, body);
+            let request = state_ref.client.post(upstream_url(provider, path)).headers(auth_headers(provider, &target.key));
+            send_retry(request.json(&upstream).timeout(IMAGES_TIMEOUT)).await
+        } else {
+            if provider.preset().is_some_and(|p| p.images_style != "openai") {
+                return Err(bad_request(format!("Changing pictures with {} is not supported yet.", provider.name), "unsupported_service"));
+            }
+            let form = edit_form(&target.model, prompt, n, size, body, sources);
+            state_ref.client.post(upstream_url(provider, "images/edits")).headers(auth_headers(provider, &target.key)).multipart(form).timeout(IMAGES_TIMEOUT).send().await
+        };
+        let response = response.map_err(|e| connection_error(provider, &e))?;
         let raw = read_ok(state_ref, provider, response, MAX_IMAGE_BYTES * 2).await?;
         let data: Value = serde_json::from_slice(&raw)
             .map_err(|_| UpstreamError::bad_answer(format!("{} sent an answer that is not JSON.", provider.name)))?;

@@ -60,6 +60,12 @@ export interface Local {
   jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
   disk_free: number | null; others: [string, string][];
 }
+/** The user's ComfyUI (src-tauri/src/comfy.rs). */
+export interface ComfyView {
+  copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; missing: [string, string][]; workflows: string[];
+  sets: { id: string; model: string; name: string; good_for: string; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
+  jobs: Local['jobs'];
+}
 export interface Found { preset: string; name: string; models: number }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;

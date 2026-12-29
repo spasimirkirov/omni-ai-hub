@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
+import Comfy from '../Comfy.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
@@ -99,7 +100,7 @@ const SHOWN = 100;
 
 function Editor({ provider, preset, onAdded, onDone }:
   { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onDone: () => void }) {
-  const { reload } = useHub();
+  const { all, reload } = useHub();
   const live = useCallback((after: number | null) => api.engineLive(provider?.id ?? '', after), [provider?.id]);
   const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
   const [place, setPlace] = useState(splitBaseUrl(provider?.base_url ?? preset.base_url));
@@ -116,6 +117,9 @@ function Editor({ provider, preset, onAdded, onDone }:
 
   const allowed = useMemo(() => allowedServices(preset.services), [preset]);
   const joined = joinBaseUrl(place);
+  // ComfyUI gets models while this page is open: they are saved already.
+  const comfy = preset.id === 'comfyui' ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
+  useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
   const lines = useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]);
   const shown = lines.filter((l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
   const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
@@ -157,6 +161,7 @@ function Editor({ provider, preset, onAdded, onDone }:
   return (
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
       side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
+      {preset.id === 'comfyui' && <Comfy onUsed={(p) => (p && !provider ? onAdded(p) : void reload())} />}
       {provider?.preset === 'basalt' && <EngineLive name={provider.name} look={live} />}
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}

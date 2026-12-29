@@ -68,3 +68,18 @@ a chat does not delete these files.
 ## Not now
 
 Sending the tools of the Hub to other programs, sampling, tasks.
+
+## The chat gets the files for ComfyUI
+
+The user says in the chat what they want to make; the model finds out what is missing and gets it. Tools of the Hub itself, given
+to the chat model when ComfyUI is connected:
+
+- `picture_models`: what is ready, and which sets can be downloaded: what each is good at, its size, and whether it fits this
+  computer (the same measure as for language models).
+- `download_picture_model`: one set, that is the model with its text encoder and VAE; files already there are not downloaded again.
+- `make_picture`: with a model that is ready.
+
+Rules: a download always asks the person first, with the names, the size and the free space on the disk. The sets are a list that
+comes with the Hub (address, size and SHA-256 of each file). For anything else the model may only propose a Hugging Face address
+of a `.safetensors` file; the question then says that the Hub has not checked it. Files go to the models folder of the chosen
+ComfyUI, first under a temporary name, and nothing there is ever overwritten. Progress and Cancel are shown in the chat.

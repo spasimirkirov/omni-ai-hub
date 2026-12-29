@@ -4,6 +4,9 @@
 
 mod calls;
 mod catalog;
+mod comfy;
+mod comfy_get;
+mod comfy_recipes;
 mod config;
 mod connect;
 mod elevenlabs;
@@ -16,6 +19,7 @@ mod live;
 mod local;
 mod logging;
 mod machine;
+mod made;
 mod media;
 mod pal;
 mod presets;

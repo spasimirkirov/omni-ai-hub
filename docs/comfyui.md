@@ -1,0 +1,40 @@
+# Pictures with ComfyUI
+
+**Providers › Add a provider › ComfyUI.** The Hub makes pictures with your own [ComfyUI](https://www.comfy.org/), for every
+program that asks for one.
+
+1. The Hub looks for the copies on this computer: **Comfy Desktop**, the **portable** one, or one installed by hand (with a
+   `venv`). Press **Use this one**, or type the folder of another.
+2. The models it can use are turned on. Under **Get a model** there are more: each says how big it is and whether it fits this
+   computer. The files are checked and put in ComfyUI's own models folder; nothing that is there is replaced.
+3. Choose the one in use under **Pictures**, or let programs ask for it by its name.
+
+ComfyUI does not have to run: the Hub starts it without a window at the first picture and ends it after 15 quiet minutes. One
+that you started yourself is used as it is and never closed. When less than half of the graphics card is free, the language
+models of the Hub are unloaded first; they come back at the next question.
+
+## What it can use
+
+Stable Diffusion checkpoints (1.5, XL), FLUX.1, FLUX.2 Klein 4B, FLUX.3 Klein, Z-Image, Qwen Image, Qwen Image 2.1, Qwen Image
+Edit and Anima. A model that lacks its text encoder or VAE is named on the page, with the file it needs. FLUX.3 Klein must be
+downloaded by hand: its licence has to be accepted on Hugging Face.
+
+## Your own workflow
+
+In ComfyUI choose **File › Export Workflow (API)**, then **Add a workflow** in the Hub. It becomes the model
+`comfyui/workflow/<name>`. The Hub finds where the prompt, the size, the seed and the pictures go. To say it yourself write
+`%prompt%`, `%negative%`, `%width%`, `%height%` or `%seed%` in the workflow.
+
+## For programs
+
+`POST /v1/images/generations` as with every provider. ComfyUI also takes `seed`, `steps`, `cfg` and `negative_prompt`.
+
+`POST /v1/images/edits` changes a picture: as OpenAI's form (`image` or `image[]`), or as JSON:
+
+```json
+{"model": "comfyui/flux-2-klein-4b", "prompt": "make the coat red", "images": [{"image_url": "data:image/png;base64,..."}]}
+```
+
+A link to a picture is refused: send the picture itself. Masks are not supported.
+
+Tried so far: against a server that answers as ComfyUI 0.43 does. The workflows follow ComfyUI's own templates.

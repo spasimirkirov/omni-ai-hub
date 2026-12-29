@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ComfyView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -36,6 +36,18 @@ export const localDelete = (model: string) => invoke<void>('local_delete', { mod
 export const localUnload = (model: string | null) => invoke<void>('local_unload', { model });
 export const localSave = (settings: LocalSettings) => invoke<void>('local_save', { settings });
 export const localOpenFolder = () => invoke<void>('local_open_folder');
+export const comfyView = () => invoke<ComfyView>('comfy_view');
+/** Starts the ComfyUI in this folder and turns on its models; '' uses the one that runs. */
+export const comfyUse = (folder: string) => invoke<Provider>('comfy_use', { folder });
+export const comfyRest = () => invoke<void>('comfy_rest');
+/** Ends when the files are there: `comfyView` tells how far it is. Gives the name of the new model. */
+export const comfyGet = (id: string) => invoke<string>('comfy_get', { id });
+export const comfyCancel = (id: string) => invoke<void>('comfy_cancel', { id });
+export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('comfy_save_workflow', { name, text });
+export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
+/** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
+export const keepMade = (kind: 'images' | 'videos', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
+export const openMade = (kind: 'images' | 'videos', session: string | null) => invoke<void>('open_made', { kind, session });
 export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
 export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });
 export const deleteApp = (id: string) => invoke<void>('delete_app', { id });

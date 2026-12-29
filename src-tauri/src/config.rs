@@ -506,13 +506,15 @@ pub struct Config {
     pub settings: Settings,
     pub local: LocalSettings,
     pub tools: Vec<ToolServer>,
+    /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
+    pub comfy_folder: String,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
     /// Fields a newer version added: kept as they are.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 9] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "pending_keys"];
+const KNOWN_FIELDS: [&str; 10] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -535,6 +537,7 @@ impl Config {
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             local: data.get("local").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
+            comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
@@ -559,6 +562,9 @@ impl Config {
         }
         if !self.tools.is_empty() {
             map.insert("tools".into(), serde_json::to_value(&self.tools).unwrap_or_default());
+        }
+        if !self.comfy_folder.is_empty() {
+            map.insert("comfy_folder".into(), self.comfy_folder.clone().into());
         }
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());

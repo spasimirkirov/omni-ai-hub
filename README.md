@@ -61,9 +61,10 @@ leaves it running in the tray.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
+- **Pictures with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A playground** for every kind of model, with two chat models side by side.
 
-Later: making pictures, voices and hearing on this computer, web search and MCP. The full plan is in the
+Later: voices and hearing on this computer, web search and MCP. The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).
 
 ## The API
@@ -77,7 +78,7 @@ Later: making pictures, voices and hearing on this computer, web search and MCP.
 | `POST /v1/chat/completions` | chat, vision and reasoning, with streaming |
 | `POST /v1/responses`, `POST /v1/messages` | for Codex and Claude Code; only with providers that speak them |
 | `POST /v1/embeddings`, `/v1/rerank`, `/v1/decisions` | |
-| `POST /v1/images/generations` | |
+| `POST /v1/images/generations`, `/v1/images/edits` | new pictures, and changing pictures |
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `GET /v1/audio/voices` | |
 | `POST /v1/videos`, `GET /v1/videos/{id}`, `/v1/videos/{id}/content` | |
 
@@ -104,7 +105,8 @@ on a model. A model that does not exist is an error, never quietly another one.
   computer and your home network.
 - The gateway listens on `127.0.0.1` only, needs an app key for every request (only the
   question "may I connect?" needs none) and refuses requests from web pages.
-- Your conversations, pictures and recordings are not stored. The statistics hold only numbers: when,
+- The conversations, pictures and recordings of your programs are not stored. Pictures you make in the Playground are kept as
+  files on your computer. The statistics hold only numbers: when,
   which app and model, how many tokens, how long, what it cost.
 - Once a day the app downloads the public price list of [models.dev](https://models.dev), so that
   costs stay current. Nothing about you is sent, and Settings can turn it off.

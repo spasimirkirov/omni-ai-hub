@@ -76,6 +76,12 @@ export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses
 
 /** A recording as a .wav file, which every hearing model reads. */
 /** What to tell of a model that may or may not fit. */
+/** The start of a session as the name of a folder: 2026-12-30_14-05-12, by the clock of this computer. */
+export function moment(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}_${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
+}
+
 export const FITS: Record<Fit, [string, 'good' | 'warn' | 'bad']> = {
   fits: ['Fits', 'good'], swap: ['Fits, another one leaves', 'good'], slower: ['Works, but slower', 'warn'], busy: ['Close other programs first', 'warn'],
   too_big: ['Too big', 'bad'],

@@ -385,6 +385,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
     if provider.adapter() == "tiktok" {
         return Ok(crate::tiktok::models());
     }
+    if provider.adapter() == "comfyui" {
+        return crate::comfy::list_models(client, provider).await;
+    }
     let response = send_retry(
         client.get(models_url(provider)).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30)),
     )

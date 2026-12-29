@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { abilityLines, allowedServices, downloaded, inUse, suggested, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { abilityLines, allowedServices, downloaded, inUse, moment, suggested, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
 const offered = (id: string, extra: Partial<OfferedModel> = {}): OfferedModel =>
   ({ id, free: false, services: ['chat'], price: null, recommended: false, released: '', ...extra });
+
+test('a session is named by its start', () => assert.equal(moment(new Date(2026, 0, 2, 3, 4, 5)), '2026-01-02_03-04-05'));
 
 test('seeing and thinking come and go with chat', () => {
   assert.deepEqual(toggleService([], 'vision'), ['chat', 'vision']);

@@ -410,7 +410,8 @@ mod tests {
     fn alive(pid: u32) -> bool {
         if cfg!(windows) {
             let list = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
-            String::from_utf8_lossy(&list.stdout).contains(&pid.to_string())
+            // By its name too: Windows soon gives the number to another program.
+            String::from_utf8_lossy(&list.stdout).to_lowercase().contains("ping.exe")
         } else {
             Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success()
         }

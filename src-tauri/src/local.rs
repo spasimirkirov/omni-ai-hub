@@ -938,7 +938,17 @@ fn log_lines(path: &Path, after: Option<u64>) -> Value {
 /// Before a request to a model of ours: starts the engine, makes room, refuses what does not fit.
 pub async fn prepare(state: &AppState, target: &mut Target) -> Result<(), UpstreamError> {
     let local = state.local.get().ok_or_else(|| no("The models on this computer answer only while Omni AI Hub is open.", "local_not_running"))?;
-    local.ready(target).await
+    let first = local.ready(target).await;
+    // ComfyUI keeps its models on the card after a picture: it gives the room back, once.
+    if let (Err(error), Some(comfy)) = (&first, state.comfy.get()) {
+        let provider = state.store.config().providers.iter().find(|p| p.preset == crate::comfy::PRESET).cloned();
+        if let (true, Some(provider)) = (error.code == "model_too_big" && !comfy.is_working(), provider) {
+            comfy.free(&provider).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            return local.ready(target).await;
+        }
+    }
+    first
 }
 
 impl Local {

@@ -1,0 +1,188 @@
+use super::*;
+use crate::config::Config;
+use crate::store::save_config;
+use crate::vault::MemoryVault;
+use axum::extract::{Path as Part, State};
+use axum::routing::{get as on_get, post};
+use axum::{Json, Router};
+
+struct Place(PathBuf);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn place() -> Place {
+    let dir = std::env::temp_dir().join(format!("omni-comfy-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    Place(dir)
+}
+
+fn put(path: PathBuf) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, b"x").unwrap();
+}
+
+fn comfy_in(dir: &Path) {
+    for file in ["main.py", "nodes.py", "comfy/sd.py"] {
+        put(dir.join(file));
+    }
+}
+
+fn comfy(place: &Place) -> Comfy {
+    save_config(&Config::default(), &place.0.join("config.json")).unwrap();
+    Comfy::new(place.0.join("comfyui"), Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![])))
+}
+
+#[test]
+fn a_portable_copy_is_known_from_its_outer_and_its_inner_folder() {
+    let place = place();
+    let root = place.0.join("ComfyUI_windows_portable");
+    comfy_in(&root.join("ComfyUI"));
+    put(root.join("python_embeded/python.exe"));
+    let copy = recognise(&root).unwrap();
+    assert_eq!((copy.kind, &copy.folder), ("portable", &root));
+    assert_eq!(recognise(&root.join("ComfyUI")), Some(copy));
+    assert_eq!(recognise(&place.0), None);
+}
+
+#[test]
+fn a_copy_of_comfy_desktop_gets_its_own_models_and_folders() {
+    let place = place();
+    let root = place.0.join("Comfy-Desktop/ComfyUI-Installs/ComfyUI");
+    comfy_in(&root.join("ComfyUI"));
+    put(root.join("standalone-env/python.exe"));
+    put(root.join("ComfyUI/.venv/Scripts/python.exe"));
+    let shared = place.0.join("Comfy-Desktop/ComfyUI-Shared");
+    std::fs::create_dir_all(shared.join("output")).unwrap();
+    let data = place.0.join("data");
+    put(data.join("instance-model-paths/inst-1.yaml"));
+    std::fs::write(data.join("installations.json"), json!([{"id": "inst-1", "installPath": root}, {"id": "gone", "installPath": place.0.join("none")}]).to_string()).unwrap();
+    let found = of_desktop(&data);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].kind, found[0].python.clone()), ("desktop", root.join("ComfyUI/.venv/Scripts/python.exe")));
+    assert_eq!(found[0].args[0], "--output-directory");
+    assert!(found[0].args[1].ends_with("output") && found[0].args.contains(&"--extra-model-paths-config".to_string()) && !found[0].args.contains(&"--input-directory".to_string()));
+}
+
+#[test]
+fn a_copy_made_by_hand_needs_its_python() {
+    let place = place();
+    comfy_in(&place.0);
+    assert_eq!(recognise(&place.0), None);
+    put(place.0.join("venv/Scripts/python.exe"));
+    assert_eq!(recognise(&place.0).unwrap().kind, "folder");
+}
+
+#[derive(Default)]
+struct Fake {
+    prompts: Mutex<Vec<Value>>,
+    stopped: Mutex<Vec<Value>>,
+    /// "error", "memory", "never" or "" = a picture.
+    how: &'static str,
+}
+
+/// Speaks as ComfyUI does (server.py, 0.43).
+async fn fake(how: &'static str) -> (Arc<Fake>, Provider) {
+    let state = Arc::new(Fake { how, ..Default::default() });
+    let app = Router::new()
+        .route("/system_stats", on_get(|| async { Json(json!({"system": {"comfyui_version": "0.43.0"}, "devices": []})) }))
+        .route("/models/{folder}", on_get(|Part(folder): Part<String>| async move {
+            Json(match folder.as_str() {
+                "diffusion_models" => json!(["z_image_turbo_bf16.safetensors", "flux-2-klein-4b-fp8.safetensors", "flux1-dev.safetensors"]),
+                "text_encoders" => json!(["qwen_3_4b.safetensors"]),
+                "vae" => json!(["ae.safetensors", "flux2-vae.safetensors"]),
+                _ => json!([]),
+            })
+        }))
+        .route("/upload/image", post(|| async { Json(json!({"name": "up.png", "subfolder": "omni-ai-hub", "type": "input"})) }))
+        .route("/prompt", post(|State(s): State<Arc<Fake>>, Json(body): Json<Value>| async move {
+            s.prompts.lock().unwrap().push(body);
+            Json(json!({"prompt_id": "p1", "number": 1, "node_errors": {}}))
+        }))
+        .route("/history/{id}", on_get(|State(s): State<Arc<Fake>>| async move {
+            let broken = |kind: &str, text: &str| json!({"p1": {"outputs": {}, "status": {"status_str": "error", "messages": [["execution_start", {}], ["execution_error", {"node_type": "KSampler", "exception_type": kind, "exception_message": text}]]}}});
+            Json(match s.how {
+                "never" => json!({}),
+                "error" => broken("ValueError", "bad shape"),
+                "memory" => broken("torch.OutOfMemoryError", "Allocation on device"),
+                _ => json!({"p1": {"status": {"status_str": "success"}, "outputs": {"9": {"images": [{"filename": "a.png", "subfolder": "", "type": "temp"}]}}}}),
+            })
+        }))
+        .route("/view", on_get(|| async { &b"PICTURE"[..] }))
+        .route("/queue", post(|State(s): State<Arc<Fake>>, Json(body): Json<Value>| async move { s.stopped.lock().unwrap().push(body); }))
+        .route("/interrupt", post(|State(s): State<Arc<Fake>>, Json(body): Json<Value>| async move { s.stopped.lock().unwrap().push(body); }))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (state, Provider { id: "comfyui".into(), name: "ComfyUI".into(), base_url, preset: PRESET.into(), ..Default::default() })
+}
+
+fn wish() -> Wish {
+    Wish { prompt: "a red fox".into(), width: 1024, height: 1024, seed: 1, ..Default::default() }
+}
+
+#[tokio::test]
+async fn a_picture_is_made_and_brought_back() {
+    let place = place();
+    let (fake, provider) = fake("").await;
+    let comfy = comfy(&place);
+    let models = list_models(&comfy.client, &provider).await.unwrap();
+    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["z_image_turbo_bf16", "flux-2-klein-4b-fp8"]);
+    let made = comfy.make(&provider, "z_image_turbo_bf16", wish(), &[]).await.unwrap();
+    assert_eq!(made, [base64::engine::general_purpose::STANDARD.encode(b"PICTURE")]);
+    comfy.make(&provider, "flux-2-klein-4b-fp8", wish(), &[b"\x89PNG....".to_vec()]).await.unwrap();
+    let sent = fake.prompts.lock().unwrap().clone();
+    assert!(sent[0]["prompt"].to_string().contains("a red fox") && sent[1]["prompt"].to_string().contains("omni-ai-hub/up.png"));
+    assert!(fake.stopped.lock().unwrap().is_empty());
+    let bad = comfy.make(&provider, "flux-2-klein-4b-fp8", wish(), &[b"text".to_vec()]).await.unwrap_err();
+    assert_eq!(bad.code, "invalid_image");
+}
+
+#[tokio::test]
+async fn a_failure_is_told_in_plain_words() {
+    let place = place();
+    let comfy = comfy(&place);
+    let (_, provider) = fake("error").await;
+    let error = comfy.make(&provider, "z_image_turbo_bf16", wish(), &[]).await.unwrap_err();
+    assert!(error.message.contains("KSampler: bad shape"), "{}", error.message);
+    let (_, provider) = fake("memory").await;
+    assert_eq!(comfy.make(&provider, "z_image_turbo_bf16", wish(), &[]).await.unwrap_err().code, "model_too_big");
+    let nobody = Provider { base_url: "http://127.0.0.1:9".into(), ..provider };
+    assert_eq!(comfy.make(&nobody, "z_image_turbo_bf16", wish(), &[]).await.unwrap_err().code, "comfyui_not_running");
+}
+
+#[tokio::test]
+async fn a_picture_nobody_waits_for_is_stopped() {
+    let place = place();
+    let (fake, provider) = fake("never").await;
+    let comfy = comfy(&place);
+    assert!(tokio::time::timeout(Duration::from_millis(1500), comfy.make(&provider, "z_image_turbo_bf16", wish(), &[])).await.is_err());
+    for _ in 0..50 {
+        if fake.stopped.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(*fake.stopped.lock().unwrap(), [json!({"delete": ["p1"]}), json!({"prompt_id": "p1"})]);
+    assert_eq!(*comfy.working.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_workflow_of_the_user_is_kept_used_and_deleted() {
+    let place = place();
+    let (fake, provider) = fake("").await;
+    let comfy = comfy(&place);
+    let text = r#"{"1": {"class_type": "X", "inputs": {"words": "%prompt%"}}}"#;
+    assert_eq!(comfy.save_workflow("../My look.json", text).unwrap(), "---My look");
+    assert!(comfy.save_workflow("x", "{}").is_err());
+    let id = comfy.own_models()[0].id.clone();
+    comfy.make(&provider, &id, wish(), &[]).await.unwrap();
+    assert_eq!(fake.prompts.lock().unwrap()[0]["prompt"]["1"]["inputs"]["words"], "a red fox");
+    assert!(comfy.delete_workflow("../config").is_err());
+    comfy.delete_workflow("---My look").unwrap();
+    assert!(comfy.own_models().is_empty());
+}

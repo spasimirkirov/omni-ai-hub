@@ -77,6 +77,8 @@ pub struct AppState {
     pub health: Health,
     /// The models the Hub runs itself. Not under Pal Engine.
     pub local: OnceLock<Arc<crate::local::Local>>,
+    /// The user's ComfyUI. Not under Pal Engine.
+    pub comfy: OnceLock<Arc<crate::comfy::Comfy>>,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -100,6 +102,7 @@ impl AppState {
             usage,
             health: Health::default(),
             local: OnceLock::new(),
+            comfy: OnceLock::new(),
             unknown: Mutex::default(),
             requests: Default::default(),
             cache: Mutex::default(),
@@ -419,6 +422,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/decisions", post(relay::decisions))
         .route("/v1/systemone", post(relay::systemone))
         .route("/v1/images/generations", post(media::images))
+        .route("/v1/images/edits", post(media::edits))
         .route("/v1/audio/speech", post(media::speech))
         .route("/v1/audio/voices", get(media::voices))
         .route("/v1/audio/transcriptions", post(media::transcriptions).layer(recordings))

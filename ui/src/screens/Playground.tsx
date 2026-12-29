@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
 import { chatReader } from '../chat.ts';
-import { choices, count, inUse, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
+import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
 import type { Row, Service } from '../types.ts';
@@ -203,14 +203,59 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
 
 const parsed = <T,>(a: api.PlayAnswer): T => JSON.parse(a.text) as T;
 
+const SIZES = [['1024x1024', 'Square'], ['1216x832', 'Wide'], ['832x1216', 'Tall'], ['1344x768', 'Very wide'], ['768x1344', 'Very tall']];
+
+/** The pictures of one answer. They are kept as files at once. */
+function Pictures({ list, about, session }: { list: string[]; about: string; session: string }) {
+  const [kept, setKept] = useState<{ paths: string[]; error: string }>({ paths: [], error: '' });
+  const began = useRef(false);
+  useEffect(() => {
+    if (began.current) return;
+    began.current = true;
+    void (async () => {
+      const paths: string[] = [];
+      try { for (const one of list) paths.push(await api.keepMade('images', session, one)); setKept({ paths, error: '' }); } catch (e) { setKept({ paths, error: api.errorText(e) }); }
+    })();
+  }, [list, session]);
+  return (
+    <>
+      {list.map((b64, i) => {
+        const type = b64.startsWith('/9j/') ? 'jpeg' : b64.startsWith('UklGR') ? 'webp' : 'png';
+        return <img key={i} src={`data:image/${type};base64,${b64}`} alt={about} className="mb-2 max-h-[50vh] rounded-lg" />;
+      })}
+      {kept.paths.length > 0 && <p className="text-[13px] text-muted">Saved: <span className="select-text">{kept.paths.join(', ')}</span></p>}
+      {kept.error && <Note tone="warn">{kept.error}</Note>}
+    </>
+  );
+}
+
+function OpenMade({ kind }: { kind: 'images' | 'videos' }) {
+  const [error, setError] = useState('');
+  return <><Button onClick={() => { api.openMade(kind, null).then(() => setError(''), (e) => setError(api.errorText(e))); }}>Open Generated {kind === 'images' ? 'Images' : 'Videos'}</Button>{error && <span className="text-bad">{error}</span>}</>;
+}
+
 function Images() {
   const [prompt, setPrompt] = useState('');
-  return <Single kind="images" path="/images/generations" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
-    fields={() => <TextArea label="Prompt" placeholder="What should be in the picture?" value={prompt} onChange={setPrompt} />}
-    show={(a) => parsed<{ data: { b64_json: string }[] }>(a).data.map((d, i) => {
-      const type = d.b64_json.startsWith('/9j/') ? 'jpeg' : d.b64_json.startsWith('UklGR') ? 'webp' : 'png';
-      return <img key={i} src={`data:image/${type};base64,${d.b64_json}`} alt={prompt} className="max-h-[50vh] rounded-lg" />;
-    })} />;
+  const [size, setSize] = useState(SIZES[0]![0]!);
+  const [sources, setSources] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [session] = useState(() => moment(new Date()));
+  return (
+    <>
+      <Single key={sources.length ? 'change' : 'new'} kind="images" path={sources.length ? '/images/edits' : '/images/generations'} ready={!!prompt.trim()}
+        body={(model) => ({ model, prompt, size, ...(sources.length && { images: sources.map((image_url) => ({ image_url })) }) })}
+        fields={() => <>
+          <TextArea label="Prompt" placeholder={sources.length ? 'What should change in the picture?' : 'What should be in the picture?'} value={prompt} onChange={setPrompt} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Select aria-label="Size" className="!w-48" value={size} onChange={(e) => setSize(e.target.value)}>{SIZES.map(([id, name]) => <option key={id} value={id}>{name}, {id!.replace('x', ' × ')}</option>)}</Select>
+            <Pick label={sources.length ? 'Add another picture' : 'Change a picture of mine'} accept="image/png,image/jpeg,image/webp" onFile={(f) => void readFile(f).then((url) => { setSources((all) => [...all, url].slice(0, 10)); setError(''); }, (e) => setError(api.errorText(e)))} />
+            {sources.map((url, i) => <button key={i} type="button" aria-label={`Remove picture ${i + 1}`} title="Remove" onClick={() => setSources(sources.filter((_, n) => n !== i))}><img src={url} alt="" className="h-12 rounded" /></button>)}
+            {error && <span className="text-bad">{error}</span>}
+          </div></>}
+        show={(a) => <Pictures key={a.row?.at ?? Date.now()} list={parsed<{ data: { b64_json: string }[] }>(a).data.map((d) => d.b64_json)} about={prompt} session={session} />} />
+      <div className="mt-3 flex items-center gap-2"><OpenMade kind="images" /><OpenMade kind="videos" /></div>
+    </>
+  );
 }
 
 function VoiceSelect({ model, value, onChange }: { model: string; value: string; onChange: (v: string) => void }) {

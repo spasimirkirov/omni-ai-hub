@@ -310,6 +310,18 @@ pub const PRESETS: &[Preset] = &[
         description: "A fast engine for big open models on NVIDIA RTX 50 cards. Install and start it yourself; the port is the one in its config file.",
         ..BASE
     },
+    Preset {
+        id: crate::comfy::PRESET,
+        name: "ComfyUI",
+        base_url: "http://127.0.0.1:8188",
+        category: "local",
+        services: &["images"],
+        adapter: "comfyui",
+        key_optional: true,
+        address_hint: "http://127.0.0.1:8188",
+        description: "Pictures with Stable Diffusion, Flux, Qwen Image and Z-Image. Your own copy, installed or portable: the Hub starts it when it is needed.",
+        ..BASE
+    },
     // The engine the Hub runs itself (local.rs). It has a page of its own, so it is not in the list to add.
     Preset {
         id: "this-computer",
@@ -401,7 +413,7 @@ mod tests {
     #[test]
     fn the_local_section_is_what_runs_on_your_own_computer() {
         let local: Vec<_> = PRESETS.iter().filter(|p| p.category == "local").map(|p| p.name).collect();
-        assert_eq!(local, ["LM Studio", "Ollama (Local)", "Basalt"]);
+        assert_eq!(local, ["LM Studio", "Ollama (Local)", "Basalt", "ComfyUI"]);
         // Connections saved with the old "on another computer" presets still find theirs.
         assert!(preset_for("lmstudio-network").is_some() && preset_for("ollama-network").is_some());
     }

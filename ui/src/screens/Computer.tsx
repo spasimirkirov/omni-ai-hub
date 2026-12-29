@@ -3,6 +3,7 @@ import * as api from '../api.ts';
 import EngineLive from '../EngineLive.tsx';
 import { gigabytes } from '../live.ts';
 import { FITS, suggested } from '../logic.ts';
+import { download, Progress } from '../Progress.tsx';
 import { useHub } from '../state.tsx';
 import type { Fit, Local, LocalModel, LocalSettings } from '../types.ts';
 import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
@@ -13,28 +14,11 @@ const BUILDS: Record<string, [string, string]> = {
   metal: ['Apple silicon (Metal)', 'For Macs with an Apple chip.'],
 };
 const CONTEXTS = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
-const download = (bytes: number) => (bytes < 2 ** 30 ? `${Math.round(bytes / 2 ** 20)} MB` : gigabytes(bytes));
 
 const FitMark = ({ fit }: { fit: Fit }) => {
   const [text, tone] = FITS[fit];
   return <span className={cx('text-[13px]', { good: 'text-good', warn: 'text-warn', bad: 'text-bad' }[tone])}>{text}</span>;
 };
-
-function Progress({ job, onCancel }: { job: Local['jobs'][number]; onCancel: () => void }) {
-  const name = job.id === 'engine' ? 'The engine' : job.id;
-  if (job.problem) return <Note tone="bad" side={<Button onClick={onCancel}>OK</Button>}>{name}: {job.problem}</Note>;
-  const part = job.size ? Math.min(100, (100 * job.done) / job.size) : 0;
-  return (
-    <div className="flex items-center gap-3">
-      <span className="w-52 truncate" title={name}>{name}</span>
-      <div role="progressbar" aria-label={name} aria-valuenow={Math.round(part)} aria-valuemin={0} aria-valuemax={100} className="h-2 flex-1 overflow-hidden rounded-full bg-raised">
-        <div className="h-full rounded-full bg-accent" style={{ width: `${part}%` }} />
-      </div>
-      <span className="w-40 text-right text-[13px] text-muted tabular-nums">{part >= 100 ? 'Checking…' : `${download(job.done)} of ${download(job.size)}`}</span>
-      <Button look="quiet" onClick={onCancel}>Stop</Button>
-    </div>
-  );
-}
 
 /** What is taken, what our models hold of it, and what is left. */
 function Memory({ local }: { local: Local }) {
