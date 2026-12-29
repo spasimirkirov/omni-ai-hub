@@ -2,7 +2,7 @@ import { useState } from 'react';
 import * as api from '../api.ts';
 import { pricesFrom } from '../logic.ts';
 import { useHub } from '../state.tsx';
-import { Button, Card, Field, Input, Note, Screen, Select, Toggle } from '../ui.tsx';
+import { Button, Card, Field, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
 
 export default function SettingsScreen() {
   const { all, defaultPort, reload } = useHub();
@@ -73,6 +73,9 @@ export default function SettingsScreen() {
         <p className="text-muted">Keys are in the key store of your system. Your conversations, pictures and recordings are never saved. The rest of the setup is in</p>
         <code className="mt-1 block font-mono text-[13px] break-all select-text">{all.config_path}</code>
       </Card>
+      <p className="text-center text-[13px] text-muted">
+        Omni AI Hub is free and open source. <Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link> · <Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link>
+      </p>
     </Screen>
   );
 }

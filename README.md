@@ -116,6 +116,10 @@ key that signs updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
 | `scripts/` | updates the built-in price list |
 | `docs/` | documentation |
 
+## Support
+
+Omni AI Hub is free. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/skirov).
+
 ## License
 
 [MIT](LICENSE)
