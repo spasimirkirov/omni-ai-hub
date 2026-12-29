@@ -185,7 +185,7 @@ mod wincred {
             } else {
                 let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
                 if blob.len() % 2 == 0 {
-                    let units: Vec<u16> = blob.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                    let units: Vec<u16> = blob.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
                     String::from_utf16(&units).ok()
                 } else {
                     String::from_utf8(blob.to_vec()).ok()
