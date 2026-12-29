@@ -8,8 +8,8 @@ computer, with no Python, terminal or other program. Every program connected to 
 same address as the online models. First user: Nixri, whose character looks at pictures and makes her own.
 
 ## Rules
-- **The user chooses.** Every engine is optional and is downloaded only when chosen. The Hub proposes, warns and
-  explains; it forbids nothing because of a small graphics card. Cards have 4 GB or 40.
+- **The user chooses.** Every engine is optional and is downloaded only when chosen. Cards have 4 GB or 40: every
+  answer below is worked out from the computer the Hub runs on, never from the owner's.
 - The Hub runs no model inside itself: each engine is a separate program that it starts, watches and stops.
 - Each engine has a fixed version, an address and a SHA-256 written into the Hub. Anything else is refused.
 - Engines listen on 127.0.0.1, on a free port, with a random key. Programs only ever see the Hub.
@@ -38,7 +38,14 @@ not: **Download** (runs on this computer) or **Add a key** (online). Both can be
 
 ## Graphics memory
 One setting: **Keep everything loaded** · **Swap when needed** (default) · **I decide** (only Start and Stop).
-- Before a start the Hub shows about how much memory the model needs and how much is free. Not enough: a warning.
+- **What fits.** The Hub reads the total and free memory of the graphics card and the computer, and works out what a
+  model needs from its file (weights), the context size and the engine. Every model in a list, also before it is
+  downloaded, carries one of three marks: **Fits** (all on the card) · **Slower** (part of it in the computer's
+  memory) · **Too big**. Models that fit come first, the best of them is suggested.
+- **Too big is refused**, with the numbers and with what would help: a smaller version of the model, a shorter
+  context, or unloading something. How careful it is, is a setting (Careful · Usual · Off), because an estimate can be
+  wrong. The numbers are measured again after every load and correct the next estimate.
+- Free memory is watched while models run, and shown. Games and other programs take it too.
 - *Swap* unloads the engine that has rested longest and loads it again at its next request. A request being
   answered is never cut. llama.cpp does this among its own models (`--models-max`, `--models-memory-margin`,
   `--sleep-idle-seconds`); between engines the Hub does it by stopping and starting them.
@@ -63,6 +70,23 @@ sizes (light, balanced, best); searching all of Hugging Face comes later.
 
 The light chat model above reads no pictures: Nixri needs one with vision beside it.
 
+## A provider for each ability
+Chat, decisions, pictures in, pictures out, voice and hearing are each set on their own, local or online: a small local
+model for decisions, Gemini for vision, a voice on the processor. Aliases and their fallbacks do this already; the
+first screen makes it visible.
+
+## Tools and MCP
+- **Web search and reading a page**, built in, off until turned on, because the question leaves the computer. No key by
+  default; a better service with a key or an own SearXNG address can be chosen. Pal Engine's search (public SearXNG
+  servers and DuckDuckGo's and Bing's pages) is the example, not the code: such pages change and block without
+  notice, so there are several sources, tried in turn.
+- The Hub offers its tools to programs as an **MCP server** on its own address, with the same key and permissions as
+  models. A program that knows only chat can ask the Hub to run the tools itself.
+- The Hub can **use other MCP servers** that the user adds. One that starts a program on the computer is added only
+  after the user has seen the exact command. A tool that changes something asks before it runs.
+- A page from the internet is data, never an order to the model: it is marked so, and it cannot start another tool
+  that sends or changes something without asking. Addresses in the home network are never fetched.
+
 ## Not the Hub's work
 Memories, feelings and relations of a character (SQLite FTS5) belong to the program that has the character. The Hub
 keeps no conversations: that promise stays.
@@ -71,6 +95,7 @@ keeps no conversations: that promise stays.
 1. The base: download with a check, start, stop, watch, memory; llama.cpp and Basalt.
 2. stable-diffusion.cpp and `/v1/images/edits`.
 3. sherpa-onnx, then Edge Voice.
+4. Web search and reading a page, then other MCP servers.
 
 `/connect` does not change. Tests use small fake engines, so they need no graphics card; each real engine is tried by
 hand on CPU first.
