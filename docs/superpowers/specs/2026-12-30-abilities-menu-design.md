@@ -1,6 +1,6 @@
 # Menus by ability
 
-Status: proposed, waits for the owner's approval.
+Status: approved by the owner on 2026-12-30, with the model as an optional override.
 
 ## Why
 Quick and easy to use. Providers are registered in one place; after that a person thinks in abilities ("who talks,
@@ -33,7 +33,10 @@ model gets one. Nobody has to open the ability menus unless they want something 
 ## Addresses
 - The standard `/v1/...` addresses stay. `chat`, `vision`, `image`, `tts`, `stt`, `decision` work as model names there,
   because existing programs only know those addresses.
-- `/chat`, `/vision`, `/image`, `/tts`, `/stt`, `/decision` are short ways to the same, with the model left out.
+- `/chat`, `/vision`, `/image`, `/tts`, `/stt`, `/decision` are short ways to the same.
+- **`model` is optional everywhere**, also at `/v1/...`. Left out or empty: the model in use for that ability answers.
+  Given: exactly that model answers, as today. A given name that is unknown or not allowed stays an error; another
+  model never answers silently in its place.
 - `/generate`: one text in, one text out, by the Chat model.
 - Same key, permissions, limits and Usage as every other address. A user's own name that is already `chat` and so on
   wins. `/connect` and `--serve` do not change.
