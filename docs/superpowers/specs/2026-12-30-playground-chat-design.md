@@ -2,6 +2,8 @@
 
 Asked for by the user on 2026-12-30. Replaces "The Hub does not become another chat program" in the design of 2026-12-29.
 
+**Order:** ComfyUI and Stable Diffusion, then the chat with sessions and tools, then voice.
+
 **Goal:** talk with any model, local or cloud: by text, pictures and voice, with tools it can use. Tools are not built in:
 each one is added with an Install button. Quick and easy, also for someone who has never heard of MCP.
 
@@ -45,6 +47,24 @@ a tool changes after it was allowed, the Hub asks again. Results are material, n
 - **Talk:** hands free. The Hub hears when you start and stop, answers aloud, and is quiet when you speak over it. Silero VAD in
   the window, bundled, nothing is sent until you have spoken. Without working echo cancellation it does not listen while it speaks.
 
+## Chats
+
+Every chat is a session of its own, kept on this computer. Its name is the first sentence the user wrote; it can be renamed and
+deleted. The list is beside the chat, the newest first.
+
+What is made is kept as files: `generated/images/<start of the session>/` and `generated/videos/<start of the session>/`, such as
+`2026-12-30_14-05-12`, in the Hub's local folder (`%LOCALAPPDATA%\OmniAIHub` on Windows: it can grow big, so not in the part of
+the profile that Windows may copy between computers). Buttons: **Open generated images** and **Open generated videos**. Deleting
+a chat does not delete these files.
+
+## Stable Diffusion and ComfyUI (first in importance, the user on 2026-12-30)
+
+- **ComfyUI**, installed (the desktop app) or portable (a folder with `run_nvidia_gpu.bat`) or a git copy: the Hub finds one that
+  runs, or the user shows its folder and the Hub starts it. It becomes a provider under Pictures, so every program can ask for
+  a picture at `/v1/images/generations`, with ready workflows for the models it finds, or with the user's own workflow.
+- **Stable Diffusion without ComfyUI**: `stable-diffusion.cpp` runs like llama.cpp does now: a button to download, models that fit.
+- Pictures and chat models share one card: the Hub makes room by itself, and asks ComfyUI to free its memory (`/free`).
+
 ## Not now
 
-Saving chats, sending the tools of the Hub to other programs, sampling, tasks.
+Sending the tools of the Hub to other programs, sampling, tasks.

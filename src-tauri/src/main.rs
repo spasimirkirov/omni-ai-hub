@@ -28,6 +28,8 @@ mod short;
 mod signin;
 mod store;
 mod tiktok;
+mod tool_specs;
+mod tools;
 mod update;
 mod upstream;
 mod usage;

@@ -23,6 +23,10 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+pub fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 const LOST: &str = "The download stopped. Check your internet and try again.";
 /// How often a cut download goes on by itself before it says so.
 const TRIES: u32 = 6;
@@ -145,7 +149,7 @@ fn hashed(path: &Path, mut hash: Sha256) -> std::io::Result<Sha256> {
 }
 
 /// Unpacks a .zip or .tar.gz. Neither crate writes outside `into`, whatever the names in it say.
-fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
+pub fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     let bad = |e: &dyn std::fmt::Display| format!("The downloaded file could not be unpacked: {e}");
     let file = fs::File::open(archive).map_err(|e| bad(&e))?;
     if archive.extension().is_some_and(|e| e == "zip") {
@@ -261,7 +265,7 @@ impl Drop for Running {
 
 /// Windows ends everything in the job, the engine's own children too, when its last handle closes.
 #[cfg(windows)]
-mod job {
+pub mod job {
     use std::io::{Error, Result};
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
@@ -294,7 +298,11 @@ mod job {
         }
 
         pub fn hold(&self, child: &Child) -> Result<()> {
-            let done = unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) };
+            self.hold_handle(child.as_raw_handle())
+        }
+
+        pub fn hold_handle(&self, child: std::os::windows::io::RawHandle) -> Result<()> {
+            let done = unsafe { AssignProcessToJobObject(self.0, child as HANDLE) };
             if done == 0 { Err(Error::last_os_error()) } else { Ok(()) }
         }
     }

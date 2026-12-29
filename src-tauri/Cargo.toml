@@ -40,6 +40,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
 rmcp = { version = "3.17.1", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
+async-trait = "0.1.95"
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = "4.2"

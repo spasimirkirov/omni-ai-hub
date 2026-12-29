@@ -1,0 +1,50 @@
+[
+  {
+    "id": "web-search", "name": "Web search", "about": "Searches the internet and reads pages. Free, no account.",
+    "by": "Exa", "link": "https://exa.ai/docs/get-started/exa-mcp", "url": "https://mcp.exa.ai/mcp",
+    "note": "What a model searches for is sent to Exa. A VPN or proxy may be refused."
+  },
+  {
+    "id": "blender", "name": "Blender", "about": "Builds and changes scenes in Blender while you watch.",
+    "by": "MCP for Blender, a community project", "link": "https://github.com/ahujasid/blender-mcp", "license": "GPL-3.0",
+    "program": "uvx", "args": ["--from", "mcp-for-blender==2.7.1", "mcp-for-blender"], "settings": {"DISABLE_TELEMETRY": "true"},
+    "note": "It can run any Python code inside Blender. Save your work first.",
+    "steps": ["Install its add-on in Blender: see the page of the project.", "In Blender press N, open the MCP tab and start the server.", "Do you have the official add-on of Blender Lab? Then download their .mcpb file from blender.org and add it with “Add a file”."]
+  },
+  {
+    "id": "comfyui", "name": "ComfyUI", "about": "Makes pictures and video with your ComfyUI.",
+    "by": "Comfy Org", "link": "https://docs.comfy.org/agent-tools/mcp", "license": "AGPL-3.0",
+    "program": "uvx", "args": ["--with", "comfy-cli==1.33.0", "--from", "comfy-mcp==0.14.0", "comfy-mcp"],
+    "note": "Nodes of paid partners spend credits of your Comfy account.",
+    "steps": ["Start ComfyUI on this computer."]
+  },
+  {
+    "id": "gmail", "name": "Gmail", "about": "Reads, searches and writes drafts in your mail.",
+    "by": "Google", "link": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server", "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+    "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
+    "fields": [
+      {"name": "client_id", "label": "Client ID"},
+      {"name": "client_secret", "label": "Client secret", "secret": true}
+    ],
+    "note": "Your mail is sent to the model you choose. Use a model on this computer to keep it here.",
+    "steps": [
+      "Google does not let a free program share one sign-in for mail, so you make your own once. It is free.",
+      "On console.cloud.google.com make a project and turn on “Gmail API” and “Gmail MCP API”.",
+      "Under Google Auth Platform › Clients make a client of the type “Desktop app” and allow it for an AI agent.",
+      "Copy its ID and secret here, then press Sign in."
+    ]
+  },
+  {
+    "id": "files", "name": "Files", "about": "Reads and writes files in one folder you choose.",
+    "by": "The MCP project", "link": "https://github.com/modelcontextprotocol/servers", 
+    "program": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2.6.0", "{folder}"],
+    "fields": [{"name": "folder", "label": "Folder", "folder": true}],
+    "note": "It can change and overwrite files in this folder."
+  },
+  {
+    "id": "browser", "name": "Browser", "about": "Opens pages in a browser of its own, clicks and fills in forms.",
+    "by": "Microsoft Playwright", "link": "https://github.com/microsoft/playwright-mcp", "license": "Apache-2.0",
+    "program": "npx", "args": ["-y", "@playwright/mcp@0.0.88", "--isolated"],
+    "note": "It uses the Chrome or Edge on this computer, without your sign-ins."
+  }
+]

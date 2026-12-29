@@ -472,6 +472,30 @@ impl Default for LocalSettings {
     }
 }
 
+/// Programs or addresses that give models tools (MCP). Added by a person in the window only.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolServer {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    /// From our own list: its id there.
+    pub ready: String,
+    /// What runs on this computer. "uvx", "uv", "npx" and "node" are the Hub's own copies.
+    pub program: String,
+    pub args: Vec<String>,
+    /// Or where it is on the internet.
+    pub url: String,
+    /// What it is told in its environment, or in the headers of an address. Not secret.
+    pub settings: BTreeMap<String, String>,
+    /// Names of the secret ones; their values are in the key store.
+    pub secrets: Vec<String>,
+    /// Tools that may be used without asking, with a mark of how they looked then.
+    pub allowed: BTreeMap<String, String>,
+    /// Tools models are not shown.
+    pub off: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Config {
     pub providers: Vec<Provider>,
@@ -481,13 +505,14 @@ pub struct Config {
     pub uses: BTreeMap<String, Vec<String>>,
     pub settings: Settings,
     pub local: LocalSettings,
+    pub tools: Vec<ToolServer>,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
     /// Fields a newer version added: kept as they are.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 8] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "pending_keys"];
+const KNOWN_FIELDS: [&str; 9] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -509,6 +534,7 @@ impl Config {
             apps: list(data, "apps"),
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             local: data.get("local").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
+            tools: list(data, "tools"),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
@@ -530,6 +556,9 @@ impl Config {
         map.insert("settings".into(), serde_json::to_value(&self.settings).unwrap_or_default());
         if self.local != LocalSettings::default() {
             map.insert("local".into(), serde_json::to_value(&self.local).unwrap_or_default());
+        }
+        if !self.tools.is_empty() {
+            map.insert("tools".into(), serde_json::to_value(&self.tools).unwrap_or_default());
         }
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());

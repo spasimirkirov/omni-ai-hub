@@ -103,6 +103,48 @@ impl SignIn {
     }
 }
 
+/// A page on this computer a browser comes back to once, with whatever the other side says.
+pub struct Back {
+    /// The address to give the other side.
+    pub address: String,
+    answers: mpsc::Receiver<String>,
+    _open: oneshot::Sender<()>,
+}
+
+impl Back {
+    pub async fn open() -> Result<Self, String> {
+        let problem = |e: std::io::Error| format!("The sign-in could not start: {e}");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(problem)?;
+        // Google takes any port of 127.0.0.1 for a desktop program, but only this path by default.
+        let address = format!("http://127.0.0.1:{}/back", listener.local_addr().map_err(problem)?.port());
+        let (answer, answers) = mpsc::channel(1);
+        let own = address.clone();
+        let back = move |uri: Uri| async move {
+            let query = uri.query().unwrap_or("");
+            if uri.path() != "/back" || !(query.contains("code=") || query.contains("error=")) {
+                return page(StatusCode::NOT_FOUND, "Nothing here", "This address belongs to Omni AI Hub on this computer.");
+            }
+            // The one who waits checks that it belongs to this sign-in.
+            let _ = answer.try_send(format!("{own}?{query}"));
+            page(StatusCode::OK, "Done", "You can close this page and go back to Omni AI Hub.")
+        };
+        let (open, closed) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let ended = async { drop(closed.await) };
+            let _ = axum::serve(listener, Router::new().fallback(back)).with_graceful_shutdown(ended).await;
+        });
+        Ok(Self { address, answers, _open: open })
+    }
+
+    pub async fn wait(&mut self, wait: Duration) -> Result<String, String> {
+        match tokio::time::timeout(wait, self.answers.recv()).await {
+            Ok(Some(url)) if url.contains("error=") && !url.contains("code=") => Err("You did not allow it in the browser, so nothing was changed.".into()),
+            Ok(Some(url)) => Ok(url),
+            _ => Err("Nothing came back from the browser. Try again when you are ready.".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
