@@ -11,6 +11,13 @@ const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
 ];
 
+const NoKeyYet = ({ onAdded }: { onAdded: (p: Provider) => void }) => (
+  <div className="flex items-start justify-between gap-4 rounded-xl border border-line bg-panel p-4">
+    <span><b>No key yet?</b><span className="block text-[13px] text-muted">Sign in to OpenRouter in your browser. Its key comes by itself.</span></span>
+    <SignIn onAdded={onAdded} />
+  </div>
+);
+
 function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void; onAdded: (p: Provider) => void; onClose: () => void }) {
   const { presets } = useHub();
   const [key, setKey] = useState('');
@@ -32,10 +39,7 @@ function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void;
         <Button look="main" type="submit" className="mb-[26px]" busy={state.busy} disabled={!found}>Add {found?.name}</Button>
       </form>
       {state.error && <div className="mb-4"><Note tone="bad">{state.error}</Note></div>}
-      <div className="mb-5 flex items-start justify-between gap-4 rounded-lg border border-line p-3">
-        <span><b>No key yet?</b><span className="block text-[13px] text-muted">Sign in to OpenRouter in your browser. Its key comes by itself.</span></span>
-        <SignIn onAdded={onAdded} />
-      </div>
+      <div className="mb-5"><NoKeyYet onAdded={onAdded} /></div>
       {GROUPS.map(([category, title]) => (
         <div key={category} className="mb-4">
           <h3 className="mb-2 font-semibold text-muted">{title}</h3>
@@ -91,7 +95,8 @@ function Abilities({ allowed, services, onChange }: { allowed: Service[]; servic
 
 const SHOWN = 100;
 
-function Editor({ provider, preset, onDone }: { provider: Provider | null; preset: Preset; onDone: () => void }) {
+function Editor({ provider, preset, onAdded, onDone }:
+  { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onDone: () => void }) {
   const { reload } = useHub();
   const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
   const [place, setPlace] = useState(splitBaseUrl(provider?.base_url ?? preset.base_url));
@@ -149,6 +154,7 @@ function Editor({ provider, preset, onDone }: { provider: Provider | null; prese
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
       side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
+      {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       <Card>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
@@ -223,7 +229,8 @@ export default function Providers() {
   const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
-  if (open) return <Editor key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
+  const added = (provider: Provider) => { setChoosing(false); void reload(); setOpen({ provider, preset: presetOf(provider.preset) }); };
+  if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and servers on your own computers." side={<Button look="main" onClick={() => setChoosing(true)}>Add a provider</Button>}>
       {!all.providers.length && <Note>Nothing here yet. Add your first provider.</Note>}
@@ -246,7 +253,7 @@ export default function Providers() {
         })}
       </div>
       {choosing && <Choose onClose={() => setChoosing(false)} onChoose={(preset) => { setChoosing(false); setOpen({ provider: null, preset }); }}
-        onAdded={(provider) => { setChoosing(false); void reload(); setOpen({ provider, preset: presetOf(provider.preset) }); }} />}
+        onAdded={added} />}
     </Screen>
   );
 }
