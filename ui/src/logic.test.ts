@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { abilityLines, allowedServices, downloaded, inUse, suggested, wav, chatReader, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { abilityLines, allowedServices, downloaded, inUse, suggested, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
@@ -74,17 +74,6 @@ test('Claude Code and Codex get a model that speaks their format', () => {
   assert.equal(modelFor('responses', providers, alias, presets), 'o/m');
   assert.equal(modelFor('messages', providers, alias, presets, ['o/m', 'l/m']), 'l/m');
   assert.equal(modelFor('messages', providers.slice(0, 1), alias, presets), null);
-});
-
-test('a streamed answer is read wherever it is cut', () => {
-  const text = 'data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}\n\n: ping\n\ndata: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n';
-  for (const size of [1, 5, 1000]) {
-    let said = '';
-    let thought = '';
-    const read = chatReader((c) => { said += c.text; thought += c.thinking; });
-    for (let i = 0; i < text.length; i += size) read(text.slice(i, i + size));
-    assert.deepEqual([said, thought], ['Hi', 'hm']);
-  }
 });
 
 test('the first question goes to a free model when there is one', () => {

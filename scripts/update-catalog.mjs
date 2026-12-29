@@ -31,8 +31,12 @@ for (const [ours, theirs] of Object.entries(PROVIDERS)) {
       text: m.modalities?.output?.includes('text') ? true : undefined,
       released: m.release_date,
       old: m.status === 'deprecated' ? true : undefined,
+      context: m.limit?.context || undefined,
     }]));
 }
+// OpenRouter says its prices itself; only the sizes are taken from here.
+out.openrouter = Object.fromEntries(Object.values(all.openrouter?.models ?? {}).filter((m) => m.limit?.context)
+  .sort((a, b) => a.id.localeCompare(b.id, 'en')).map((m) => [m.id, { context: m.limit.context }]));
 const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src-tauri/catalog.json');
 // One model a line: an update shows as a readable diff.
 const body = Object.entries(out).map(([id, models]) =>

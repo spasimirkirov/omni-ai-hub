@@ -439,6 +439,12 @@ impl Local {
     }
 
     /// Looks at the folders again, and gives programs what is new there.
+    /// How many tokens a model here is given.
+    pub fn context(&self, id: &str) -> Option<u64> {
+        let settings = self.settings();
+        self.models.lock().unwrap().iter().find(|m| m.id == id).map(|m| context_for(&settings, id, m.header.context))
+    }
+
     pub fn refresh(&self) -> Result<(), String> {
         let settings = self.settings();
         let folders: Vec<PathBuf> = std::iter::once(self.folder(&settings)).chain(settings.folders.iter().map(PathBuf::from)).collect();

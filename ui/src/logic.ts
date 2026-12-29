@@ -190,25 +190,3 @@ export function everyDay<T extends { name: string }>(days: T[], count: number, e
     return known.get(name) ?? empty(name);
   });
 }
-
-export interface Chunk { text: string; thinking: string }
-
-/** Reads the events of a streamed chat answer, whatever way the text was cut. */
-export function chatReader(onChunk: (chunk: Chunk) => void): (text: string) => void {
-  let rest = '';
-  return (text) => {
-    rest += text;
-    const lines = rest.split('\n');
-    rest = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
-      try {
-        const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta;
-        const thinking = delta?.reasoning_content ?? delta?.reasoning;
-        if (delta?.content || thinking) onChunk({ text: delta.content ?? '', thinking: typeof thinking === 'string' ? thinking : '' });
-      } catch {
-        // A comment or a broken line: the next ones still count.
-      }
-    }
-  };
-}

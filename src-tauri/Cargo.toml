@@ -22,7 +22,7 @@ tauri-plugin-updater = { version = "2.14", default-features = false, features = 
 serde = { version = "1", features = ["derive"] }
 # Keys keep their order: a model fills in a schema in the order it is written.
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
 axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.5", features = ["util"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -39,6 +39,7 @@ subtle = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
+rmcp = { version = "3.17.1", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = "4.2"

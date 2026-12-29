@@ -28,7 +28,8 @@ use crate::config::{
 use crate::presets::{preset_for, CUSTOM, PRESETS};
 use crate::local::{self, Local};
 use crate::programs::{ProgramView, Starter};
-use crate::routing::Trouble;
+use crate::catalog;
+use crate::routing::{split_model, Trouble};
 use crate::server::{router, AppState, Shared, Unknown};
 use crate::signin::{self, SignIn};
 use crate::store::Store;
@@ -547,6 +548,18 @@ async fn local_view(hub: State<'_, Hub>) -> Answer<local::View> {
     Ok(hub.local().view().await)
 }
 
+/// How many tokens a model, or the smallest one behind a name, can read. None when nobody says.
+#[tauri::command(async)]
+fn context_size(hub: State<'_, Hub>, model: String) -> Option<u64> {
+    let config = hub.state.store.config();
+    let ids: Vec<String> = config.alias(&model).map_or_else(|| vec![model.clone()], |a| a.targets.iter().map(|t| t.model.clone()).collect());
+    ids.iter().filter_map(|id| {
+        let (provider, name) = split_model(id)?;
+        let provider = config.provider(provider)?;
+        if provider.preset == "this-computer" { hub.local().context(name) } else { catalog::context(provider, name) }
+    }).min()
+}
+
 /// Reads the folders again.
 #[tauri::command(async)]
 fn local_refresh(hub: State<'_, Hub>) -> Answer<()> {
@@ -1022,7 +1035,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         })
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
-            local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
+            context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

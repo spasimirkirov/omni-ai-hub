@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
-import { chatReader, choices, count, inUse, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
+import { chatReader } from '../chat.ts';
+import { choices, count, inUse, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
 import type { Row, Service } from '../types.ts';

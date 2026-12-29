@@ -63,6 +63,13 @@ struct TheirModel {
     release_date: String,
     #[serde(default)]
     status: String,
+    #[serde(default)]
+    limit: Limit,
+}
+
+#[derive(Default, Deserialize)]
+struct Limit {
+    context: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -111,9 +118,15 @@ fn reduce(raw: &[u8]) -> Result<Catalog, String> {
                 text,
                 released: m.release_date,
                 old: m.status == "deprecated",
+                context: m.limit.context.filter(|n| *n > 0),
             }
         };
         out.insert(ours.into(), models.into_iter().map(|(id, m)| (id, entry(m))).collect());
+    }
+    // OpenRouter says its prices itself; only the sizes are taken from here.
+    if let Some(router) = all.remove("openrouter").filter(|_| !out.is_empty()) {
+        let sizes = router.models.into_iter().filter(|(_, m)| m.limit.context.is_some_and(|n| n > 0));
+        out.insert("openrouter".into(), sizes.map(|(id, m)| (id, Entry { context: m.limit.context, ..Default::default() })).collect());
     }
     if out.is_empty() {
         return Err("the list has none of our providers".into());
@@ -210,9 +223,10 @@ mod tests {
     fn theirs() -> String {
         json!({
             "openai": {"models": {"gpt-9": {
-                "cost": {"input": 1.25, "output": 10, "cache_read": 0.125}, "reasoning": true, "release_date": "2026-12-01",
+                "cost": {"input": 1.25, "output": 10, "cache_read": 0.125}, "reasoning": true, "limit": {"context": 400000, "output": 8}, "release_date": "2026-12-01",
                 "modalities": {"input": ["text", "image"], "output": ["text"]}}, "odd": {"cost": {"input": -1}}}},
             "google": {"models": {}},
+            "openrouter": {"models": {"a/b": {"cost": {"input": 5}, "limit": {"context": 9000}}, "no-size": {}}},
             "somebody-else": {"models": {"x": {}}},
         })
         .to_string()
@@ -221,7 +235,10 @@ mod tests {
     #[test]
     fn only_our_providers_are_kept_and_prices_are_whole_numbers() {
         let list = reduce(theirs().as_bytes()).unwrap();
-        assert_eq!(list.len(), 1, "an empty provider keeps its built-in prices");
+        assert_eq!(list.len(), 2, "an empty provider keeps its built-in prices");
+        assert_eq!((list["openai"]["gpt-9"].context, list["openai"]["odd"].context), (Some(400_000), None));
+        let router = &list["openrouter"];
+        assert_eq!((router.len(), router["a/b"].context, router["a/b"].input), (1, Some(9000), None), "OpenRouter says its prices itself");
         let gpt = &list["openai"]["gpt-9"];
         assert_eq!((gpt.input, gpt.out, gpt.cached), (Some(1_250_000), Some(10_000_000), Some(125_000)));
         assert!(gpt.vision && gpt.reasoning && gpt.text && !gpt.old);

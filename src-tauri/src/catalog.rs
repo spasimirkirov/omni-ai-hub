@@ -28,6 +28,9 @@ pub struct Entry {
     pub released: String,
     #[serde(default)]
     pub old: bool,
+    /// How many tokens it can read.
+    #[serde(default)]
+    pub context: Option<u64>,
 }
 
 pub type Catalog = HashMap<String, HashMap<String, Entry>>;
@@ -60,6 +63,11 @@ impl Entry {
     fn price(&self) -> Option<Price> {
         Some(Price { input: self.input?, output: self.out.unwrap_or(0), cached: self.cached })
     }
+}
+
+/// How many tokens a provider's model can read, when the catalog knows.
+pub fn context(provider: &Provider, model: &str) -> Option<u64> {
+    find(&provider.preset, model)?.context
 }
 
 /// The catalog's price of a provider's model.
@@ -199,7 +207,7 @@ pub fn describe(provider: &Provider, id: &str, entry: &Value) -> Option<OfferedM
         // Only what a token costs: other kinds are priced in ways this number does not say.
         price: if from_openrouter { listed_price(entry) } else { known.as_ref().and_then(Entry::price) },
         recommended: false,
-        released: known.map(|k| k.released.clone()).or(created.map(|t| format!("{t:012}"))).unwrap_or_default(),
+        released: known.map(|k| k.released.clone()).filter(|r| !r.is_empty()).or(created.map(|t| format!("{t:012}"))).unwrap_or_default(),
     })
 }
 

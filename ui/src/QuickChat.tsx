@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import * as api from './api.ts';
-import { chatReader, seconds, trialModel } from './logic.ts';
+import { chatReader } from './chat.ts';
+import { seconds, trialModel } from './logic.ts';
 import type { Provider } from './types.ts';
 import { Button, Input, Note } from './ui.tsx';
 
