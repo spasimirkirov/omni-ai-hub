@@ -22,6 +22,7 @@ mod doings;
 mod downloads;
 mod edge;
 mod engine;
+mod gguf;
 mod graphics;
 mod helper;
 mod hub;

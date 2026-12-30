@@ -1148,6 +1148,13 @@ async fn lora_search(hub: State<'_, Hub>, mut wanted: crate::comfy_lora_shop::Wa
     crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &wanted).await
 }
 
+/// Language models for Ollama and LM Studio, looked for on Hugging Face.
+#[tauri::command]
+async fn models_find(wanted: crate::gguf::Wanted) -> Answer<crate::gguf::Page> {
+    let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
+    crate::gguf::search(&crate::engine::client(), &wanted, &machine).await
+}
+
 /// The user signs in in the browser: nothing to copy.
 #[tauri::command]
 async fn civitai_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
@@ -1451,6 +1458,7 @@ async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<Stri
     }
     let provider = provider_of(&hub.store.config(), preset);
     let (client, key) = (crate::engine::client(), hub.store.key(&provider.id));
+    let before = if wish.preset == OLLAMA || wish.installed { vec![] } else { list_models(&client, &provider, &key).await.map_err(|e| e.message)?.into_iter().map(|m| m.id).collect() };
     if !wish.installed {
         if wish.preset == OLLAMA {
             pull(&client, &hub.tools.history, root_of(&provider), &wish.model, wish.size).await?;
@@ -1459,7 +1467,7 @@ async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<Stri
         }
     }
     let offered = list_models(&client, &provider, &key).await.map_err(|e| e.message)?;
-    let new = entry(offered, wish.preset, &wish.model).ok_or_else(|| format!("{} is not in the list of {}.", wish.name, preset.name))?;
+    let new = entry(offered, &before, wish.preset, &wish.model).ok_or_else(|| format!("{} is not in the list of {}.", wish.name, preset.name))?;
     let id = new.id.clone();
     // As it is now: the download took its time.
     let known = hub.store.config().providers.iter().find(|p| p.preset == wish.preset).cloned();
@@ -2014,7 +2022,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

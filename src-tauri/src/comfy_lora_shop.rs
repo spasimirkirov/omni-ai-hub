@@ -13,7 +13,7 @@ use crate::comfy_recipes::id_of;
 pub const CIVITAI: &str = "https://civitai.com/api/v1";
 /// The place of its key in the store for keys.
 pub const KEY: &str = "site/civitai";
-const HUGGING_FACE: &str = "https://huggingface.co";
+pub const HUGGING_FACE: &str = "https://huggingface.co";
 /// Its levels are bits: 1 and 2 are for everybody, from 4 up for adults.
 const FOR_ALL: u64 = 3;
 /// Civitai gives a bigger number to what it has blocked.
@@ -83,6 +83,12 @@ fn is_about_the_young(text: &str) -> bool {
     name.split(|c: char| !c.is_alphanumeric()).any(|w| ["teen", "teens", "teenage", "teenager", "child", "children", "kid", "kids", "baby", "young", "younger", "schoolgirl", "minor"].contains(&w)) || name.contains("age slider")
 }
 
+/// Civitai says which ones show somebody real; Hugging Face does not, so its words have to do.
+fn is_about_somebody_real(text: &str) -> bool {
+    let name = text.to_lowercase().replace(['-', '_', '.'], " ");
+    name.split(|c: char| !c.is_alphanumeric()).any(|w| ["celebrity", "celebrities", "celeb", "celebs", "actress", "actor", "influencer", "streamer", "youtuber", "deepfake", "faceswap", "lookalike"].contains(&w)) || name.contains("real person") || name.contains("face swap")
+}
+
 fn shelf(base: &str) -> Result<&'static (&'static str, &'static [&'static str], &'static [&'static str]), String> {
     SHELVES.iter().find(|(id, ..)| *id == base).ok_or_else(|| "Nothing is known for this kind of model.".into())
 }
@@ -127,7 +133,7 @@ async fn ask(client: &Client, address: &str, query: &[(&str, String)], key: Opti
 }
 
 /// Also the cursor of the next page, which Hugging Face puts in a header.
-async fn ask_page(client: &Client, address: &str, query: &[(&str, String)], key: Option<&str>) -> Result<(Value, Option<String>), String> {
+pub async fn ask_page(client: &Client, address: &str, query: &[(&str, String)], key: Option<&str>) -> Result<(Value, Option<String>), String> {
     let site = if address.starts_with(HUGGING_FACE) { "Hugging Face" } else { "Civitai" };
     let mut request = client.get(address);
     if let Some(key) = key {
@@ -249,7 +255,9 @@ fn hugging_face(model: &Value) -> Option<Found> {
     let (by, name) = id.split_once('/')?;
     let words: String = text(&model["cardData"]["instance_prompt"]).chars().take(300).collect();
     let adult = tags.contains(&"not-for-all-audiences") || is_adult(&id) || is_adult(&words) || files.iter().any(|f: &(String, String, u64, String)| is_adult(&f.1)) || tags.iter().any(|t| is_adult(t));
-    (!files.is_empty() && !(adult && is_about_the_young(&id))).then(|| Found {
+    let never = |t: &str| is_about_the_young(t) || is_about_somebody_real(t);
+    let bad = adult && (never(&id) || never(&words) || tags.iter().any(|t| never(t)));
+    (!files.is_empty() && !bad).then(|| Found {
         from: "huggingface", name: name.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: model["downloads"].as_u64().unwrap_or(0),
         license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
         adult, gated: model["gated"] == true || model["gated"].is_string(), about: String::new(), tags: vec![], terms: vec![], pictures: vec![], words, files,
@@ -282,9 +290,25 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
     let mut page = Page::default();
     if from == "huggingface" {
         // One family can be of several repositories, and each goes on from its own place; None: that one has ended.
-        let from_here: Vec<Option<String>> = serde_json::from_str(&wanted.next).ok().filter(|l: &Vec<_>| l.len() == repos.len()).unwrap_or_else(|| vec![Some(String::new()); repos.len()]);
-        let looks = repos.iter().zip(from_here).map(|(repo, cursor)| {
+        // Those for adults are few among thousands: they are asked for by their mark, and by the word in their name.
+        let mut asks: Vec<(&str, bool, &str)> = vec![];
+        for repo in repos.iter() {
+            if wanted.safe {
+                asks.push((repo, false, words));
+            }
+            if wanted.adult {
+                asks.push((repo, true, words));
+                if words.is_empty() {
+                    asks.push((repo, false, "nsfw"));
+                }
+            }
+        }
+        let from_here: Vec<Option<String>> = serde_json::from_str(&wanted.next).ok().filter(|l: &Vec<_>| l.len() == asks.len()).unwrap_or_else(|| vec![Some(String::new()); asks.len()]);
+        let looks = asks.into_iter().zip(from_here).map(|((repo, marked, words), cursor)| {
             let mut query = vec![("filter", format!("base_model:adapter:{repo}")), ("sort", if newest { "createdAt" } else { "downloads" }.to_string()), ("limit", "60".into()), ("full", "true".into()), ("cardData", "true".into())];
+            if marked {
+                query.push(("filter", "not-for-all-audiences".into()));
+            }
             if !words.is_empty() {
                 query.push(("search", words.into()));
             }
@@ -553,6 +577,28 @@ mod tests {
         assert_eq!(next_cursor(r#"<https://huggingface.co/api/models?limit=60&cursor=ab%3D%3D>; rel="next""#).as_deref(), Some("ab=="));
         assert_eq!(next_cursor(r#"<https://huggingface.co/api/models?cursor=x>; rel="prev""#), None);
         assert_eq!(next_cursor("nonsense"), None);
+    }
+
+    #[test]
+    fn those_for_adults_are_never_of_somebody_real_or_young() {
+        let made = |id: &str, tag: &str| hugging_face(&json!({"id": format!("x/{id}"), "tags": ["lora", tag], "siblings": [{"rfilename": "a.safetensors"}]})).map(|f| f.adult);
+        assert_eq!(made("ink-style", "not-for-all-audiences"), Some(true));
+        assert_eq!(made("ink-celebrity", "art"), Some(false));
+        for (id, tag) in [("celebrity-pack", "not-for-all-audiences"), ("pack-nsfw", "real-person"), ("teen-nsfw", "art")] {
+            assert_eq!(made(id, tag), None, "{id}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real site"]
+    async fn those_for_adults_are_found_next_page() {
+        let client = crate::engine::client();
+        let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
+        for (base, ..) in SHELVES {
+            let page = search(&client, &site, &Wanted { from: "huggingface".into(), base: base.into(), adult: true, ..Default::default() }).await.unwrap();
+            println!("{base} {}", page.found.len());
+            assert!(page.found.iter().all(|f| f.adult) && (base != "sdxl" || page.found.len() > 10));
+        }
     }
 
     #[tokio::test]

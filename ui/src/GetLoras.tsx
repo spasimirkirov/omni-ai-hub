@@ -1,5 +1,5 @@
 import { Check, Download, Eye, EyeOff, ImageOff, Settings, Square } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import * as api from './api.ts';
 import { CivitaiCard } from './Civitai.tsx';
 import { HuggingFaceCard } from './HuggingFace.tsx';
@@ -8,10 +8,9 @@ import { gigabytes } from './live.ts';
 import { partOf } from './downloads.ts';
 import type { ButtonHTMLAttributes } from 'react';
 import type { FoundLora, LorasView } from './types.ts';
-import { keepPlace, PER_PAGE, placeOf, read, START } from './pages.ts';
-import type { Place } from './pages.ts';
+import { usePaging } from './usePaging.tsx';
 import { useDownloads } from './working.ts';
-import { Button, cx, IconButton, Input, Link, Modal, Note, Pager, Popover, Select, Tabs as Switch, Toast, Toggle } from './ui.tsx';
+import { Button, cx, IconButton, Input, Link, Modal, Note, Popover, Select, Tabs as Switch, Toast, Toggle } from './ui.tsx';
 
 const size = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const KINDS = ['style', 'character', 'concept', 'clothing', 'poses', 'background', 'buildings', 'vehicle', 'objects', 'animal', 'action', 'photography', 'anime'];
@@ -41,56 +40,19 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   const [safe, setSafe] = useState(true);
   const [adult, setAdult] = useState(false);
   const [asking, setAsking] = useState(false);
-  /** What the site gave last, for which question and cursor. */
-  const [page, setPage] = useState<{ key: string; cursor: string; found: FoundLora[] } | null>(null);
-  const [place, setPlace] = useState<Place>(START);
-  const top = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState(true);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [key, setKey] = useState(false);
   const [face, setFace] = useState(false);
   const [agree, setAgree] = useState('');
   const [ended, setEnded] = useState(false);
   useEffect(() => { void api.civitaiView().then((v) => setEnded(v.ended && !v.key_hint), () => {}); }, [key]);
-  const asked = useRef(0);
   const look = useCallback(() => api.lorasView().then((v) => { setView(v); return v; }), []);
   useEffect(() => {
     void look().then((v) => setBase((last.using === using && last.base) || v.models.find(([id]) => using.endsWith(`/${id}`))?.[1] || v.models.find(([, b]) => b)?.[1] || 'sdxl'), (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
   }, [look, using, last]);
   const key_ = JSON.stringify([from, base, words, from === 'civitai' ? tag : '', newest, safe, adult]);
-  const show = useCallback(async (to: Place) => {
-    const turn = ++asked.current;
-    const [cursor] = to.steps[to.at]!;
-    setPlace(to);
-    if (page?.key === key_ && page.cursor === cursor) { setBusy(false); keepPlace(key_, to); return; }
-    setBusy(true);
-    try {
-      const got = await api.loraSearch({ from, base, words, tag: from === 'civitai' ? tag : '', newest, safe, adult, next: cursor });
-      // An answer to an older question comes too late.
-      if (turn !== asked.current) return;
-      const now = read(to, got.found.length, got.next);
-      setPage({ key: key_, cursor, found: got.found });
-      setPlace(now);
-      keepPlace(key_, now);
-    } catch (e) {
-      if (turn !== asked.current) return;
-      setPage(null);
-      setSaid({ tone: 'bad', text: api.errorText(e) });
-    }
-    setBusy(false);
-  }, [key_, page, from, base, words, newest, tag, safe, adult]);
-  const go = (at: number) => { void show({ ...place, at }); top.current?.scrollIntoView({ block: 'start' }); };
-  // A new question goes on from the page it was left at.
-  const begin = useRef(show);
-  begin.current = show;
-  useEffect(() => {
-    if (!base) return;
-    localStorage.setItem('lora-search', JSON.stringify({ using, from, base, words, tag, newest } satisfies Asked));
-    void begin.current(placeOf(key_));
-  }, [key_, using, from, base, words, tag, newest]);
-  const part = place.steps[place.at]![1];
-  const current = page?.key === key_;
-  const cards = current && (busy || page.cursor === place.steps[place.at]![0]) ? page.found.slice(busy ? 0 : part * PER_PAGE, busy ? PER_PAGE : (part + 1) * PER_PAGE) : [];
+  const { cards, busy, current, failed, again, pager, top } = usePaging<FoundLora>(base ? key_ : '', (next) => api.loraSearch({ from, base, words, tag: from === 'civitai' ? tag : '', newest, safe, adult, next }), (text) => setSaid({ tone: 'bad', text }));
+  useEffect(() => { if (base) localStorage.setItem('lora-search', JSON.stringify({ using, from, base, words, tag, newest } satisfies Asked)); }, [using, from, base, words, tag, newest]);
   const mine = new Set(view?.models.map(([, b]) => b));
   const bases = view?.bases.filter(([id]) => id && id !== 'flux2') ?? [];
   const get = async (lora: FoundLora, id: string) => {
@@ -135,9 +97,9 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
         {cards.map((l) => <Found key={l.page} lora={l} have={new Set(view?.loras.map((x) => x.id))} onGet={(id) => get(l, id)} onTag={(t) => { setTag(t); setTyped(''); setWords(''); }} blur={blur} onMine={onMine} folder={!!view?.folder} />)}
       </ul>
       {busy && <p className="py-6 text-center text-muted">Looking in {from === 'civitai' ? 'Civitai' : 'Hugging Face'}…</p>}
-      {!busy && current && !cards.length && <p className="py-6 text-center text-muted">{place.at || place.steps.length > 1 ? 'Nothing for you on this page. Look at the next one.' : 'Nothing found. Try other words, or the other place.'}</p>}
-      {!busy && !page && <Button className="self-center" onClick={() => void show(START)}>Look again from the first page</Button>}
-      <Pager at={place.at} total={place.steps.length} busy={busy} more={place.steps.length > 1 && place.steps.at(-1)![1] === 0 && place.at < place.steps.length - 1} onGo={go} className="py-2" />
+      {!busy && current && !cards.length && <p className="py-6 text-center text-muted">{pager ? 'Nothing for you on this page. Look at the next one.' : from === 'huggingface' && adult && !safe ? 'Hugging Face has none marked for adults for this model. Look in Civitai, or choose another model.' : 'Nothing found. Try other words, or the other place.'}</p>}
+      {failed && <Button className="self-center" onClick={again}>Look again from the first page</Button>}
+      {pager}
       {asking && <AdultsAsk account={!!view?.account} onClose={() => setAsking(false)} onOn={async () => { await look(); setAdult(true); }} />}
       {face && <Modal title="This one needs your Hugging Face account" onClose={() => setFace(false)}><HuggingFaceCard onSaved={() => { setFace(false); setSaid({ tone: 'good', text: 'Good. Press Download again.' }); }} /></Modal>}
       {agree && <Modal title="Its maker asks for your agreement" onClose={() => setAgree('')}><p className="mb-4 text-muted">Open the page of the model on Hugging Face, read the terms and agree there. Some makers answer at once, others look at each request. Then press Download again.</p><Link url={agree}>Open its page</Link></Modal>}

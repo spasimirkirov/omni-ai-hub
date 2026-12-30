@@ -37,6 +37,7 @@ const CHAPTERS: Chapter[] = [
     ],
     tips: [
       'To use tools, the model must be able to call them. The ones above can.',
+      'For more, open Ollama or LM Studio under Providers and press Get models: it looks on Hugging Face and shows what fits your graphics card.',
       'A model that thinks first is better at hard questions and slower at simple ones.',
       'How much it can keep in mind is its context. A bigger one takes more memory of the card.',
     ],

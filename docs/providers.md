@@ -67,6 +67,13 @@ any other key. Nothing is copied. The app never sees your password, and you can 
 [OpenRouter's key page](https://openrouter.ai/keys) at any time. A new connection also turns on
 `openrouter/free`, which picks a free model, so it answers before you have added credit.
 
+## More models for Ollama and LM Studio
+
+**Providers › Ollama** (or LM Studio) **› Get models** looks on Hugging Face for models that run there. Each card says how big the model
+is, what it can do and whether it fits your computer; the usual size is chosen already. Press **Download**: Ollama or LM Studio downloads
+it, and it is turned on in the Hub. The page you were on is remembered. Models whose makers ask for an account first are not shown,
+because these programs do not have your sign-in. Anybody can put a model there and the Hub has not checked them.
+
 ## Another computer in your home network
 
 Run LM Studio or Ollama on a laptop or a second PC and use its models from this one, for example

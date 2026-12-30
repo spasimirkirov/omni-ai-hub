@@ -218,6 +218,20 @@ load it, unload it and say how much it reads. `404` for `/v1/hub/models` means a
   `lmstudio/<name>` for LM Studio's. `answers` is false when it is not running or not installed: tell the user to start it.
 - `may_download`: the user has allowed your program to download without a question.
 
+### Find more on Hugging Face
+
+`GET /v1/hub/models/find?search=qwen&service=chat` looks on Hugging Face for models that Ollama and LM Studio can run.
+
+```json
+{ "object": "list", "next": "…", "data": [{ "id": "hf.co/unsloth/Qwen3-4B-GGUF", "name": "Qwen3 4B", "by": "unsloth", "downloads": 120000, "license": "apache-2.0",
+  "context": 40960, "parameters": 4022468096, "services": ["chat"], "adult": false, "best": "Q4_K_M",
+  "sizes": [{ "tag": "Q4_K_M", "size": 2514000000, "fit": "fits" }] }] }
+```
+
+- `service` is `chat`, `vision` or `embeddings`; `order=newest` puts the new ones first; `fits=true` gives only those that fit whole on the graphics card. For the next page send `next` back as `&next=…`; empty means that was all.
+- To download one: `"model": "ollama/"` or `"lmstudio/"` + `id` + `":"` + a `tag`, so `ollama/hf.co/unsloth/Qwen3-4B-GGUF:Q4_K_M`. `best` is the tag for this computer.
+- `size` here is counted, not exact. Models whose makers ask for an account first are left out. `502` means Hugging Face does not answer.
+
 ### Download
 
 ```http

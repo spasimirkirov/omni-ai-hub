@@ -103,6 +103,11 @@ export interface FoundLora {
   /** For the download, its name, bytes (0 = not known), its id once it is here. */
   files: [string, string, number, string][];
 }
+/** A language model on Hugging Face, for Ollama and LM Studio. */
+export interface FoundModel {
+  id: string; name: string; by: string; page: string; downloads: number; license: string; context: number; parameters: number; services: Service[]; adult: boolean;
+  sizes: { tag: string; size: number; fit: 'fits' | 'slower' | 'too_big' | '' }[]; best: string;
+}
 export interface LoraWanted { from: FoundLora['from']; base: string; words: string; tag: string; newest: boolean; safe: boolean; adult: boolean; next: string }
 export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; account: boolean; hidden: number; folder: string; models: [string, string][] }
 export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }

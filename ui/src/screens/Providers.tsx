@@ -1,10 +1,11 @@
-import { Activity, Blend, Blocks, KeyRound, Layers, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, Blend, Blocks, Download as DownloadIcon, KeyRound, Layers, Settings2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
 import GetLoras from '../GetLoras.tsx';
+import GetModels from '../GetModels.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
 import { HuggingFaceCard } from '../HuggingFace.tsx';
 import EngineLive from '../EngineLive.tsx';
@@ -234,8 +235,9 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
 
   const allowed = useMemo(() => allowedServices(preset.services), [preset]);
   const joined = joinBaseUrl(place);
-  // ComfyUI gets models while this page is open: they are saved already.
-  const comfy = isComfy ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
+  // ComfyUI, Ollama and LM Studio get models while this page is open: they are saved already.
+  const gets = (preset.id === 'ollama-local' || preset.id === 'lmstudio-local') && /\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/i.test(provider?.base_url ?? '');
+  const comfy = isComfy || gets ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
   const { all: lines, shown, tabs: which, tab: which_ } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
     (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
@@ -261,6 +263,16 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       setState({ busy: '', tone: 'good', text: `It works: ${list.length === 1 ? '1 model' : `${list.length} models`}${fresh && list.length > 1 ? ', a few are on' : ''}.` });
     } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
   };
+  // All it has, without a press: those that are off are not saved here, so they have to be asked for.
+  const [quiet, setQuiet] = useState<'' | 'asking' | 'failed'>('');
+  const first = useRef(() => {});
+  first.current = () => {
+    const d = provider && !provider.key_missing && !isComfy ? draft() : null;
+    if (!d) return;
+    setQuiet('asking');
+    void api.fetchModels(d, { action: 'keep' }).then((list) => { setOffered((now) => now ?? list); setQuiet(''); }, () => setQuiet('failed'));
+  };
+  useEffect(() => first.current(), []);
   const save = async () => {
     const d = draft();
     if (!d) return;
@@ -311,8 +323,9 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const whatIs = (id: string) => (isComfy ? comfyModel(mine.view, id) : null);
   const list = (
       <Card title={`Models (${models.length} on)`} side={<>
+        {!offered && quiet && !state.busy && <span role="status" className={cx('text-[13px]', quiet === 'failed' ? 'text-warn' : 'text-muted')}>{quiet === 'asking' ? 'Looking for all its models…' : '! It does not answer, so only those you added are here.'}</span>}
         <Button onClick={() => setDialog('manual')}>Add by hand</Button>
-        {!mine.view?.models.length && <Button look={offered ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered ? 'Load again' : 'Test and load models'}</Button>}
+        {!mine.view?.models.length && <Button look={offered || quiet === 'asking' ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered || quiet ? 'Load again' : 'Test and load models'}</Button>}
       </>}>
         {isComfy && <p className="-mt-2 mb-4 max-w-[100ch] text-muted">These are on your disk. A switch that is on means your programs may ask for the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
         {lines.length > 0 && (
@@ -361,7 +374,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
     );
   }
   const tabs = isComfy ? comfyTabs(mine.view!, models.length)
-    : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(provider?.preset === 'basalt' ? [{ id: 'now' as const, title: 'Now', icon: Activity }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
+    : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(gets ? [{ id: 'get' as const, title: 'Get models', icon: DownloadIcon }] : []), ...(provider?.preset === 'basalt' ? [{ id: 'now' as const, title: 'Now', icon: Activity }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
   return (
     <Screen title={title} about={another ? 'One more, with its own models. All that you add work at the same time.' : preset.description}
       side={<>{isComfy && <ComfySwitch comfy={mine} side={side} onSide={(s) => { setSide(s); setTab('setup'); }} />}<Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
@@ -383,7 +396,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
             {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}
             {tab === 'getloras' && <GetLoras using={inUse(all.uses, 'images')[0] ?? ''} onMine={() => setTab('loras')} />}
-            {tab === 'get' && <ComfyGet comfy={mine} />}
+            {tab === 'get' && (gets ? <GetModels engine={preset.id} name={preset.id === 'ollama-local' ? 'Ollama' : 'LM Studio'} here={[...(offered ?? []), ...models].map((m) => m.id)} onDone={async () => { await reload(); setOffered(null); first.current(); }} /> : <ComfyGet comfy={mine} />)}
             {(tab === 'image' || tab === 'video') && <ComfyFlows key={tab} comfy={mine} video={tab === 'video'} />}
             {tab === 'saved' && <ComfySaved comfy={mine} />}
           </div>

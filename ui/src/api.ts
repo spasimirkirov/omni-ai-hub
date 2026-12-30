@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BasaltHere,
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, LoraWanted, HuggingFaceView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
@@ -83,6 +83,7 @@ export const voices = async (model: string): Promise<{ data: Speaking[]; auto: b
 export const setVoice = (provider: string, language: string, voice: string) => invoke<void>('set_voice', { provider, language, voice });
 /** Those of `ids` that are on, with their full names. */
 export const modelsReady = (ids: string[]) => invoke<Record<string, string>>('models_ready', { ids });
+export const modelsFind = (wanted: { service: string; words: string; newest: boolean; fits: boolean; next: string }) => invoke<{ found: FoundModel[]; next: string }>('models_find', { wanted });
 export const modelGet = (id: string) => invoke<string>('model_get', { id });
 export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });

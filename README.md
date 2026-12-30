@@ -47,7 +47,8 @@ leaves it running in the tray.
   DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Ollama, LM Studio and Basalt on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
-- **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.
+- **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run, and
+  **Get models** in their pages looks for more on Hugging Face and says which size fits your computer.
 - **Several computers at once:** add as many Ollama, LM Studio, Basalt and ComfyUI as you have, here and in your home network, and use one for chat and another
   for vision or pictures. [How](docs/providers.md#another-computer-in-your-home-network)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,

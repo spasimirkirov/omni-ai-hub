@@ -29,6 +29,8 @@ use crate::{comfy, room, speech};
 
 pub const OLLAMA: &str = "ollama-local";
 pub const LMSTUDIO: &str = "lmstudio-local";
+/// How Ollama writes a model of Hugging Face; the Hub writes it so for LM Studio too.
+pub const FACE: &str = "hf.co/";
 const LIBRARY: &str = "https://registry.ollama.ai/v2";
 /// The Hub's own entries in Ollama: the same files with another size of context.
 pub const SIZED: &str = "omni-context/";
@@ -199,6 +201,18 @@ async fn models(State(state): State<Shared>, Extension(caller): Extension<Caller
     Json(json!({"object": "list", "data": all, "engines": engines, "may_download": by_itself})).into_response()
 }
 
+/// ?search=qwen&service=chat&order=newest&next=…: models of Hugging Face for Ollama and LM Studio.
+async fn find(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let text = |name: &str| q.get(name).map(|v| v.trim().to_string()).unwrap_or_default();
+    let service = text("service");
+    let wanted = crate::gguf::Wanted { words: text("search"), service: ability_named(&service).map_or(service.clone(), String::from), newest: text("order") == "newest", fits: text("fits") == "true", next: text("next") };
+    let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
+    match crate::gguf::search(&state.client, &wanted, &machine).await {
+        Ok(page) => Json(json!({"object": "list", "data": page.found, "next": page.next})).into_response(),
+        Err(why) => error_answer(&UpstreamError::new(502, why, "not_found_out", "api_error")),
+    }
+}
+
 /// The LoRAs for pictures. Those for adults only when the user has turned them on.
 async fn loras(State(state): State<Shared>) -> Response {
     let config = state.store.config();
@@ -287,7 +301,7 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
         "ollama" | OLLAMA | "lmstudio" | LMSTUDIO => {
             let preset = if engine.starts_with("ollama") { OLLAMA } else { LMSTUDIO };
             let Some(whole) = whole_name(name) else { return Err(unknown()) };
-            let model = if preset == OLLAMA { whole } else { name.to_string() };
+            let model = if preset == OLLAMA { whole.clone() } else { name.to_string() };
             if let Some(there) = on(&config, preset, &model) {
                 return Ok(Here(there));
             }
@@ -299,8 +313,8 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
             }
             let known = FROM_OLLAMA.iter().find(|(name, ..)| preset == OLLAMA && same_name(OLLAMA, name, &wish.model));
             wish.about = known.map_or(String::new(), |(.., about)| (*about).into());
-            if preset == OLLAMA {
-                match size_there(&state.client, LIBRARY, &wish.model).await {
+            if preset == OLLAMA || whole.starts_with(FACE) {
+                match size_there(&state.client, LIBRARY, &whole).await {
                     Some(0) => return Err(unknown()),
                     size => wish.size = size.unwrap_or(0),
                 }
@@ -319,6 +333,9 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
 
 /// Bytes in Ollama's library. Some(0): there is no such model; None: it is somewhere else, or it does not answer.
 async fn size_there(client: &reqwest::Client, library: &str, name: &str) -> Option<u64> {
+    if name.starts_with(FACE) {
+        return size_on_hugging_face(client, name).await;
+    }
     let (path, tag) = name.rsplit_once(':')?;
     let path = match path.split('/').count() {
         1 => format!("library/{path}"),
@@ -333,6 +350,21 @@ async fn size_there(client: &reqwest::Client, library: &str, name: &str) -> Opti
     Some(said["layers"].as_array()?.iter().filter_map(|l| l["size"].as_u64()).sum()).filter(|n| *n > 0)
 }
 
+/// The same for "hf.co/owner/name:Q4_K_M": Hugging Face answers Ollama as its library does.
+pub async fn size_on_hugging_face(client: &reqwest::Client, name: &str) -> Option<u64> {
+    let (path, tag) = name.strip_prefix(FACE)?.rsplit_once(':')?;
+    if path.split('/').count() != 2 {
+        return Some(0);
+    }
+    let answer = client.get(format!("https://huggingface.co/v2/{path}/manifests/{tag}")).header("accept", "application/vnd.docker.distribution.manifest.v2+json").timeout(Duration::from_secs(8)).send().await.ok()?;
+    // 400: no such size, or it is in parts, which Ollama cannot read. 401: private, or its maker asks for something first.
+    if [400, 401, 403, 404].contains(&answer.status().as_u16()) {
+        return Some(0);
+    }
+    let said: Value = answer.error_for_status().ok()?.json().await.ok()?;
+    Some(said["layers"].as_array()?.iter().filter_map(|l| l["size"].as_u64()).sum()).filter(|n| *n > 0)
+}
+
 fn beginning<'a>(name: &str, key: String, from: &'a str, size: u64, cancel: Option<Arc<AtomicBool>>) -> What<'a> {
     What { name: name.into(), key, kind: "model", from, folder: None, size, cancel }
 }
@@ -340,7 +372,7 @@ fn beginning<'a>(name: &str, key: String, from: &'a str, size: u64, cancel: Opti
 /// Ollama downloads it itself, and goes on where it stopped the last time.
 pub async fn pull(client: &reqwest::Client, history: &History, root: &str, name: &str, size: u64) -> Result<(), String> {
     let cancel = Arc::new(AtomicBool::new(false));
-    let get = history.begin(beginning(name, format!("{OLLAMA}/{name}"), "https://ollama.com", size, Some(cancel.clone())));
+    let get = history.begin(beginning(name, format!("{OLLAMA}/{name}"), if name.starts_with(FACE) { "https://huggingface.co" } else { "https://ollama.com" }, size, Some(cancel.clone())));
     let work = async {
         let gone = |_| "Ollama stopped answering.".to_string();
         let answer = client.post(format!("{root}/api/pull")).json(&json!({"model": name})).send().await.map_err(gone)?;
@@ -383,6 +415,15 @@ fn pulled(line: &[u8], parts: &mut HashMap<String, (u64, u64)>) -> Result<Option
     Ok((said["status"] == "success").then_some(true))
 }
 
+/// It takes the address of a model on Hugging Face, and the size on its own.
+fn lmstudio_wish(name: &str) -> Value {
+    match name.strip_prefix(FACE).map(|rest| rest.rsplit_once(':').unwrap_or((rest, "latest"))) {
+        Some((path, "latest")) => json!({"model": format!("https://huggingface.co/{path}")}),
+        Some((path, tag)) => json!({"model": format!("https://huggingface.co/{path}"), "quantization": tag}),
+        None => json!({"model": name}),
+    }
+}
+
 /// LM Studio downloads it itself. It cannot be told to stop from outside.
 pub async fn fetch_lmstudio(client: &reqwest::Client, history: &History, root: &str, key: &str, name: &str) -> Result<(), String> {
     let get = history.begin(beginning(name, format!("{LMSTUDIO}/{name}"), "https://lmstudio.ai", 0, None));
@@ -394,7 +435,7 @@ pub async fn fetch_lmstudio(client: &reqwest::Client, history: &History, root: &
         if good { Ok(said) } else { Err(format!("LM Studio: {}", said["error"]["message"].as_str().or(said["error"].as_str()).unwrap_or("it could not get this model"))) }
     };
     let work = async {
-        let mut said = ask(client.post(format!("{root}/api/v1/models/download")).json(&json!({"model": name}))).await?;
+        let mut said = ask(client.post(format!("{root}/api/v1/models/download")).json(&lmstudio_wish(name))).await?;
         let job = said["job_id"].as_str().unwrap_or("").to_string();
         loop {
             get.size(said["total_size_bytes"].as_u64().unwrap_or(0));
@@ -427,8 +468,18 @@ pub fn stop(state: &AppState, key: &str) {
 }
 
 /// Turns on a model its provider has now.
-pub fn entry(offered: Vec<crate::upstream::OfferedModel>, preset: &str, name: &str) -> Option<ModelEntry> {
-    let last = |id: &str| id.rsplit('/').next().unwrap_or("").to_lowercase();
+/// `before`: what LM Studio had until the download; it gives a file from Hugging Face a name of its own.
+pub fn entry(offered: Vec<crate::upstream::OfferedModel>, before: &[String], preset: &str, name: &str) -> Option<ModelEntry> {
+    let last = |id: &str| {
+        let id = id.rsplit('/').next().unwrap_or("").to_lowercase();
+        if name.starts_with(FACE) { id.split([':', '@']).next().unwrap_or("").trim_end_matches("-gguf").to_string() } else { id }
+    };
+    if preset == LMSTUDIO && name.starts_with(FACE) {
+        let mut new = offered.iter().filter(|m| !before.contains(&m.id));
+        if let (Some(only), None) = (new.next(), new.next()) {
+            return Some(ModelEntry { id: only.id.clone(), services: if only.services.is_empty() { vec!["chat".into()] } else { only.services.clone() }, ..Default::default() });
+        }
+    }
     // LM Studio lists "google/gemma-4" by a name of its own.
     let at = offered.iter().position(|m| same_name(preset, &m.id, name)).or_else(|| offered.iter().position(|m| preset == LMSTUDIO && last(&m.id) == last(name)))?;
     offered.into_iter().nth(at).map(|m| ModelEntry { id: m.id, services: if m.services.is_empty() { vec!["chat".into()] } else { m.services }, ..Default::default() })
@@ -635,12 +686,23 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/models", get(models)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_of_hugging_face_goes_to_lm_studio_by_its_address_and_is_found_by_its_new_name() {
+        assert_eq!(lmstudio_wish("hf.co/some/Nice-4B-GGUF:Q4_K_M"), json!({"model": "https://huggingface.co/some/Nice-4B-GGUF", "quantization": "Q4_K_M"}));
+        assert_eq!(lmstudio_wish("openai/gpt-oss-20b"), json!({"model": "openai/gpt-oss-20b"}));
+        let list = |ids: &[&str]| ids.iter().map(|id| crate::upstream::OfferedModel { id: id.to_string(), ..Default::default() }).collect::<Vec<_>>();
+        let found = |ids: &[&str], before: &[&str]| entry(list(ids), &before.iter().map(|s| s.to_string()).collect::<Vec<_>>(), LMSTUDIO, "hf.co/some/Nice-4B-GGUF:Q4_K_M").map(|m| m.id);
+        assert_eq!(found(&["a", "nice-4b-by-some"], &["a"]).as_deref(), Some("nice-4b-by-some"));
+        assert_eq!(found(&["a", "some/nice-4b"], &["a", "some/nice-4b"]).as_deref(), Some("some/nice-4b"));
+        assert_eq!(found(&["a"], &["a"]), None);
+    }
 
     #[test]
     fn a_model_that_is_here_with_another_precision_is_not_offered_again() {
