@@ -6,6 +6,7 @@ use serde::Serialize;
 pub const ALL_SERVICES: &[&str] = &crate::config::SERVICES;
 const CHAT: &[&str] = &["chat", "vision", "reasoning"];
 const CHAT_EMBED: &[&str] = &["chat", "vision", "reasoning", "embeddings"];
+const LOCAL: &[&str] = &["chat", "vision", "reasoning", "embeddings", "decision"];
 const OPENAI_VOICES: &[&str] = &[
     "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar",
 ];
@@ -285,7 +286,7 @@ pub const PRESETS: &[Preset] = &[
         address_hint: "http://localhost:1234/v1",
         key_optional: true,
         description: "On this PC (Developer › Start Server), or on another computer in your home network (Serve on Local Network there): change the address. A key only if you turned on Require Authentication.",
-        services: CHAT_EMBED,
+        services: LOCAL,
         ..BASE
     },
     Preset {
@@ -296,7 +297,7 @@ pub const PRESETS: &[Preset] = &[
         address_hint: "http://localhost:11434/v1",
         key_optional: true,
         description: "On this PC, or on another computer in your home network (OLLAMA_HOST=0.0.0.0 there): change the address. No key needed.",
-        services: CHAT_EMBED,
+        services: LOCAL,
         ..BASE
     },
     Preset {
@@ -378,7 +379,7 @@ pub const PRESETS: &[Preset] = &[
         address_hint: "http://192.168.1.20:1234/v1",
         key_optional: true,
         description: "LM Studio running on a laptop or a second PC in your home network (Developer › Serve on Local Network).",
-        services: CHAT_EMBED,
+        services: LOCAL,
         ..BASE
     },
     Preset {
@@ -388,7 +389,7 @@ pub const PRESETS: &[Preset] = &[
         address_hint: "http://192.168.1.20:11434/v1",
         key_optional: true,
         description: "Ollama running on a laptop or a second PC in your home network (OLLAMA_HOST=0.0.0.0 on that computer).",
-        services: CHAT_EMBED,
+        services: LOCAL,
         ..BASE
     },
     Preset {

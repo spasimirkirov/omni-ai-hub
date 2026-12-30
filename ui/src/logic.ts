@@ -58,7 +58,7 @@ export const can = (services: Service[], ability: Service): boolean => services.
 
 export interface AbilityLine { id: string; name: string; provider: string; local: boolean; on: boolean; free: boolean; services: Service[] }
 
-/** Every model that can do it, also those that are off: in use first, then on, then the rest. */
+/** Every model that can do it, also those that are off: in use first, then those made for it, those that are on before the rest. */
 export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses, ability: Service): AbilityLine[] {
   const chosen = inUse(uses, ability);
   const lines = providers.flatMap((p) => {
@@ -70,7 +70,7 @@ export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses
     // Hundreds of chat models are not offered for decisions: they are turned on in Chat.
     return [...on, ...offered.filter((m) => !known.has(m.id) && m.services.includes(ability)).map((m) => line(m.id, false, m.services))];
   });
-  const place = (l: AbilityLine) => { const i = chosen.indexOf(l.id); return i >= 0 ? i : l.on ? 100 : 101; };
+  const place = (l: AbilityLine) => { const i = chosen.indexOf(l.id); return i >= 0 ? i : (l.services.includes(ability) ? 100 : 102) + (l.on ? 0 : 1); };
   return lines.sort((a, b) => place(a) - place(b) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
 }
 

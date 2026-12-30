@@ -290,6 +290,7 @@ async fn embeddings_reranking_and_decisions_reach_the_right_address() {
         c.providers.push(provider("co", "cohere", &format!("{root}/compatibility/v1"), &[("rank", "rerank")]));
         c.providers.push(provider("or", "openrouter", base, &[("jev", "decision"), ("pic", "images")]));
         c.providers.push(provider("ts", "typesafe", base, &[("jev", "decision")]));
+        c.providers.push(provider("home", "ollama-local", base, &[("tev1", "decision")]));
     })
     .await;
     for (path, model, reached) in [
@@ -299,6 +300,7 @@ async fn embeddings_reranking_and_decisions_reach_the_right_address() {
         ("/v1/decisions", "or/jev", "/v1/decisions"),
         ("/v1/systemone", "or/jev", "/v1/decisions"),
         ("/v1/decisions", "ts/jev", "/v1/systemone"),
+        ("/v1/decisions", "home/tev1", "/v1/systemone"),
     ] {
         let (status, _, body) = hub.ask(path, json!({"model": model, "query": "q", "input": "i"})).await;
         assert_eq!((status, body["path"].as_str()), (200, Some(reached)), "{path} {model}");

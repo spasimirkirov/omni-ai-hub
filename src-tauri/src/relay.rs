@@ -66,7 +66,7 @@ impl Format {
                 provider,
                 match provider.preset.as_str() {
                     "openrouter" => "decisions",
-                    "typesafe" => "systemone",
+                    "typesafe" | "ollama-local" | "ollama-network" | "lmstudio-local" | "lmstudio-network" => "systemone",
                     _ => asked,
                 },
             ),

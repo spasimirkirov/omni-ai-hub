@@ -109,6 +109,8 @@ test('an ability shows the one in use first, then what is on, then the rest', ()
   assert.deepEqual(ids({ chat: ['far/b'] }, 'chat'), ['far/b', 'near/c', 'far/a', 'far/new off']);
   assert.deepEqual(ids({ chat: ['far/b'] }, 'vision'), ['far/b', 'far/a off', 'far/new off']);
   assert.deepEqual(ids({}, 'decision'), ['near/c', 'far/a', 'far/b'], 'a chat model decides too');
+  const judge = [{ provider: 'near', problem: null, models: [offered('tev1', { services: ['decision'] })] }];
+  assert.equal(abilityLines(providers, judge, {}, 'decision')[0]?.id, 'near/tev1', 'one made for it comes before the chat models');
   assert.deepEqual([inUse({ chat: ['x'] }, 'vision'), inUse({ chat: ['x'], vision: ['y'] }, 'vision'), inUse({ chat: ['x'] }, 'tts')], [['x'], ['y'], []]);
 });
 
