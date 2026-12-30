@@ -1,64 +1,19 @@
 import { ChartColumn, List, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api.ts';
-import { count, everyDay, money, pricesFrom, SERVICE_LABELS, sumMoney } from '../logic.ts';
+import { count, everyDay, pricesFrom, SERVICE_LABELS, sumMoney } from '../logic.ts';
 import { Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
 import type { Report, Row, Service, Sum } from '../types.ts';
+import { valueOf } from '../usageChart.ts';
+import type { Measure } from '../usageChart.ts';
+import { shortDay, UsageChart } from '../UsageColumns.tsx';
 import { Button, Card, Confirm, Note, Screen, Select, Tabs, Toast } from '../ui.tsx';
 import { appName, Requests } from './Home.tsx';
 
-type Measure = 'cost_nano' | 'requests' | 'tokens';
 const MEASURES: [Measure, string][] = [['cost_nano', 'Cost'], ['requests', 'Requests'], ['tokens', 'Tokens']];
-const valueOf = (s: Sum, m: Measure) => (m === 'tokens' ? s.input + s.output : s[m]);
-const show = (n: number, m: Measure) => (m === 'cost_nano' ? money(n) : count(n));
-const shortDay = (name: string) => new Date(`${name}T12:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-
-/** Weeks instead of days when there are too many to see. */
-function grouped(days: Sum[]): Sum[] {
-  if (days.length <= 92) return days;
-  const out: Sum[] = [];
-  for (let i = days.length % 7 ? (days.length % 7) - 7 : 0; i < days.length; i += 7) {
-    const week = days.slice(Math.max(0, i), i + 7);
-    const add = (k: 'requests' | 'errors' | 'input' | 'output' | 'cost_nano' | 'unknown') => week.reduce((n, d) => n + d[k], 0);
-    out.push({ name: week[0]!.name, requests: add('requests'), errors: add('errors'), input: add('input'), output: add('output'), cost_nano: add('cost_nano'), unknown: add('unknown') });
-  }
-  return out;
-}
-
-function Bars({ days, measure }: { days: Sum[]; measure: Measure }) {
-  const [at, setAt] = useState<number | null>(null);
-  const bars = grouped(days);
-  const most = Math.max(...bars.map((d) => valueOf(d, measure)), 0);
-  const current = at === null ? null : bars[at];
-  const weekly = bars.length !== days.length;
-  return (
-    <figure className="relative" onMouseLeave={() => setAt(null)}>
-      <figcaption className="mb-1 flex justify-between text-[13px] text-muted">
-        <span>{MEASURES.find(([m]) => m === measure)?.[1]} {weekly ? 'a week' : 'a day'}</span><span>most: {show(most, measure)}</span>
-      </figcaption>
-      <div className="flex h-40 items-end gap-[2px] border-b border-line" role="img" aria-label="Columns by day. The same numbers are in the table “By day”.">
-        {bars.map((d, i) => {
-          const share = most ? (valueOf(d, measure) / most) * 100 : 0;
-          return (
-            <div key={d.name} className="flex h-full min-w-0 flex-1 items-end justify-center" onMouseEnter={() => setAt(i)}>
-              <div className="w-full max-w-6 rounded-t bg-bar" style={{ height: share ? `max(2px, ${share}%)` : 0, opacity: at === null || at === i ? 1 : 0.55 }} />
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-1 flex justify-between text-[12px] text-muted"><span>{bars[0] && shortDay(bars[0].name)}</span>{bars.length > 1 && <span>{shortDay(bars.at(-1)!.name)}</span>}</div>
-      {current && (
-        <div className="pointer-events-none absolute top-6 z-10 -translate-x-1/2 rounded-lg border border-line bg-panel px-3 py-2 text-[13px] whitespace-nowrap shadow-lg"
-          style={{ left: `clamp(90px, ${((at! + 0.5) / bars.length) * 100}%, calc(100% - 90px))` }}>
-          <b>{weekly && 'Week from '}{shortDay(current.name)}</b>
-          <div>{sumMoney(current)} · {count(current.requests)} requests</div>
-          <div className="text-muted">{count(current.input + current.output)} tokens{current.unknown > 0 && ` · ${current.unknown} without a known price`}</div>
-        </div>
-      )}
-    </figure>
-  );
-}
+type Split = 'model' | 'app' | 'provider';
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 
 function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string; measure: Measure }) {
   const most = Math.max(...rows.map((r) => valueOf(r, measure)), 0);
@@ -82,7 +37,7 @@ function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string;
 const PERIODS: [number, string][] = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']];
 
 /** The page as it was left: shown at once, until the new numbers are ready. */
-const left: { days: number; app: string; provider: string; report: Report | null; rows: Row[] } = { days: 30, app: '', provider: '', report: null, rows: [] };
+const left: { days: number; app: string; provider: string; split: Split; report: Report | null; rows: Row[] } = { days: 30, app: '', provider: '', split: 'model', report: null, rows: [] };
 
 export default function Usage() {
   const { all } = useHub();
@@ -91,6 +46,7 @@ export default function Usage() {
   const [provider, setProvider] = useState(left.provider);
   const [picked, setMeasure] = useState<Measure | null>(null);
   const [by, setBy] = useState<'by_model' | 'by_app' | 'by_provider' | 'by_kind' | 'by_day'>('by_model');
+  const [split, setSplit] = useState(left.split);
   const [report, setReport] = useState(left.report);
   const [rows, setRows] = useState(left.rows);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
@@ -98,12 +54,12 @@ export default function Usage() {
   const look = useCallback(async () => {
     try {
       const of = { ...(app && { app }), ...(provider && { provider }) };
-      const [report, rows] = await Promise.all([api.usageReport({ days, ...of }), api.usageRecent(50, of)]);
-      Object.assign(left, { days, app, provider, report, rows });
+      const [report, rows] = await Promise.all([api.usageReport({ days, split, ...of }), api.usageRecent(50, of)]);
+      Object.assign(left, { days, app, provider, split, report, rows });
       setReport(report);
       setRows(rows);
     } catch (e) { setMessage({ tone: 'bad', text: `The statistics cannot be read: ${api.errorText(e)}` }); }
-  }, [days, app, provider]);
+  }, [days, app, provider, split]);
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 5000);
@@ -111,10 +67,13 @@ export default function Usage() {
   }, [look]);
   const t = report?.total;
   const measure = picked ?? (t && t.cost_nano === 0 ? 'requests' : 'cost_nano');
-  const name = (s: Sum) => (by === 'by_app' ? appName(all.apps, s.name) : by === 'by_provider' ? all.providers.find((p) => p.id === s.name)?.name ?? s.name
+  const named = (what: string, id: string) => (what === 'app' ? appName(all.apps, id) : what === 'provider' ? all.providers.find((p) => p.id === id)?.name ?? id : id);
+  const name = (s: Sum) => (by === 'by_app' ? named('app', s.name) : by === 'by_provider' ? named('provider', s.name)
     : by === 'by_kind' ? SERVICE_LABELS[s.name as Service] ?? s.name : by === 'by_day' ? shortDay(s.name) : s.name);
   const nothing = <div className="pt-3"><Note>Nothing was used in this period.</Note></div>;
-  const empty = (n: string): Sum => ({ name: n, requests: 0, errors: 0, input: 0, output: 0, cost_nano: 0, unknown: 0 });
+  // As the numbers that are shown: a new period is drawn when its numbers are here.
+  const hourly = report?.over_time[0]?.at.length === 2;
+  const times = hourly ? HOURS : everyDay([], days, (name) => ({ name })).map((d) => d.name);
   return (
     <Screen title="Usage" about="Who used what, and what it cost. What was said is never saved." side={<>
       <Button onClick={() => void api.usageCsv().then((path) => setMessage({ tone: 'good', text: `Saved: ${path}` }), (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Export CSV</Button>
@@ -138,7 +97,11 @@ export default function Usage() {
         <p className="text-[13px] text-muted">
           Costs are estimated from the public prices of models.dev, {pricesFrom(all.prices_checked)}. OpenRouter reports its own. Your provider’s bill is what counts.
         </p>
-        <Card side={<Tabs label="Measure" tabs={MEASURES} value={measure} onChange={setMeasure} />} title="Over time"><Bars days={everyDay(report.by_day, days, empty)} measure={measure} /></Card>
+        <Card title={hourly ? 'Today, by the hour' : days > 92 ? 'By week' : 'By day'} side={<div className="flex flex-wrap justify-end gap-2">
+          <Tabs label="Split by" tabs={[['model', 'By model'], ['app', 'By app'], ['provider', 'By provider']]} value={split} onChange={setSplit} />
+          <Tabs label="Measure" tabs={MEASURES} value={measure} onChange={setMeasure} /></div>}>
+          <UsageChart times={times} parts={report.over_time} measure={measure} name={(id) => named(split, id)} />
+        </Card>
         </div> },
         { id: 'who', title: 'Who used what', icon: Table2, body: !t.requests ? nothing : <div className="pt-3"><Card title={<Tabs label="Table" value={by} onChange={setBy} tabs={[['by_model', 'By model'], ['by_app', 'By app'], ['by_provider', 'By provider'], ['by_kind', 'By kind'], ['by_day', 'By day']]} />}>
           <Table rows={by === 'by_day' ? [...report.by_day].reverse() : report[by]} name={name} measure={measure} />

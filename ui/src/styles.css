@@ -62,3 +62,8 @@
   .words :is(th, td) { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
   .words hr { border-color: var(--line); }
 }
+
+/* Goes on, and nobody knows how long. */
+.going { animation: going 1.6s ease-in-out infinite; }
+@keyframes going { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) { .going { animation: none; } }

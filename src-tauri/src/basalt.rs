@@ -111,7 +111,7 @@ pub async fn loaded(client: &reqwest::Client, root: &str, key: &str) -> Vec<Load
         }
         let id = m["id"].as_str()?.to_string();
         let about = if m["asleep"] == true { "asleep in the computer's memory".into() } else { crate::graphics::reads(&m["context_length"]) };
-        Some(Loaded { engine: "basalt", name: id.clone(), id, program: crate::graphics::title("basalt").into(), about, held: 0 })
+        Some(Loaded { engine: "basalt", name: id.clone(), id, program: crate::graphics::title("basalt").into(), about, held: 0, ram: 0 })
     };
     models(client, root, key).await.iter().filter_map(one).collect()
 }

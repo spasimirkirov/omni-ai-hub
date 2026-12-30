@@ -10,6 +10,8 @@ import { ABILITY_ICONS } from '../icons.tsx';
 import { Tabs } from '../Sections.tsx';
 import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
+import { partOf } from '../downloads.ts';
+import { saysOf, useDownload, useWork } from '../working.ts';
 import { SpeechHere } from '../SpeechHere.tsx';
 import { BasaltHere, BASALT_KEY } from '../Basalt.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
@@ -93,6 +95,24 @@ function Added({ provider, onOpen, side }: { provider: Provider; onOpen: () => v
   );
 }
 
+/** One that can be added, with how far its download is. */
+function ToAdd({ preset, onChoose }: { preset: Preset; onChoose: () => void }) {
+  const key = `speech/${preset.id}`;
+  const [job, got] = [useWork(key), useDownload(key)];
+  const says = saysOf(got, job);
+  const part = got?.state === 'now' && !got.note ? partOf(got) : null;
+  return (
+    <button type="button" onClick={onChoose} className={CARD}>
+      <Mark name={preset.name} />
+      <span className="min-w-0 flex-1"><b>{preset.name}</b><span className="block text-[13px] text-muted">{preset.description}</span><span className="mt-1 block"><Chips services={preset.services} /></span>
+        {job.error && !says && <span className="mt-1 block text-[13px] text-warn">! It did not work. Open it to see why</span>}</span>
+      {says ? <span className="w-32 shrink-0 text-right text-[13px] font-semibold text-accent tabular-nums">{says}
+        <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-raised"><span className={cx('block h-full rounded-full bg-accent', part === null && 'going')} style={{ width: `${part ?? 33}%` }} /></span></span>
+        : <span className="shrink-0 rounded-lg bg-accent px-3 py-1 text-[13px] font-semibold text-on-accent">Add</span>}
+    </button>
+  );
+}
+
 /** All that can do one thing, added or not, each in its place. */
 function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf: (id: string) => Preset; onOpen: (p: Provider) => void; onChoose: (p: Preset) => void }) {
   const { all, presets } = useHub();
@@ -107,13 +127,7 @@ function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf
     const more = !added.length || preset.category === 'custom';
     return [
       ...added.map((p) => <li key={p.id}><Added provider={p} onOpen={() => onOpen(p)} side /></li>),
-      ...(more ? [<li key={preset.id}>
-        <button type="button" onClick={() => onChoose(preset)} className={CARD}>
-          <Mark name={preset.name} />
-          <span className="min-w-0 flex-1"><b>{preset.name}</b><span className="block text-[13px] text-muted">{preset.description}</span><span className="mt-1 block"><Chips services={preset.services} /></span></span>
-          <span className="shrink-0 rounded-lg bg-accent px-3 py-1 text-[13px] font-semibold text-on-accent">Add</span>
-        </button>
-      </li>] : []),
+      ...(more ? [<li key={preset.id}><ToAdd preset={preset} onChoose={() => onChoose(preset)} /></li>] : []),
     ];
   };
   return <>
@@ -326,7 +340,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       {own ? <>
-        <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => onAdded(await api.quickAdd(preset.id, '')) })} />
+        <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => { const made = await api.quickAdd(preset.id, ''); await reload(); return made; }, onAdded })} />
         {provider && <>{connection}{list}{remove}</>}
       </> : isComfy || provider ? (
         <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>

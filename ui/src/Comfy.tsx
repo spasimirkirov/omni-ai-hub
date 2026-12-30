@@ -1,4 +1,5 @@
 import { FolderSearch, Image, Layers, Download, PanelsTopLeft, Settings2, Video } from 'lucide-react';
+import { useDownloads } from './working.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
@@ -121,6 +122,7 @@ export function ComfySetup({ comfy, side }: { comfy: ComfyState; side: Side }) {
 export function ComfyGet({ comfy }: { comfy: ComfyState }) {
   const view = comfy.view!;
   const [getting, setGetting] = useState<ComfyView['sets'][number] | null>(null);
+  const waits = new Set((useDownloads() ?? []).filter((d) => d.state === 'now' && d.waiting).map((d) => d.key));
   const others = view.jobs.filter((j) => j.problem || !view.sets.some((x) => x.id === j.id));
   const stop = (id: string) => void api.comfyCancel(id).then(comfy.look);
   return (
@@ -133,7 +135,7 @@ export function ComfyGet({ comfy }: { comfy: ComfyState }) {
             <li key={s.id} className="flex items-center gap-3 py-2.5">
               <span className="min-w-0 flex-1"><b>{s.name}</b><span className="block text-[13px] text-muted">{s.good_for} {s.license}. <Link url={s.page}>About it</Link></span></span>
               <span className={cx('w-36 text-right text-[13px]', { good: 'text-good', warn: 'text-warn', bad: 'text-bad' }[tone])}>{fit}</span>
-              {job ? <Button className="w-52" title="Stop the download" onClick={() => stop(s.id)}>Stop, {download(job.done)} of {download(job.size)}</Button>
+              {job ? <Button className="w-52" title="Stop the download" onClick={() => stop(s.id)}>{waits.has(`comfy/${s.id}`) ? 'Waits its turn. Stop' : <>Stop, {download(job.done)} of {download(job.size)}</>}</Button>
                 : s.missing === 0 ? <b className="w-52 text-right text-good">✓ There</b>
                 : <Button className="w-52" disabled={!view.folder || s.fit === 'too_big'} onClick={() => setGetting(s)}>Get, {gigabytes(s.missing)}</Button>}
             </li>

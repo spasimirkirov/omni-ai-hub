@@ -12,7 +12,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::sound::Parts;
-use crate::tools::{First, Process, Tools};
+use crate::tools::{First, Process, Tools, Watch};
 
 /// The first time Python and the libraries are downloaded.
 const FIRST: Duration = Duration::from_secs(20 * 60);
@@ -42,22 +42,25 @@ pub struct Helper {
     title: &'static str,
     talk: tokio::sync::Mutex<Option<Talk>>,
     asked: Mutex<Instant>,
+    watch: Mutex<Watch>,
 }
 
 impl Helper {
     pub fn new(tools: Arc<Tools>, name: &'static str, title: &'static str) -> Helper {
-        Helper { tools, name, title, talk: Default::default(), asked: Mutex::new(Instant::now()) }
+        Helper { tools, name, title, talk: Default::default(), asked: Mutex::new(Instant::now()), watch: Default::default() }
     }
 
     async fn start(&self, args: &[&str]) -> Result<Talk, String> {
         let mut process = self.tools.with_uv(args, self.name).await?;
+        *self.watch.lock().unwrap() = process.watch();
         let (Some(input), Some(output)) = (process.child.stdin.take(), process.child.stdout.take()) else { return Err("it cannot be spoken to".into()) };
         Ok(Talk { input, output: BufReader::new(output).lines(), _process: process })
     }
 
     fn first(&self, args: &[&str]) -> Option<First> {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        self.tools.first(self.name, self.title, "voice", &args)
+        let kind = if matches!(self.name, "parakeet" | "whisper") { "hearing" } else { "voice" };
+        self.tools.first(self.name, self.title, kind, &args)
     }
 
     /// One at a time; `args` start it when it does not run. While it answers it is out of its place:
@@ -156,6 +159,10 @@ impl Helper {
 
     pub fn title(&self) -> &'static str {
         self.title
+    }
+
+    pub fn pids(&self) -> Vec<u32> {
+        self.watch.lock().unwrap().pids()
     }
 
     /// It is in memory; also while it answers.

@@ -66,7 +66,7 @@ export default function StatusScreen() {
             return (
               <li key={key} className="flex h-14 items-center gap-4 border-t border-line first:border-0">
                 <span className="min-w-0 flex-1"><b className="block truncate" title={m.name}>{m.name}</b><span className="block truncate text-[13px] text-muted">{[m.program, m.about].filter(Boolean).join(' · ')}</span></span>
-                <span className="text-muted tabular-nums">{on && m.held > 0 && gigabytes(m.held)}</span>
+                <span className="text-muted tabular-nums">{on && (m.held > 0 ? `${gigabytes(m.held)} of the card` : m.ram > 0 && `${gigabytes(m.ram)} of RAM`)}</span>
                 <Button className="w-28" busy={busy === key} disabled={!on || !!busy} onClick={() => void unload([m], key)}>{on ? 'Unload' : 'Unloaded'}</Button>
               </li>
             );

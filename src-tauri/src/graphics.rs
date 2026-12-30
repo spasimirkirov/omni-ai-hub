@@ -22,6 +22,8 @@ pub struct Loaded {
     pub about: String,
     /// 0: the program does not tell.
     pub held: u64,
+    /// In the memory of the computer; 0 = not known.
+    pub ram: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,6 +50,9 @@ pub struct Status {
     pub programs: Vec<Program>,
     /// What the card holds and no program above answers for: Windows itself and small ones.
     pub rest: u64,
+    /// Bytes on the card by process.
+    #[serde(skip)]
+    by_pid: BTreeMap<u32, u64>,
 }
 
 impl Status {
@@ -62,6 +67,10 @@ impl Status {
             self.loaded.extend(of);
         }
         self
+    }
+
+    pub fn held_in(&self, pids: &[u32]) -> u64 {
+        pids.iter().filter_map(|pid| self.by_pid.get(pid)).sum()
     }
 
     pub fn held_by(&self, engine: &str) -> u64 {
@@ -117,9 +126,9 @@ fn sort_out(used: u64, running: &[(String, u64)], comfy: &str, tools: &Path) -> 
     (programs, used.saturating_sub(known))
 }
 
-/// Path and bytes of each program on the card that is used most.
+/// Process, path and bytes of each program on the card that is used most.
 #[cfg(windows)]
-fn running() -> Vec<(String, u64)> {
+fn running() -> Vec<(u32, String, u64)> {
     let mut cards: BTreeMap<String, Vec<(u32, u64)>> = BTreeMap::new();
     for (name, held) in counters() {
         if let Some((pid, card)) = instance(&name) {
@@ -127,7 +136,7 @@ fn running() -> Vec<(String, u64)> {
         }
     }
     let most = cards.into_values().max_by_key(|list| list.iter().map(|(_, held)| held).sum::<u64>()).unwrap_or_default();
-    most.into_iter().filter(|(_, held)| *held > 0).map(|(pid, held)| (path_of(pid), held)).collect()
+    most.into_iter().filter(|(_, held)| *held > 0).map(|(pid, held)| (pid, path_of(pid), held)).collect()
 }
 
 /// "pid_43256_luid_0x00000000_0x00012435_phys_0": the program and the card.
@@ -187,9 +196,34 @@ fn path_of(pid: u32) -> String {
     }
 }
 
+/// What these processes hold in the memory of the computer, as in the Task Manager.
+pub fn ram_of(pids: &[u32]) -> u64 {
+    #[cfg(windows)]
+    return pids.iter().map(|pid| ram(*pid)).sum();
+    #[cfg(not(windows))]
+    pids.iter().map(|_| 0).sum()
+}
+
+#[cfg(windows)]
+fn ram(pid: u32) -> u64 {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return 0;
+        }
+        let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let done = K32GetProcessMemoryInfo(process, &mut counters, std::mem::size_of_val(&counters) as u32);
+        CloseHandle(process);
+        if done == 0 { 0 } else { counters.WorkingSetSize as u64 }
+    }
+}
+
 #[cfg(not(windows))]
-fn running() -> Vec<(String, u64)> {
-    crate::machine::said("nvidia-smi", &["--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"]).map(|t| listed(&t)).unwrap_or_default()
+fn running() -> Vec<(u32, String, u64)> {
+    crate::machine::said("nvidia-smi", &["--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"]).map(|t| listed(&t)).unwrap_or_default().into_iter().map(|(path, held)| (0, path, held)).collect()
 }
 
 /// "/usr/bin/python3, 1582" per line.
@@ -202,8 +236,11 @@ fn listed(text: &str) -> Vec<(String, u64)> {
 pub fn look(comfy: &str, tools: &Path) -> Status {
     let card = crate::machine::look().cards.into_iter().find_map(|c| Some(Card { used: c.total.saturating_sub(c.free?), name: c.name, total: c.total }));
     let Some(card) = card else { return Status::default() };
-    let (programs, rest) = sort_out(card.used, &running(), comfy, tools);
-    Status { card: Some(card), programs, rest, loaded: vec![] }
+    let running = running();
+    let by_pid = running.iter().map(|(pid, _, held)| (*pid, *held)).collect();
+    let running: Vec<_> = running.into_iter().map(|(_, path, held)| (path, held)).collect();
+    let (programs, rest) = sort_out(card.used, &running, comfy, tools);
+    Status { card: Some(card), programs, rest, by_pid, loaded: vec![] }
 }
 
 const SOON: Duration = Duration::from_secs(3);
@@ -222,7 +259,7 @@ pub async fn in_ollama(client: &reqwest::Client, root: &str) -> Vec<Loaded> {
     let said = read(client.get(format!("{root}/api/ps"))).await.unwrap_or_default();
     let one = |m: &Value| {
         let id = m["name"].as_str()?.to_string();
-        Some(Loaded { engine: "ollama", name: id.clone(), id, program: title("ollama").into(), about: reads(&m["context_length"]), held: m["size_vram"].as_u64().unwrap_or(0) })
+        Some(Loaded { engine: "ollama", name: id.clone(), id, program: title("ollama").into(), about: reads(&m["context_length"]), held: m["size_vram"].as_u64().unwrap_or(0), ram: 0 })
     };
     said["models"].as_array().into_iter().flatten().filter_map(one).collect()
 }
@@ -245,7 +282,7 @@ pub async fn in_lmstudio(client: &reqwest::Client, root: &str, key: &str) -> Vec
         for one in m["loaded_instances"].as_array().into_iter().flatten() {
             let Some(id) = one["id"].as_str() else { continue };
             let name = m["display_name"].as_str().unwrap_or(id).to_string();
-            found.push(Loaded { engine: "lmstudio", id: id.into(), name, program: title("lmstudio").into(), about: reads(&one["config"]["context_length"]), held: m["size_bytes"].as_u64().unwrap_or(0) });
+            found.push(Loaded { engine: "lmstudio", id: id.into(), name, program: title("lmstudio").into(), about: reads(&one["config"]["context_length"]), held: m["size_bytes"].as_u64().unwrap_or(0), ram: 0 });
         }
     }
     found
@@ -312,6 +349,22 @@ mod tests {
         let held = |loaded| Status { programs: programs.clone(), ..Default::default() }.with(loaded).loaded.iter().map(|m| m.held).collect::<Vec<_>>();
         assert_eq!(held(vec![model("ollama", "a"), model("lmstudio", "x")]), [5, 53]);
         assert_eq!(held(vec![model("ollama", "a"), model("ollama", "b")]), [5, 5]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_processes_of_a_program_and_their_memory_are_known() {
+        use std::os::windows::io::AsRawHandle;
+        let job = crate::engine::job::Job::new().unwrap();
+        assert!(job.pids().is_empty());
+        let mut child = std::process::Command::new("ping").args(["-n", "20", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        job.hold_handle(child.as_raw_handle()).unwrap();
+        assert!(job.pids().contains(&child.id()));
+        assert!(ram_of(&job.pids()) > 0);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let status = Status { by_pid: BTreeMap::from([(1, 5), (2, 7), (3, 100)]), ..Default::default() };
+        assert_eq!(status.held_in(&[1, 2, 9]), 12);
     }
 
     #[test]

@@ -327,7 +327,7 @@ impl Drop for Working<'_> {
 impl Comfy {
     pub fn new(dir: PathBuf, store: Arc<Store>, history: History) -> Comfy {
         let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().connect_timeout(Duration::from_secs(3)).build().expect("http client");
-        Comfy { dir, store, client, up: Default::default(), working: Default::default(), downloads: Downloads(Default::default(), history) }
+        Comfy { dir, store, client, up: Default::default(), working: Default::default(), downloads: Downloads::new(history) }
     }
 
     fn workflows(&self) -> Vec<String> {

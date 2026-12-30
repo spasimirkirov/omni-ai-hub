@@ -5,20 +5,9 @@ import * as api from '../api.ts';
 import { byDay, left, partOf, speed } from '../downloads.ts';
 import type { Seen } from '../downloads.ts';
 import { download as size } from '../Progress.tsx';
+import { lookAtDownloads, useDownloads } from '../working.ts';
 import type { Download } from '../types.ts';
 import { Button, Confirm, cx, Screen, Toast } from '../ui.tsx';
-
-/** What the Hub downloads and has downloaded, asked for so often. null = not known yet. */
-export function useDownloads(every: number): [Download[] | null, () => Promise<void>] {
-  const [list, setList] = useState<Download[] | null>(null);
-  const look = () => api.downloads().then(setList, () => {});
-  useEffect(() => {
-    void look();
-    const timer = setInterval(() => { if (!document.hidden) void look(); }, every);
-    return () => clearInterval(timer);
-  }, [every]);
-  return [list, look];
-}
 
 const KINDS: Record<Download['kind'], [string, LucideIcon]> = {
   model: ['Model', Box], voice: ['Voice', AudioLines], hearing: ['Hearing', Ear], tool: ['Tool', Package], update: ['Update', RefreshCw],
@@ -28,7 +17,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-dig
 
 function Line({ d, rate, act }: { d: Download; rate: number | null; act: (work: Promise<void>) => void }) {
   const [kind, Icon] = KINDS[d.kind] ?? KINDS.model;
-  const part = partOf(d);
+  const part = d.note ? null : partOf(d);
   const [end, tone] = ENDS[d.state];
   const going = d.state === 'now';
   const far = d.size ? `${size(d.done)} of ${size(d.size)}` : 'Its size is not known';
@@ -43,11 +32,11 @@ function Line({ d, rate, act }: { d: Download; rate: number | null; act: (work: 
       {going ? (
         <span className="w-80 shrink-0">
           <span role="progressbar" aria-label={d.name} aria-valuemin={0} aria-valuemax={100} {...(part !== null && { 'aria-valuenow': part })} className="block h-2 overflow-hidden rounded-full bg-raised">
-            <span className={cx('block h-full rounded-full bg-accent', part === null && 'animate-pulse opacity-50')} style={{ width: `${part ?? 100}%` }} />
+            <span className={cx('block h-full rounded-full bg-accent', part === null && !d.waiting && 'going')} style={{ width: `${d.waiting ? 0 : part ?? 33}%` }} />
           </span>
           <span className="mt-1 flex justify-between text-[13px] text-muted tabular-nums">
-            <span>{part === 100 ? 'Checking…' : far}</span>
-            <span>{rate && part !== 100 ? `${size(rate)}/s${d.size ? ` · ${left(((d.size - d.done) / rate) * 1000)}` : ''}` : ''}</span>
+            <span>{d.waiting ? `Waits its turn · ${size(d.size)}` : d.note || (part === 100 ? 'Checking…' : far)}</span>
+            <span>{rate && part !== 100 && !d.note && !d.waiting ? `${size(rate)}/s${d.size ? ` · ${left(((d.size - d.done) / rate) * 1000)}` : ''}` : ''}</span>
           </span>
         </span>
       ) : (
@@ -62,7 +51,7 @@ function Line({ d, rate, act }: { d: Download; rate: number | null; act: (work: 
 }
 
 export default function DownloadsScreen() {
-  const [list, look] = useDownloads(700);
+  const list = useDownloads();
   const seen = useRef(new Map<number, Seen[]>());
   const [asked, setAsked] = useState(false);
   const [error, setError] = useState('');
@@ -71,7 +60,7 @@ export default function DownloadsScreen() {
       if (d.state === 'now') seen.current.set(d.id, [...(seen.current.get(d.id) ?? []), { at: Date.now(), done: d.done }].slice(-12));
     }
   }, [list]);
-  const act = (work: Promise<void>) => void work.then(look, (e) => setError(api.errorText(e)));
+  const act = (work: Promise<void>) => void work.then(lookAtDownloads, (e) => setError(api.errorText(e)));
   const over = list?.some((d) => d.state !== 'now');
   return (
     <Screen title="Downloads" about="What the Hub downloads now, and what it has downloaded: models, voices, tools and its own new versions."

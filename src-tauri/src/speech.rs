@@ -297,7 +297,7 @@ impl Speech {
         let cancel = Arc::new(AtomicBool::new(false));
         let name = if one.id == "piper" { format!("Piper, voice {voice}") } else { one.helper.title().to_string() };
         let kind = if matches!(one.id, "parakeet" | "whisper") { "hearing" } else { "voice" };
-        let get = one.helper.history().begin(What { name, kind, from: &missing[0].1.url, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
+        let get = one.helper.history().begin(What { name, key: format!("speech/{}", one.id), kind, from: &missing[0].1.url, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
         let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
         get.end(&result);
         result.map(|_| folder)
@@ -422,9 +422,9 @@ impl Speech {
         self.engines.iter().for_each(|e| e.helper.rest_when_idle(minutes));
     }
 
-    /// The engines that are in memory, with where they run ("cpu", "cuda", …).
-    pub fn up(&self) -> Vec<(&'static str, &'static str, String)> {
-        self.engines.iter().filter(|e| e.helper.is_up()).map(|e| (e.id, e.helper.title(), self.runs_on(e.id))).collect()
+    /// The engines that are in memory, with where they run ("cpu", "cuda", …) and their processes.
+    pub fn up(&self) -> Vec<(&'static str, &'static str, String, Vec<u32>)> {
+        self.engines.iter().filter(|e| e.helper.is_up()).map(|e| (e.id, e.helper.title(), self.runs_on(e.id), e.helper.pids())).collect()
     }
 
     /// After what it is saying now.

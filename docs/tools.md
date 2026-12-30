@@ -10,6 +10,9 @@ With tools a model can do more than talk: search the web, work in Blender, read 
 
 Python and Node are not needed: the Hub downloads its own copies the first time (16 and 41 MB on Windows), into its own folder.
 
+Your tools, their settings and what you allowed stay after a restart. A tool starts when it is first used; with **Auto start** on its
+line it starts together with the Hub, so nobody waits for it.
+
 ## For your other programs
 
 These are the tools every program can share: installed once, here. What belongs to one program, such as its own memory, stays

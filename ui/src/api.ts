@@ -85,6 +85,8 @@ export const base64Of = (file: Blob): Promise<string> => new Promise((resolve, r
 });
 export const toolsSearch = (words: string) => invoke<ToolOffer[]>('tools_search', { words });
 export const toolsRemove = (id: string) => invoke<void>('tools_remove', { id });
+/** Whether it starts together with the Hub. */
+export const toolsAutoStart = (id: string, on: boolean) => invoke<void>('tools_auto_start', { id, on });
 export const toolsSwitch = (id: string, on: boolean) => invoke<void>('tools_switch', { id, on });
 export const toolsSet = (id: string, tool: string, on: boolean, allowed: boolean) => invoke<void>('tools_set', { id, tool, on, allowed });
 export const toolsStart = (id: string) => invoke<void>('tools_start', { id });

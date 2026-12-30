@@ -72,7 +72,7 @@ export interface ToolOffer {
 /** `call` is its name as a model is told; `changed`: it was allowed, but looks different now. */
 export interface ToolView { name: string; title: string; about: string; call: string; input: unknown; on: boolean; allowed: boolean; changed: boolean; reads_only: boolean }
 export interface ToolServer {
-  id: string; name: string; on: boolean; ready: string; runs: string; remote: boolean; signed_in: boolean;
+  id: string; name: string; on: boolean; auto_start: boolean; ready: string; runs: string; remote: boolean; signed_in: boolean;
   fields: ToolField[]; values: Record<string, string>; secrets: string[]; note: string; steps: string[];
   status: { state: '' | 'downloading' | 'starting' | 'ready' | 'set_up' | 'sign_in' | 'failed'; problem: string; got: number; size: number }; tools: ToolView[];
 }
@@ -101,8 +101,10 @@ export interface Row {
 export interface Sum {
   name: string; requests: number; errors: number; input: number; output: number; cost_nano: number; unknown: number;
 }
-export interface Report { total: Sum; by_day: Sum[]; by_app: Sum[]; by_provider: Sum[]; by_model: Sum[]; by_kind: Sum[] }
-export interface UsageFilter { days: number; app?: string; provider?: string }
+export interface Report { total: Sum; by_day: Sum[]; by_app: Sum[]; by_provider: Sum[]; by_model: Sum[]; by_kind: Sum[]; over_time: UsagePart[] }
+/** `at`: a day, or an hour "00" to "23" when only today was asked for. */
+export interface UsagePart extends Sum { at: string }
+export interface UsageFilter { days: number; app?: string; provider?: string; split?: 'model' | 'app' | 'provider' }
 export type Played =
   | { event: 'start'; status: number; content_type: string; model: string; attempts: number }
   | { event: 'text'; text: string }
@@ -110,12 +112,12 @@ export type Played =
   | { event: 'end'; row: Row | null };
 
 /** A model that is in memory now. `held`: bytes, 0 when the program does not tell. */
-export interface Loaded { engine: string; id: string; name: string; program: string; about: string; held: number }
+export interface Loaded { engine: string; id: string; name: string; program: string; about: string; held: number; ram: number }
 export interface Status { card: { name: string; total: number; used: number } | null; loaded: Loaded[]; programs: { name: string; held: number }[]; rest: number }
 /** One step of the Hub. `app`: the program that asked, '' for the Hub's own work. */
 /** src-tauri/src/downloads.rs. `size` 0 = not known. */
 export interface Download {
-  id: number; at: number; ended: number | null; name: string; kind: 'model' | 'voice' | 'hearing' | 'tool' | 'update'; from: string; folder: string;
-  done: number; size: number; state: 'now' | 'done' | 'failed' | 'stopped'; problem: string; can_stop: boolean;
+  id: number; at: number; ended: number | null; name: string; key: string; kind: 'model' | 'voice' | 'hearing' | 'tool' | 'update'; from: string; folder: string;
+  done: number; size: number; state: 'now' | 'done' | 'failed' | 'stopped'; problem: string; note: string; waiting: boolean; can_stop: boolean;
 }
 export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number }

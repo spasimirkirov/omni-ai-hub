@@ -2,7 +2,7 @@
 //! the only way the page reaches the setup. A provider's key goes in, but none ever comes back to
 //! the page: only its last four characters.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -226,6 +226,9 @@ impl Hub {
             KeyChange::Keep => {}
         }
         self.store.update(|config| {
+            if let Some(there) = config.only_one(&provider.preset).filter(|p| p.id != provider.id && config.provider(&provider.id).is_none()) {
+                return Err(format!("{} is added already", there.name));
+            }
             if !matches!(key, KeyChange::Keep) {
                 config.pending_keys.retain(|id| id != &provider.id);
             }
@@ -493,6 +496,13 @@ async fn add_with(hub: &Hub, preset: &str, change: KeyChange) -> Answer<Provider
         models: vec![],
         allow_key_over_http: false,
     };
+    // A second press waits for the first one, and gets what it has added.
+    static ADDING: Mutex<BTreeMap<&str, Arc<tokio::sync::Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let adding = ADDING.lock().unwrap().entry(preset.id).or_default().clone();
+    let _one_at_a_time = adding.lock().await;
+    if let Some(there) = hub.store.config().only_one(preset.id) {
+        return Ok(hub.view(there, &[]));
+    }
     if preset.id == crate::basalt::PRESET {
         let here = crate::basalt::here(&hub.state.client).await;
         if !here.running {
@@ -829,12 +839,17 @@ async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
         status.loaded.push(Loaded { engine: "comfyui", name: "Models for pictures and videos".into(), program: title("comfyui").into(), held, ..Default::default() });
     }
     let voices = hub.speech()?.up();
-    let on_card = voices.iter().filter(|(.., device)| device != "cpu").count();
-    for (id, name, device) in voices {
-        // Only the sum of all of them is known.
-        let held = if on_card == 1 && device != "cpu" { status.held_by("speech") } else { 0 };
+    let on_card = voices.iter().filter(|(_, _, device, _)| device != "cpu").count();
+    for (id, name, device, pids) in voices {
+        let held = match status.held_in(&pids) {
+            _ if device == "cpu" => 0,
+            // Which one takes how much is not known: only the sum of all.
+            0 if on_card == 1 => status.held_by("speech"),
+            held => held,
+        };
+        let ram = crate::graphics::ram_of(&pids);
         let about = if device == "cpu" { "on the processor" } else { "on the graphics card" };
-        status.loaded.push(Loaded { engine: "speech", id: id.into(), name: name.into(), program: "Voice and hearing".into(), about: about.into(), held });
+        status.loaded.push(Loaded { engine: "speech", id: id.into(), name: name.into(), program: "Voice and hearing".into(), about: about.into(), held, ram });
     }
     Ok(status)
 }
@@ -929,6 +944,11 @@ async fn tools_remove(hub: State<'_, Hub>, id: String) -> Answer<()> {
 #[tauri::command]
 async fn tools_switch(hub: State<'_, Hub>, id: String, on: bool) -> Answer<()> {
     hub.tools.switch(&id, on).await
+}
+
+#[tauri::command(async)]
+fn tools_auto_start(hub: State<'_, Hub>, id: String, on: bool) -> Answer<()> {
+    hub.tools.set_auto_start(&id, on)
 }
 
 #[tauri::command(async)]
@@ -1603,6 +1623,8 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             });
             // Pal Engine replaces its own copy itself.
             if hub.announces {
+                let tools = hub.tools.clone();
+                tauri::async_runtime::spawn(async move { tools.start_chosen().await });
                 tauri::async_runtime::spawn(update::keep_looking(handle.clone(), hub.store.clone()));
             }
             let (state, window) = (hub.state.clone(), handle.clone());
@@ -1653,7 +1675,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             context_size,
             address_look, address_get,
             speech_view, speech_run_on, speech_language, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
-            answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
+            answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

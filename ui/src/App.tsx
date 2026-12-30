@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import * as api from './api.ts';
 import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
-import DownloadsScreen, { useDownloads } from './screens/Downloads.tsx';
+import DownloadsScreen from './screens/Downloads.tsx';
+import { useDownloads } from './working.ts';
 import Home from './screens/Home.tsx';
 import Ability from './screens/Ability.tsx';
 import type { Wanted } from './screens/Playground.tsx';
@@ -44,7 +45,7 @@ function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onCli
 
 /** With how far it is, while something is being downloaded. */
 function DownloadsItem({ here, onClick }: { here: boolean; onClick: () => void }) {
-  const far = goingOn(useDownloads(1500)[0] ?? []);
+  const far = goingOn(useDownloads() ?? []);
   return <Item icon={Download} here={here} onClick={onClick} name="Downloads" {...(far && { about: far })} />;
 }
 

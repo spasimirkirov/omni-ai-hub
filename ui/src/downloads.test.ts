@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import { byDay, goingOn, left, speed } from './downloads.ts';
 import type { Download } from './types.ts';
 
-const one = (more: Partial<Download>): Download => ({ id: 1, at: 0, ended: null, name: 'a', kind: 'model', from: '', folder: '', done: 0, size: 0, state: 'done', problem: '', can_stop: false, ...more });
+const one = (more: Partial<Download>): Download => ({ id: 1, at: 0, ended: null, name: 'a', key: '', kind: 'model', from: '', folder: '', done: 0, size: 0, state: 'done', problem: '', note: '', waiting: false, can_stop: false, ...more });
 
 test('the menu tells how far all downloads are together', () => {
   assert.equal(goingOn([one({ size: 10, done: 10 })]), '');
   assert.equal(goingOn([one({ state: 'now' })]), '…');
   assert.equal(goingOn([one({ state: 'now', size: 100, done: 50 }), one({ state: 'now', size: 300, done: 50 }), one({ state: 'now' })]), '25%');
+  assert.equal(goingOn([one({ state: 'now', size: 10, done: 10, note: 'Getting the libraries' })]), '…');
 });
 
 test('the speed is known after a moment, and with it how long it takes', () => {

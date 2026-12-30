@@ -7,7 +7,7 @@ export const partOf = (d: Pick<Download, 'done' | 'size'>): number | null => (d.
 export function goingOn(list: Download[]): string {
   const now = list.filter((d) => d.state === 'now');
   if (!now.length) return '';
-  const known = now.filter((d) => d.size);
+  const known = now.filter((d) => d.size && !d.note);
   const part = partOf({ done: known.reduce((n, d) => n + d.done, 0), size: known.reduce((n, d) => n + d.size, 0) });
   return part === null ? '…' : `${part}%`;
 }

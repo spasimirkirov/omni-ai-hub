@@ -70,6 +70,22 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
 }
 
 #[tokio::test]
+async fn only_the_chosen_ones_start_with_the_hub() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/{name}", post(answer))).await });
+    let (tools, _place) = tools();
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|n| tools.add(from_text(&format!("{address}/{n}")).unwrap()).unwrap().remove(0)).collect();
+    tools.set_auto_start(&ids[0], true).unwrap();
+    tools.set_auto_start(&ids[1], true).unwrap();
+    tools.switch(&ids[1], false).await.unwrap();
+    tools.start_chosen().await;
+    let view = serde_json::to_value(tools.view()).unwrap();
+    let seen: Vec<_> = view["servers"].as_array().unwrap().iter().map(|s| (s["auto_start"] == true, s["status"]["state"] == "ready")).collect();
+    assert_eq!(seen, [(true, true), (true, false), (false, false)], "one that is turned off keeps its choice and does not start");
+}
+
+#[tokio::test]
 async fn a_program_uses_only_the_tools_it_was_given() {
     use crate::config::{sha256_hex, AppEntry};
     use crate::tool_door::Word;

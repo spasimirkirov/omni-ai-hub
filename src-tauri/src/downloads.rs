@@ -21,6 +21,8 @@ pub struct Entry {
     pub at: i64,
     pub ended: Option<i64>,
     pub name: String,
+    /// What it is for, so that a page finds its own: "speech/parakeet", "comfy/z-image-turbo".
+    pub key: String,
     /// "model", "voice", "hearing", "tool" or "update"
     pub kind: String,
     /// The site it comes from.
@@ -33,6 +35,10 @@ pub struct Entry {
     /// "now", "done", "failed" or "stopped"
     pub state: String,
     pub problem: String,
+    /// What it does now, when that is not the download itself.
+    pub note: String,
+    /// Others are before it.
+    pub waiting: bool,
     pub can_stop: bool,
     #[serde(skip)]
     cancel: Option<Arc<AtomicBool>>,
@@ -63,6 +69,7 @@ pub struct History(Arc<Mutex<Kept>>);
 #[derive(Default)]
 pub struct What<'a> {
     pub name: String,
+    pub key: String,
     pub kind: &'a str,
     /// An address: only its site is kept.
     pub from: &'a str,
@@ -73,7 +80,11 @@ pub struct What<'a> {
 }
 
 /// One that goes on. Dropped without a word, it was given up.
-pub struct Get(History, u64);
+pub struct Get(History, u64, bool);
+
+/// So soon after the model its libraries belong to the same line.
+const SAME: i64 = 60_000;
+pub const LIBRARIES: &str = "Getting the libraries it runs on…";
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -99,7 +110,7 @@ impl History {
         kept.last += 1;
         let id = kept.last;
         kept.list.push_back(Entry {
-            id, at: now(), name: what.name, kind: what.kind.into(), from: site(what.from), folder: what.folder.map(|f| f.display().to_string()).unwrap_or_default(),
+            id, at: now(), name: what.name, key: what.key, kind: what.kind.into(), from: site(what.from), folder: what.folder.map(|f| f.display().to_string()).unwrap_or_default(),
             size: what.size, state: "now".into(), can_stop: what.cancel.is_some(), cancel: what.cancel, ..Default::default()
         });
         while kept.list.len() > KEPT {
@@ -107,7 +118,27 @@ impl History {
             kept.list.remove(old);
         }
         kept.save();
-        Get(self.clone(), id)
+        Get(self.clone(), id, false)
+    }
+
+    /// The libraries of what `title` names: a part of its download, when it was downloaded just now.
+    pub fn libraries(&self, title: &str, kind: &str) -> Get {
+        let again = {
+            let mut kept = self.0.lock().unwrap();
+            let model = kept.list.iter_mut().rev().find(|e| e.name.starts_with(title) && e.state == "done" && e.ended.is_some_and(|t| now() - t < SAME));
+            model.map(|e| {
+                (e.state, e.note, e.ended) = ("now".into(), LIBRARIES.into(), None);
+                e.id
+            })
+        };
+        match again {
+            Some(id) => Get(self.clone(), id, true),
+            None => {
+                let get = self.begin(What { name: format!("Libraries for {title}"), kind, ..Default::default() });
+                self.change(get.1, |e| e.note = LIBRARIES.into());
+                get
+            }
+        }
     }
 
     /// The newest first.
@@ -137,6 +168,8 @@ impl History {
     fn end(&self, id: u64, state: &str, problem: &str) {
         self.change(id, |e| {
             (e.state, e.problem, e.ended, e.can_stop, e.cancel) = (state.into(), problem.into(), Some(now()), false, None);
+            e.note.clear();
+            e.waiting = false;
             if state == "done" {
                 e.done = e.done.max(e.size);
             }
@@ -148,6 +181,10 @@ impl History {
 impl Get {
     pub fn seen(&self, done: u64) {
         self.0.change(self.1, |e| e.done = done);
+    }
+
+    pub fn waiting(&self, waiting: bool) {
+        self.0.change(self.1, |e| e.waiting = waiting);
     }
 
     pub fn size(&self, size: u64) {
@@ -164,6 +201,9 @@ impl Get {
 
     /// Nothing was downloaded after all.
     pub fn forget(self) {
+        if self.2 {
+            return self.end(&Ok(()));
+        }
         let mut kept = self.0 .0.lock().unwrap();
         kept.list.retain(|e| e.id != self.1);
         kept.save();
@@ -184,6 +224,26 @@ impl Drop for Get {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_and_its_libraries_are_one_line() {
+        let history = History::default();
+        let what = || What { name: "Piper, voice x".into(), kind: "voice", size: 10, ..Default::default() };
+        for end in [|get: Get| get.end(&Ok(())), Get::forget] {
+            history.begin(what()).end(&Ok(()));
+            let libraries = history.libraries("Piper", "voice");
+            let seen = &history.list()[0];
+            assert_eq!((seen.name.as_str(), seen.state.as_str(), seen.note.as_str()), ("Piper, voice x", "now", LIBRARIES));
+            end(libraries);
+            let seen = &history.list()[0];
+            assert_eq!((history.list().len(), seen.state.as_str(), seen.note.as_str(), seen.done), (1, "done", "", 10));
+            history.clear();
+        }
+        history.libraries("Piper", "voice").end(&Ok(()));
+        assert_eq!(history.list()[0].name, "Libraries for Piper");
+        history.libraries("Edge", "voice").forget();
+        assert_eq!(history.list().len(), 1);
+    }
 
     #[test]
     fn it_remembers_what_was_downloaded_and_how_it_ended() {

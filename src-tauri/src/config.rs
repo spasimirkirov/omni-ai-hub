@@ -447,6 +447,8 @@ pub struct ToolServer {
     pub id: String,
     pub name: String,
     pub on: bool,
+    /// Started together with the Hub, not only when it is used.
+    pub auto_start: bool,
     /// From our own list: its id there.
     pub ready: String,
     /// What runs on this computer. "uvx", "uv", "npx" and "node" are the Hub's own copies.
@@ -599,6 +601,12 @@ impl Config {
     pub fn provider(&self, id: &str) -> Option<&Provider> {
         self.providers.iter().find(|p| p.id == id)
     }
+    /// The one that is there already, for what makes sense only once: an engine of the Hub itself, or a
+    /// free service without an account. Of the others there may be many, each with its own key or address.
+    pub fn only_one(&self, preset: &str) -> Option<&Provider> {
+        let once = crate::presets::preset_for(preset).is_some_and(|p| matches!(p.category, "own" | "unofficial"));
+        self.providers.iter().find(|p| once && p.preset == preset)
+    }
     pub fn alias(&self, name: &str) -> Option<&Alias> {
         self.aliases.iter().find(|a| a.name == name)
     }
@@ -722,6 +730,14 @@ mod tests {
             preset: "custom".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_engine_of_the_hub_is_there_only_once() {
+        let one = |preset: &str| Provider { id: format!("{preset}-1"), preset: preset.into(), ..Default::default() };
+        let config = Config { providers: vec![one("parakeet"), one("openrouter"), one("edge")], ..Default::default() };
+        let there = |preset: &str| config.only_one(preset).map(|p| p.id.as_str());
+        assert_eq!([there("parakeet"), there("edge"), there("openrouter"), there("piper")], [Some("parakeet-1"), Some("edge-1"), None, None]);
     }
 
     #[test]

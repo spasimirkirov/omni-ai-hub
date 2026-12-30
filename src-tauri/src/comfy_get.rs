@@ -93,7 +93,7 @@ pub fn offers(seen: Option<&Files>, models: Option<&Path>, machine: &Machine) ->
 }
 
 #[derive(Default)]
-pub(crate) struct Job {
+struct Job {
     done: Arc<AtomicU64>,
     size: u64,
     cancel: Arc<AtomicBool>,
@@ -109,16 +109,25 @@ pub struct JobView {
 }
 
 #[derive(Default)]
-pub struct Downloads(pub(crate) Mutex<BTreeMap<String, Job>>, pub History);
+pub struct Downloads {
+    jobs: Mutex<BTreeMap<String, Job>>,
+    history: History,
+    /// They are big: one after another, in the order they were asked for.
+    turn: tokio::sync::Mutex<()>,
+}
 
 impl Downloads {
+    pub fn new(history: History) -> Downloads {
+        Downloads { history, ..Default::default() }
+    }
+
     pub fn view(&self) -> Vec<JobView> {
-        self.0.lock().unwrap().iter().map(|(id, j)| JobView { id: id.clone(), done: j.done.load(Ordering::Relaxed), size: j.size, problem: j.problem.clone() }).collect()
+        self.jobs.lock().unwrap().iter().map(|(id, j)| JobView { id: id.clone(), done: j.done.load(Ordering::Relaxed), size: j.size, problem: j.problem.clone() }).collect()
     }
 
     /// Stops a download, or forgets one that failed.
     pub fn cancel(&self, id: &str) {
-        let mut jobs = self.0.lock().unwrap();
+        let mut jobs = self.jobs.lock().unwrap();
         let Some(job) = jobs.get(id) else { return };
         job.cancel.store(true, Ordering::Relaxed);
         if job.problem.is_some() {
@@ -138,11 +147,13 @@ impl Downloads {
         let begun: u64 = files.iter().filter_map(|f| std::fs::metadata(part_of(models, f)).ok()).map(|m| m.len()).sum();
         let room = size - begun.min(size);
         let need = room + 2 * GB;
-        if let Some(free) = machine::free_space(models).filter(|f| *f < need && size > 0) {
-            return Err(format!("It needs {:.1} GB on the disk, and {:.1} GB are free.", need as f64 / GB as f64, free as f64 / GB as f64));
-        }
+        let fits = || match machine::free_space(models).filter(|f| *f < need && size > 0) {
+            Some(free) => Err(format!("It needs {:.1} GB on the disk, and {:.1} GB are free.", need as f64 / GB as f64, free as f64 / GB as f64)),
+            None => Ok(()),
+        };
+        fits()?;
         let (done, cancel) = {
-            let mut jobs = self.0.lock().unwrap();
+            let mut jobs = self.jobs.lock().unwrap();
             if jobs.get(&pack.id).is_some_and(|j| j.problem.is_none()) {
                 return Err("It is being downloaded already.".into());
             }
@@ -153,14 +164,25 @@ impl Downloads {
         };
         let folder = files.first().map_or(models.to_path_buf(), |f| models.join(&f.folder));
         let from = files.first().map_or("", |f| f.url.as_str());
-        let get = self.1.begin(What { name: pack.name.clone(), kind: "model", from, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
+        let get = self.history.begin(What { name: pack.name.clone(), key: format!("comfy/{}", pack.id), kind: "model", from, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
         let seen = |n| {
             done.store(n, Ordering::Relaxed);
             get.seen(n);
         };
-        let result = fetch(&files, models, &cancel, seen).await;
+        let result = async {
+            get.waiting(true);
+            let _turn = tokio::select! {
+                turn = self.turn.lock() => turn,
+                _ = engine::cancelled(&cancel) => return Err(STOPPED.to_string()),
+            };
+            get.waiting(false);
+            // The one before it may have filled the disk.
+            fits()?;
+            fetch(&files, models, &cancel, seen).await
+        };
+        let result = result.await;
         get.end(&result);
-        let mut jobs = self.0.lock().unwrap();
+        let mut jobs = self.jobs.lock().unwrap();
         match &result {
             Err(problem) if problem != STOPPED => {
                 if let Some(job) = jobs.get_mut(&pack.id) {
@@ -254,10 +276,31 @@ mod tests {
         assert!(downloads.get(&pack, None, &models).await.is_err());
         assert!(!models.join("loras/b.safetensors").exists() && !models.join("loras/b.safetensors.part").exists());
         assert!(downloads.view()[0].problem.is_some());
-        let kept: Vec<_> = downloads.1.list().into_iter().map(|e| (e.state, e.done, e.size)).collect();
+        let kept: Vec<_> = downloads.history.list().into_iter().map(|e| (e.state, e.done, e.size)).collect();
         assert_eq!(kept, [("failed".to_string(), 7, 7), ("done".to_string(), 7, 7)]);
         downloads.cancel(&pack.id);
         assert!(downloads.view().is_empty());
+        std::fs::remove_dir_all(models).unwrap();
+    }
+
+    #[tokio::test]
+    async fn big_ones_wait_their_turn_and_can_be_stopped_while_they_wait() {
+        let models = std::env::temp_dir().join(format!("omni-turn-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&models).unwrap();
+        let file = File { folder: "vae".into(), name: "w.safetensors".into(), url: "http://127.0.0.1:9/w".into(), size: 7, sha256: String::new() };
+        let pack = Pack { files: vec![file], ..PACKS[0].clone() };
+        let downloads = Downloads::default();
+        let before = downloads.turn.lock().await;
+        let (result, _) = tokio::join!(downloads.get(&pack, None, &models), async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let seen = &downloads.history.list()[0];
+            assert!(seen.waiting && seen.state == "now" && seen.key == format!("comfy/{}", pack.id));
+            downloads.history.stop(seen.id);
+        });
+        assert_eq!(result.unwrap_err(), STOPPED);
+        drop(before);
+        let seen = &downloads.history.list()[0];
+        assert!(!seen.waiting && seen.state == "stopped" && downloads.view().is_empty());
         std::fs::remove_dir_all(models).unwrap();
     }
 }

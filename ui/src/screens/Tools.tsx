@@ -17,7 +17,7 @@ function State({ server }: { server: ToolServer }) {
   if (state === 'set_up') return <span className="text-warn">Needs its settings</span>;
   if (state === 'sign_in') return <span className="text-warn">Sign in first</span>;
   if (state === 'failed') return <span className="text-bad">Did not start</span>;
-  return <span className="text-muted">✓ Installed. Starts when it is used</span>;
+  return <span className="text-muted">✓ Installed. Starts when it is used{server.auto_start && ', and with the Hub'}</span>;
 }
 
 interface Doing {
@@ -47,14 +47,18 @@ function Line({ server, doing }: { server: ToolServer; doing: Doing }) {
               : <Button className={slot} onClick={() => doing.start(server.id)}>{state === 'failed' ? 'Try again' : 'Start'}</Button>)}
       {server.fields.length > 0 && <Button className={slot} look={state === 'set_up' ? 'main' : 'plain'} aria-label={`Settings of ${server.name}`} onClick={() => doing.settings(server)}>Settings</Button>}
       <Button look="danger" className={slot} aria-label={`Remove ${server.name}`} onClick={() => doing.remove(server)}>Remove</Button>
-      <Toggle label={server.name} on={server.on} onChange={(on) => doing.act(() => api.toolsSwitch(server.id, on))} />
+      <span className="flex items-center gap-2 border-l border-line pl-3 text-[13px] text-muted" title="Starts together with the Hub, so its first use does not wait">Auto start
+        <Toggle label={`Auto start ${server.name}`} disabled={!server.on} on={server.auto_start} onChange={(on) => doing.act(() => api.toolsAutoStart(server.id, on))} /></span>
+      <span className="flex items-center gap-2 border-l border-line pl-3 text-[13px] text-muted">On
+        <Toggle label={server.name} on={server.on} onChange={(on) => doing.act(() => api.toolsSwitch(server.id, on))} /></span>
     </li>
   );
 }
 
 /** What can be installed. It never leaves the list: its button says how far it is. */
 function Offered({ offer, server, doing, onInstall }: { offer: ToolOffer; server: ToolServer | undefined; doing: Doing; onInstall: () => void }) {
-  const installing = !!server && doing.installing.includes(server.id);
+  // Also when the page was left and opened again.
+  const installing = !!server && (doing.installing.includes(server.id) || server.status.state === 'downloading');
   return (
     <li className="flex h-[104px] items-center gap-4 rounded-2xl border border-line bg-panel px-5">
       <Mark name={offer.name} />

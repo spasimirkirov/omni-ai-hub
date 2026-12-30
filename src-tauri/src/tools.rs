@@ -68,7 +68,33 @@ const PASSED_ON: [&str; 32] = [
 pub struct Process {
     pub child: tokio::process::Child,
     #[cfg(windows)]
-    _job: engine::job::Job,
+    job: Arc<engine::job::Job>,
+}
+
+/// Looks at a program without holding it: which processes it consists of.
+#[derive(Default)]
+pub struct Watch {
+    #[cfg(windows)]
+    job: std::sync::Weak<engine::job::Job>,
+}
+
+impl Watch {
+    /// Empty when it has ended, and on systems where this is not known.
+    pub fn pids(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        return self.job.upgrade().map(|job| job.pids()).unwrap_or_default();
+        #[cfg(not(windows))]
+        vec![]
+    }
+}
+
+impl Process {
+    pub fn watch(&self) -> Watch {
+        Watch {
+            #[cfg(windows)]
+            job: Arc::downgrade(&self.job),
+        }
+    }
 }
 
 impl Drop for Process {
@@ -128,6 +154,7 @@ pub struct ServerView {
     id: String,
     name: String,
     on: bool,
+    auto_start: bool,
     ready: String,
     runs: String,
     remote: bool,
@@ -314,7 +341,7 @@ impl Tools {
             }
             let offer = server.offer.clone().unwrap_or_default();
             ServerView {
-                id: server.id.clone(), name: server.name.clone(), on: server.on, ready: server.ready.clone(), runs: command_line(server), remote: !server.url.is_empty(),
+                id: server.id.clone(), name: server.name.clone(), on: server.on, auto_start: server.auto_start, ready: server.ready.clone(), runs: command_line(server), remote: !server.url.is_empty(),
                 signed_in: !server.url.is_empty() && self.store.vault().get(&self.kept(&server.id).part(0)).is_some(), status, tools,
                 fields: offer.fields, note: offer.note, steps: offer.steps, values: server.values.clone(), secrets: server.secrets.clone(),
             }
@@ -437,6 +464,16 @@ impl Tools {
         Ok(())
     }
 
+    pub fn set_auto_start(&self, id: &str, on: bool) -> Result<(), String> {
+        self.change(id, |s| s.auto_start = on)
+    }
+
+    /// With the Hub: those the user chose, side by side. The page Tools says why one did not start.
+    pub async fn start_chosen(&self) {
+        let chosen: Vec<String> = self.store.config().tools.iter().filter(|s| s.on && s.auto_start).map(|s| s.id.clone()).collect();
+        futures_util::future::join_all(chosen.iter().map(|id| self.start(id))).await;
+    }
+
     fn change(&self, id: &str, change: impl FnOnce(&mut ToolServer)) -> Result<(), String> {
         self.store.update(|config| {
             change(config.tools.iter_mut().find(|s| s.id == id).ok_or("This tool is not here any more")?);
@@ -551,7 +588,7 @@ impl Tools {
         *one.status.lock().unwrap() = Status { state: "downloading".into(), size: package.size, ..Default::default() };
         let cancel = Arc::new(AtomicBool::new(false));
         let title = if name == "uv" { "uv, which runs tools made with Python" } else { "Node.js, which runs tools made with JavaScript" };
-        let get = self.history.begin(What { name: title.into(), kind: "tool", from: &package.url, folder: Some(&dir), size: package.size, cancel: Some(cancel.clone()) });
+        let get = self.history.begin(What { name: title.into(), key: format!("tools/{name}"), kind: "tool", from: &package.url, folder: Some(&dir), size: package.size, cancel: Some(cancel.clone()) });
         let seen = |got| {
             one.status.lock().unwrap().got = got;
             get.seen(got);
@@ -603,7 +640,7 @@ impl Tools {
         if std::fs::read_to_string(&mark).is_ok_and(|before| before == what) {
             return None;
         }
-        let get = self.history.begin(What { name: format!("What {title} runs on"), kind, ..Default::default() });
+        let get = self.history.libraries(title, kind);
         Some(First { get, mark, what, had: self.packages() })
     }
 
@@ -661,7 +698,7 @@ impl Tools {
         Ok(Process {
             child,
             #[cfg(windows)]
-            _job: job,
+            job: Arc::new(job),
         })
     }
 

@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
+import { watchDownloads } from './working.ts';
 import type { Everything, Preset, Service } from './types.ts';
 
 /** The ability menus are named by their ability. */
@@ -39,11 +40,12 @@ export function HubProvider({ go, children }: { go: Hub['go']; children: ReactNo
   useEffect(() => {
     void reload();
     api.catalog().then(setCatalog, (e) => setError(api.errorText(e)));
+    const stopLooking = watchDownloads(() => void reload());
     // Another window or program may have changed something.
     const again = () => void reload();
     window.addEventListener('focus', again);
     const heard = [listen('asking', again), listen('update', again), listen('changed', again), listen('open', again)];
-    return () => { window.removeEventListener('focus', again); heard.forEach((h) => void h.then((stop) => stop())); };
+    return () => { stopLooking(); window.removeEventListener('focus', again); heard.forEach((h) => void h.then((stop) => stop())); };
   }, [reload]);
   const value = useMemo(
     () => all && catalog && { all, presets: catalog.presets, defaultPort: catalog.default_port, base: `http://127.0.0.1:${all.port}`, reload, go },
