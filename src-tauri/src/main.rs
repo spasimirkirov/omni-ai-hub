@@ -5,6 +5,7 @@
 mod basalt;
 mod calls;
 mod catalog;
+mod civitai_login;
 mod chats;
 mod comfy;
 mod compact;

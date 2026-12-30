@@ -48,7 +48,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
       await look();
     } catch (e) {
       const text = api.errorText(e);
-      if (text.includes('Civitai key')) setKey(true);
+      if (text.includes('Civitai key') || text.includes('Sign in again')) setKey(true);
       else if (text !== 'Stopped.') setSaid({ tone: 'bad', text });
     }
   };
@@ -71,7 +71,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
       {busy && <p className="py-6 text-center text-muted">Looking in {from === 'civitai' ? 'Civitai' : 'Hugging Face'}…</p>}
       {!busy && page && !page.found.length && <p className="py-6 text-center text-muted">Nothing found. Try other words, or the other place.</p>}
       {!busy && page?.next && <Button className="self-center" onClick={() => void search(page.next)}>Show more</Button>}
-      {key && <Modal title="This one needs your Civitai key" onClose={() => setKey(false)}><CivitaiCard onSaved={() => { setKey(false); setSaid({ tone: 'good', text: 'Saved. Press Download again.' }); }} /></Modal>}
+      {key && <Modal title="This one needs your Civitai account" onClose={() => setKey(false)}><CivitaiCard onSaved={() => { setKey(false); setSaid({ tone: 'good', text: 'Good. Press Download again.' }); }} /></Modal>}
     </div>
   );
 }

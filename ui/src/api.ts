@@ -56,6 +56,8 @@ export const loraSet = (id: string, chosen: { on: boolean; strength: number; wor
 export const lorasAdults = (on: boolean) => invoke<void>('loras_adults', { on });
 export const civitaiView = () => invoke<CivitaiView>('civitai_view');
 export const civitaiSave = (address: string, key: string, remove = false) => invoke<string>('civitai_save', { address, key, remove });
+export const civitaiSignIn = () => invoke<void>('civitai_sign_in');
+export const civitaiSignOut = () => invoke<void>('civitai_sign_out');
 export const loraSearch = (from: string, base: string, words: string, newest: boolean, next: string) => invoke<{ found: FoundLora[]; next: string }>('lora_search', { from, base, words, newest, next });
 export const loraGet = (from: string, base: string, id: string) => invoke<string>('lora_get', { from, base, id });
 export const lorasFolder = () => invoke<void>('loras_folder');

@@ -1076,7 +1076,7 @@ fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
 
 fn civitai(hub: &Hub) -> crate::comfy_lora_shop::Site {
     let address = hub.store.config().civitai_address.clone();
-    crate::comfy_lora_shop::Site { address: if address.is_empty() { crate::comfy_lora_shop::CIVITAI.into() } else { address }, key: hub.store.vault().get(crate::comfy_lora_shop::KEY) }
+    crate::comfy_lora_shop::Site { address: if address.is_empty() { crate::comfy_lora_shop::CIVITAI.into() } else { address }, key: hub.store.vault().get(crate::comfy_lora_shop::KEY), signed_in: false }
 }
 
 #[derive(serde::Serialize)]
@@ -1084,12 +1084,14 @@ struct CivitaiView {
     address: String,
     own_address: &'static str,
     key_hint: String,
+    /// Who is signed in; "" when only the name is not known.
+    who: Option<String>,
 }
 
 #[tauri::command(async)]
 fn civitai_view(hub: State<'_, Hub>) -> CivitaiView {
     let site = civitai(&hub);
-    CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default() }
+    CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default(), who: crate::civitai_login::who(hub.store.vault()) }
 }
 
 /// `key`: "" keeps the one there is. Saved only when the site takes it; says what the site said.
@@ -1101,7 +1103,7 @@ async fn civitai_save(hub: State<'_, Hub>, address: String, key: String, remove:
         return Err("The key contains spaces or line breaks: paste only the key".into());
     }
     let new = if remove { None } else if key.is_empty() { civitai(&hub).key } else { Some(key.clone()) };
-    let said = Site { address: address.clone(), key: new }.check(&crate::engine::client()).await?;
+    let said = Site { address: address.clone(), key: new, signed_in: false }.check(&crate::engine::client()).await?;
     if remove {
         hub.store.vault().delete(KEY);
     } else if !key.is_empty() {
@@ -1120,11 +1122,41 @@ async fn lora_search(hub: State<'_, Hub>, from: String, base: String, words: Str
     crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &from, &base, &words, newest, &next, adults).await
 }
 
+/// The user signs in in the browser: nothing to copy.
+#[tauri::command]
+async fn civitai_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
+    let login = crate::civitai_login::Login::begin().await?;
+    let (stop, stopped) = oneshot::channel();
+    *hub.signing.lock().unwrap() = Some(stop);
+    app.opener().open_url(login.url.as_str(), None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"))?;
+    let done = tokio::select! {
+        done = login.finish(&hub.state.client, hub.store.vault(), signin::WAIT) => done,
+        _ = stopped => return Err("The sign-in was cancelled.".into()),
+    };
+    show(&app);
+    done
+}
+
+#[tauri::command(async)]
+fn civitai_sign_out(hub: State<'_, Hub>) {
+    crate::civitai_login::forget(hub.store.vault());
+}
+
 /// Downloads one. It is not turned on: it would change every picture.
 #[tauri::command]
 async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -> Answer<String> {
     let adults = hub.store.config().adult_loras;
-    let chosen = crate::comfy_lora_shop::choose(&crate::engine::client(), &civitai(&hub), &from, &base, &id, adults).await?;
+    let client = crate::engine::client();
+    let mut site = civitai(&hub);
+    // Who is signed in needs no key. When both are there the key is kept for the day the sign-in ends.
+    if from == "civitai" {
+        match crate::civitai_login::token(&client, hub.store.vault()).await {
+            Ok(Some(token)) => (site.key, site.signed_in) = (Some(token), true),
+            Err(problem) if site.key.is_none() => return Err(problem),
+            _ => {}
+        }
+    }
+    let chosen = crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id, adults).await?;
     let provider = hub.comfy_provider();
     let lora = hub.comfy().get_pack(&provider, &chosen.pack).await?;
     // What the file itself says counts more than the shelf it was on.
@@ -1888,7 +1920,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

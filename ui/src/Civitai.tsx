@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import type { CivitaiView } from './types.ts';
 import { Button, Card, Field, Input, Link, Toast } from './ui.tsx';
@@ -10,6 +10,20 @@ export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const open = useRef(false);
+  open.current = waiting;
+  useEffect(() => () => { if (open.current) void api.cancelSignIn(); }, []);
+  const signIn = async () => {
+    setWaiting(true);
+    try {
+      await api.civitaiSignIn();
+      await look();
+      setSaid({ tone: 'good', text: 'You are signed in to Civitai.' });
+      onSaved?.();
+    } catch (e) { const text = api.errorText(e); if (!text.includes('was cancelled')) setSaid({ tone: 'bad', text }); }
+    setWaiting(false);
+  };
   const look = () => api.civitaiView().then((v) => { setView(v); setAddress(v.address); });
   useEffect(() => { void look(); }, []);
   const save = async (remove = false) => {
@@ -25,7 +39,14 @@ export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
   return (
     <Card title="Civitai">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="mb-4 max-w-[100ch] text-muted">The biggest place for LoRAs. Looking around needs no key, but about half of the makers let only signed in people download. A key is free: <Link url="https://civitai.com/user/account">open your account</Link>, find <b>API Keys</b>, press <b>Add API key</b> and paste it here. You find the LoRAs under ComfyUI › Get LoRAs.</p>
+      <p className="mb-4 max-w-[100ch] text-muted">The biggest place for LoRAs. Looking around needs no key, but about half of the makers let only signed in people download. The Hub may then only look at models and download them. You find the LoRAs under ComfyUI › Get LoRAs.</p>
+      <div className="mb-5 flex items-center gap-2">
+        {view && view.who !== null ? <><span className="font-semibold text-good">✓ Signed in{view.who && ` as ${view.who}`}</span><Button look="quiet" onClick={() => void api.civitaiSignOut().then(look)}>Sign out</Button></>
+          : <><Button look="main" busy={waiting} onClick={() => void signIn()}>{waiting ? 'Waiting for your browser…' : 'Sign in with Civitai'}</Button>{waiting && <Button look="quiet" onClick={() => void api.cancelSignIn()}>Cancel</Button>}</>}
+      </div>
+      <details open={!!view?.key_hint || (!!view && view.address !== view.own_address)}>
+      <summary className="mb-3 cursor-pointer text-muted">Or use a key, or another address</summary>
+      <p className="mb-3 text-[13px] text-muted">A key is free: <Link url="https://civitai.com/user/account">open your account</Link>, find <b>API keys</b> under Security & Apps, press <b>Add API key</b> and paste it here.</p>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="API key (optional)" hint={view?.key_hint ? <>Saved: {view.key_hint} <Button look="quiet" className="!px-1 !py-0" disabled={busy} onClick={() => void save(true)}>Remove it</Button></> : 'It is kept in the safe place of your system for keys'}>
@@ -35,8 +56,9 @@ export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
             {(id) => <Input id={id} value={address} onChange={(e) => setAddress(e.target.value)} />}
           </Field>
         </div>
-        <div className="mt-3 flex justify-end"><Button look="main" type="submit" busy={busy}>Test and save</Button></div>
+        <div className="mt-3 flex justify-end"><Button type="submit" busy={busy}>Test and save</Button></div>
       </form>
+      </details>
     </Card>
   );
 }

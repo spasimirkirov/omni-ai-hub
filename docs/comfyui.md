@@ -24,8 +24,9 @@ many models refuse them. Do not make such pictures of real people or of anybody 
 
 **Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and
 put in the folder of your ComfyUI. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
-Civitai let only signed in people download: paste your free key under **Providers › LoRAs › Civitai**. It is kept in the safe place of
-your system and sent only to Civitai, or to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
+Civitai let only signed in people download: press **Sign in with Civitai** under **Providers › LoRAs**, or paste a free key there. The
+sign-in lets the Hub look at models and download them, nothing else. Both are kept in the safe place of your system and sent only to
+Civitai; a key also to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
 young people with pictures for adults are never shown.
 
 ## When it runs

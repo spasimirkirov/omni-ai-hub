@@ -82,13 +82,15 @@ fn shelf(base: &str) -> Result<&'static (&'static str, &'static [&'static str], 
 pub struct Site {
     pub address: String,
     pub key: Option<String>,
+    /// The key is that of a sign-in: it goes only to Civitai's own two addresses.
+    pub signed_in: bool,
 }
 
 impl Site {
     /// The key goes only to the address the user gave and to Civitai's own two.
     fn takes_key(&self, address: &str) -> bool {
         let host = |a: &str| url::Url::parse(a).ok().filter(|u| u.scheme() == "https").and_then(|u| u.host_str().map(String::from));
-        host(address).is_some_and(|h| ["civitai.com", "civitai.red"].contains(&h.as_str()) || Some(h) == host(&self.address))
+        host(address).is_some_and(|h| ["civitai.com", "civitai.red"].contains(&h.as_str()) || !self.signed_in && Some(h) == host(&self.address))
     }
 
     /// Whether it answers, and whose key it is.
@@ -315,7 +317,7 @@ async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String
     let place = match (answer.status().as_u16(), place) {
         (300..=399, Some(place)) if !place.contains("/login") => place,
         (401, _) | (300..=399, _) if key.is_none() => return Err(NEEDS_KEY.into()),
-        (401, _) => return Err("Civitai does not accept your key. Make a new one there and paste it again.".into()),
+        (401, _) => return Err("Civitai does not accept your sign-in or key for this file. Sign in again, or paste a new key.".into()),
         (403, _) => return Err("Its maker does not let everybody download it, or wants to be paid for it. See its page.".into()),
         (other, _) => return Err(format!("Civitai did not give the file ({other}).")),
     };
@@ -329,7 +331,7 @@ async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String
 }
 
 /// The window asks for the key when it hears this.
-pub const NEEDS_KEY: &str = "Its maker wants you to be signed in on Civitai: it needs your free Civitai key.";
+pub const NEEDS_KEY: &str = "Its maker wants you to be signed in on Civitai: sign in, or use your free Civitai key.";
 
 #[cfg(test)]
 mod tests {
@@ -375,8 +377,9 @@ mod tests {
     fn the_key_goes_only_where_the_user_said() {
         assert_eq!([address_of("").unwrap(), address_of("https://civitai.red/").unwrap(), address_of(" https://a.example/api/v1/ ").unwrap()], [CIVITAI, "https://civitai.red/api/v1", "https://a.example/api/v1"]);
         assert!(address_of("http://civitai.com").is_err() && address_of("civitai").is_err());
-        let site = Site { address: "https://a.example/api/v1".into(), key: Some("k".into()) };
+        let site = Site { address: "https://a.example/api/v1".into(), key: Some("k".into()), signed_in: false };
         assert!(site.takes_key("https://civitai.com/api/download/models/1") && site.takes_key("https://a.example/x"));
+        assert!(!Site { signed_in: true, ..site.clone() }.takes_key("https://a.example/x"));
         assert!(!site.takes_key("https://civitai.com.evil.example/x") && !site.takes_key("http://civitai.com/x"));
     }
 
@@ -384,7 +387,7 @@ mod tests {
     #[ignore = "asks the real sites"]
     async fn the_real_sites_answer() {
         let client = crate::engine::client();
-        let site = Site { address: CIVITAI.into(), key: None };
+        let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
         println!("{:?}", site.check(&client).await);
         println!("{:?}", Site { key: Some("wrong".into()), ..site.clone() }.check(&client).await);
         for (base, ..) in SHELVES {
