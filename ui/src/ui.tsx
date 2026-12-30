@@ -225,6 +225,9 @@ export function Mark({ name }: { name: string }) {
   );
 }
 
+/** A text whose addresses can be opened. */
+export const Linked = ({ text }: { text: string }) => <>{text.split(/(https:\/\/[^\s,)]+)/).map((part, i) => (i % 2 ? <Link key={i} url={part}>{part.slice(8)}</Link> : part))}</>;
+
 export const Link = ({ url, children }: { url: string; children: ReactNode }) =>
   url ? <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => void api.openLink(url)}>{children} ↗</button> : null;
 

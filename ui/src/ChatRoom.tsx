@@ -17,7 +17,7 @@ import { improve, makeFilm, makePictures, newJob } from './making.ts';
 import { ping } from './ping.ts';
 import { Enlarge, Viewer } from './Viewer.tsx';
 import { ProgressBar, Step, useDoings } from './Doings.tsx';
-import { FIND, GET, askFor, find, getTool, notHere, ready as readyTools, told, usable } from './mcp.ts';
+import { FIND, GET, askFor, find, byHand, getTool, notHere, ready as readyTools, told, usable } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
 import { chatModel } from './Studio.tsx';
@@ -27,7 +27,7 @@ import { useDeleted } from './WorkMenu.tsx';
 import SessionList from './Sessions.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolOffer, ToolServer } from './types.ts';
-import { Button, cx, IconButton, ModelSelect, Note, Popover, Tabs } from './ui.tsx';
+import { Button, cx, Linked, IconButton, ModelSelect, Note, Popover, Tabs } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; items: Item[]; summary: Summary }
 /** `always`: this kind of question can be answered for good. */
@@ -308,9 +308,14 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     const install = async (id: string): Promise<Result> => {
       const offer = lacking.find((o) => o.id === id);
       if (!offer) return { failed: true, text: `There is no "${id}" to install.` };
-      if (!(await allow(`Install ${offer.name}?`, askFor(offer)))) {
+      if (!(await allow(byHand(offer) ? `Open the page of ${offer.name}?` : `Install ${offer.name}?`, askFor(offer)))) {
         lacking = lacking.filter((o) => o !== offer);
         return { failed: true, text: 'The user does not want it. Go on without it, and do not ask again.' };
+      }
+      if (byHand(offer)) {
+        lacking = lacking.filter((o) => o !== offer);
+        await api.openLink(offer.link);
+        return { failed: true, text: `${offer.name} is not here yet. Its page was opened for the user, who installs it by hand. Tell them these steps, and that they can ask again after that: ${offer.steps.join(' ')}` };
       }
       setNote(`Installing ${offer.name}…`);
       try {
@@ -480,7 +485,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
             {busy && progress && <ProgressBar now={progress} className="max-w-md" />}
             {asking && (
               <div role="alertdialog" aria-label={asking.title} className="rounded-2xl border border-accent bg-panel p-4">
-                <b>{asking.title}</b><p className="mt-1 mb-3 max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted select-text">{asking.text}</p>
+                <b>{asking.title}</b><p className="mt-1 mb-3 max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted select-text"><Linked text={asking.text} /></p>
                 <div className="flex gap-2"><Button look="main" onClick={() => asking.answer('once')}>{asking.always ? 'Allow once' : 'Yes'}</Button>{asking.always && <Button onClick={() => asking.answer('always')}>Always allow this one</Button>}<Button onClick={() => asking.answer('no')}>No</Button></div>
               </div>
             )}

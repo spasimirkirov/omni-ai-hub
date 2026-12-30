@@ -46,6 +46,13 @@ pub struct Offer {
     pub on_request: bool,
 }
 
+impl Offer {
+    /// The Hub can install it. The others a person has to fetch: their `steps` say how.
+    pub fn installs(&self) -> bool {
+        !(self.program.is_empty() && self.url.is_empty())
+    }
+}
+
 pub fn ready() -> &'static [Offer] {
     static READY: std::sync::OnceLock<Vec<Offer>> = std::sync::OnceLock::new();
     READY.get_or_init(|| serde_json::from_str(include_str!("../tools.json")).expect("tools.json"))
@@ -141,6 +148,9 @@ pub fn check(server: &ToolServer) -> Result<(), String> {
     Ok(())
 }
 
+/// Stands for the folder with the scripts of the Hub itself.
+pub const OURS: &str = "{hub}/";
+
 fn program_name(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
     [".exe", ".cmd", ".bat"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name).to_string()
@@ -161,7 +171,7 @@ pub fn command_line(server: &ToolServer) -> String {
     if !server.url.is_empty() {
         return server.url.clone();
     }
-    let quoted = |t: &String| if t.is_empty() || t.contains([' ', '"', '\'']) { format!("\"{}\"", t.replace('"', "\\\"")) } else { t.clone() };
+    let quoted = |t: &String| if let Some(ours) = t.strip_prefix(OURS) { ours.to_string() } else if t.is_empty() || t.contains([' ', '"', '\'']) { format!("\"{}\"", t.replace('"', "\\\"")) } else { t.clone() };
     std::iter::once(&server.program).chain(&server.args).map(quoted).collect::<Vec<_>>().join(" ")
 }
 
@@ -171,6 +181,8 @@ pub fn fetch_only(server: &ToolServer) -> Option<Vec<String>> {
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let args = &server.args;
     match program_name(&server.program).as_str() {
+        // A script of our own: only Python has to come.
+        "uv" if args.last().is_some_and(|a| a.starts_with(OURS)) => Some([&args[..args.len() - 1], &words(&["-c", ""])].concat()),
         "uvx" => {
             // Options come first; those with a value take the next word too.
             let mut at = 0;
@@ -425,7 +437,7 @@ mod tests {
     fn everything_in_our_list_can_be_installed_and_is_one_exact_version() {
         let here = std::env::temp_dir().to_string_lossy().to_string();
         let exact = regex::Regex::new(r"(==|@)\d+\.\d+\.\d+$").unwrap();
-        for offer in ready() {
+        for offer in ready().iter().filter(|o| o.installs()) {
             let all = offer.fields.iter().map(|f| (f.name.clone(), if f.folder { here.clone() } else { "x".into() })).collect();
             let (server, _) = filled(offer, &all, &[], Path::new("/own")).unwrap();
             assert!(missing(&server).is_empty() && filled(offer, &BTreeMap::new(), &[], Path::new("/own")).is_ok());
@@ -433,26 +445,28 @@ mod tests {
             assert!(offer.link.starts_with("https://") && !offer.about.is_empty() && !offer.by.is_empty());
             if !server.program.is_empty() {
                 assert!(runtime(&server.program).is_some() && fetch_only(&server).is_some());
-                assert!(exact.is_match(server.args.iter().find(|a| a.contains("==") || a[1..].contains('@')).unwrap()));
+                let ours = server.args.last().is_some_and(|a| a.starts_with(OURS));
+                assert!(ours || exact.is_match(server.args.iter().find(|a| a.contains("==") || a[1..].contains('@')).unwrap()));
             }
         }
     }
 
     #[test]
-    fn blender_and_gmail_come_only_when_they_are_needed() {
+    fn blender_and_mail_come_only_when_they_are_needed() {
         assert_eq!(ready().iter().filter(|o| !o.on_request).map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "files", "browser"]);
-        assert!(offer("gmail").on_request && offer("blender").on_request);
+        assert!(offer("mail").on_request && offer("blender-lab").on_request);
+        assert!(offer("mail").installs() && !offer("blender-lab").installs());
     }
 
     #[test]
     fn a_secret_never_lands_among_the_settings() {
-        let (server, secrets) = filled(offer("gmail"), &values(&[("client_id", "me"), ("client_secret", " hush ")]), &[], Path::new("/own")).unwrap();
-        assert_eq!((server.settings["client_id"].as_str(), server.secrets.as_slice()), ("me", ["client_secret".to_string()].as_slice()));
-        assert_eq!(secrets, [("client_secret".to_string(), "hush".to_string())]);
+        let (server, secrets) = filled(offer("mail"), &values(&[("MAIL_ADDRESS", "me"), ("MAIL_PASSWORD", " hush ")]), &[], Path::new("/own")).unwrap();
+        assert_eq!((server.settings["MAIL_ADDRESS"].as_str(), server.secrets.as_slice()), ("me", ["MAIL_PASSWORD".to_string()].as_slice()));
+        assert_eq!(secrets, [("MAIL_PASSWORD".to_string(), "hush".to_string())]);
         assert!(!serde_json::to_string(&server).unwrap().contains("hush"));
         // Only what is new has to be written again.
-        let kept = |kept: &[String]| missing(&filled(offer("gmail"), &values(&[("client_id", "you")]), kept, Path::new("/own")).unwrap().0);
-        assert_eq!((kept(&[]), kept(&server.secrets)), (vec!["Client secret".to_string()], vec![]));
+        let kept = |kept: &[String]| missing(&filled(offer("mail"), &values(&[("MAIL_ADDRESS", "you")]), kept, Path::new("/own")).unwrap().0);
+        assert_eq!((kept(&[]), kept(&server.secrets)), (vec!["App password".to_string()], vec![]));
     }
 
     #[test]
@@ -467,8 +481,8 @@ mod tests {
 
     #[test]
     fn one_thing_is_installed_once() {
-        let gmail = |id: &str| filled(offer("gmail"), &values(&[("client_id", id)]), &[], Path::new("/own")).unwrap().0;
-        assert!(same(&gmail("a"), &gmail("b")));
+        let mail = |id: &str| filled(offer("mail"), &values(&[("MAIL_ADDRESS", id)]), &[], Path::new("/own")).unwrap().0;
+        assert!(same(&mail("a"), &mail("b")));
         let pasted = |text: &str| from_text(text).unwrap().remove(0).0;
         assert!(same(&pasted("npx -y a@1"), &pasted("npx -y a@1")) && !same(&pasted("npx -y a@1"), &pasted("npx -y b@1")));
     }

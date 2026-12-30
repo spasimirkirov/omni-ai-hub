@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIND, askFor, find, getTool, notHere, ready, told, usable } from './mcp.ts';
+import { FIND, askFor, byHand, find, getTool, notHere, ready, told, usable } from './mcp.ts';
 import type { ToolOffer, ToolServer } from './types.ts';
 
 const server = (id: string, tools: [string, string, boolean?][], on = true) => ({ id, name: id, on, tools: tools.map(([name, about, is = true]) => ({ name, about, title: '', call: `${id}__${name}`, input: {}, on: is })) }) as unknown as ToolServer;
@@ -27,9 +27,11 @@ test('every tool that is on can be used, except one that cannot start', () => {
 
 test('the model can ask for a tool that is missing, and the user sees what will run', () => {
   const offer = (id: string, more = {}) => ({ id, name: id, about: `Does ${id}.`, by: 'Somebody', note: 'Mind this.', steps: [], program: 'npx', args: ['-y', 'x@1.0.0'], url: '', ...more }) as unknown as ToolOffer;
-  const ready_ = [offer('files'), offer('gmail', { url: 'https://mail.example/mcp', steps: ['Sign in.'] }), offer('comfyui')];
-  const left = notHere({ ready: ready_, servers: [{ ...server('f', []), ready: 'files' }] });
+  const ready_ = [offer('files'), offer('gmail', { url: 'https://mail.example/mcp', steps: ['Sign in.'] }), offer('comfyui'), offer('blender-lab', { name: 'Blender', program: '', steps: ['Get it.'] })];
+  const left = notHere({ ready: ready_, servers: [{ ...server('f', []), ready: 'files' }, { ...server('b', []), name: 'Blender' }] });
   assert.deepEqual(left.map((o) => o.id), ['gmail']);
+  assert.deepEqual(notHere({ ready: ready_, servers: [] }).map((o) => [o.id, byHand(o)]), [['files', false], ['gmail', false], ['blender-lab', true]]);
+  assert.match(askFor(ready_[3]!), /from their page[\s\S]*How:\n1\. Get it/);
   assert.match(getTool(left)[0]!.function.description, /gmail \(Does gmail\.\)/);
   assert.deepEqual(getTool([]), []);
   assert.match(askFor(ready_[0]!), /npx -y x@1\.0\.0/);

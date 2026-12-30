@@ -175,16 +175,16 @@ async fn a_program_uses_only_the_tools_it_was_given() {
 #[tokio::test]
 async fn it_is_installed_once_without_questions_and_set_up_later() {
     let (tools, _place) = tools();
-    let gmail = ready().iter().find(|o| o.id == "gmail").unwrap();
-    let id = tools.install(gmail).unwrap();
-    assert_eq!(tools.install(gmail).unwrap_err(), "Gmail is installed already");
+    let mail = ready().iter().find(|o| o.id == "mail").unwrap();
+    let id = tools.install(mail).unwrap();
+    assert_eq!(tools.install(mail).unwrap_err(), "Mail is installed already");
     let seen = || serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
-    assert_eq!((seen()["status"]["state"].as_str(), seen()["fields"].as_array().unwrap().len()), (Some("set_up"), 2));
-    assert!(tools.start(&id).await.unwrap_err().contains("Client secret"));
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["fields"].as_array().unwrap().len()), (Some("set_up"), 3));
+    assert!(tools.start(&id).await.unwrap_err().contains("App password"));
     let set = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    tools.set_up(&id, &set(&[("client_id", "me"), ("client_secret", "hush")])).await.unwrap();
-    tools.set_up(&id, &set(&[("client_id", "you")])).await.unwrap();
-    assert_eq!((seen()["status"]["state"].as_str(), seen()["values"]["client_id"].as_str()), (Some(""), Some("you")));
+    tools.set_up(&id, &set(&[("MAIL_ADDRESS", "me"), ("MAIL_PASSWORD", "hush")])).await.unwrap();
+    tools.set_up(&id, &set(&[("MAIL_ADDRESS", "you")])).await.unwrap();
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["values"]["MAIL_ADDRESS"].as_str()), (Some(""), Some("you")));
     assert!(!seen().to_string().contains("hush"));
 }
 
@@ -197,6 +197,23 @@ async fn real(id: &str, values: &[(&str, &str)], tool: &str, input: Value) -> St
     tools.stop(&id).await;
     assert!(!said.failed, "{}", said.text);
     said.text
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python"]
+async fn the_mail_starts_without_internet_and_says_what_is_wrong() {
+    let (tools, _place) = tools();
+    let id = tools.install(ready().iter().find(|o| o.id == "mail").unwrap()).unwrap();
+    let set = |address: &str| [("MAIL_ADDRESS", address), ("MAIL_PASSWORD", "hush"), ("MAIL_SERVER", if address.contains("outlook") { "" } else { "127.0.0.1:9" })].map(|(a, b)| (a.to_string(), b.to_string())).into();
+    tools.set_up(&id, &set("me@example.com")).await.unwrap();
+    let said = tools.call(1, &id, "search_mail", json!({"words": "среща"}), Allow::Once).await.unwrap();
+    assert!(said.failed && said.text.contains("127.0.0.1 could not be reached"), "{}", said.text);
+    let seen = serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
+    assert_eq!(seen["tools"].as_array().unwrap().iter().map(|t| t["reads_only"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true, false]);
+    // What cannot work is told at the start.
+    tools.set_up(&id, &set("me@outlook.com")).await.unwrap();
+    let problem = tools.start(&id).await.unwrap_err();
+    assert!(problem.contains("Microsoft") && !problem.contains("hush"), "{problem}");
 }
 
 #[tokio::test]

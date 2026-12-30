@@ -22,7 +22,7 @@ use crate::config::{host_kind, sha256_hex, HostKind, ToolServer};
 use crate::downloads::{Get, History, What};
 use crate::engine::{self, Package};
 use crate::store::Store;
-use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer};
+use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer, OURS};
 use crate::{info, warn};
 
 const UV: &str = "0.14.0";
@@ -34,6 +34,8 @@ const START: Duration = Duration::from_secs(60);
 const FETCH: Duration = Duration::from_secs(20 * 60);
 /// A render or a video takes long; the user can stop it.
 const CALL: Duration = Duration::from_secs(30 * 60);
+/// Reads mail and writes drafts.
+const MAIL: &str = include_str!("mail.py");
 const MAX_TEXT: usize = 400_000;
 const MAX_PICTURES: usize = 8;
 const MAX_BUNDLE: usize = 200 * 1024 * 1024;
@@ -735,6 +737,12 @@ impl Tools {
             self.say(one, "starting", "");
         }
         let mut args = args;
+        // Ours are written anew each time, so they are those of this version.
+        for arg in args.iter_mut().filter(|a| a.starts_with(OURS)) {
+            let script = self.dir.join("mail.py");
+            std::fs::write(&script, MAIL).map_err(|e| e.to_string())?;
+            *arg = script.to_string_lossy().into_owned();
+        }
         let mut secrets = Vec::new();
         for name in &server.secrets {
             let value = self.store.vault().get(&secret_id(&server.id, name)).ok_or("Its key is missing. Write it again in its settings, or remove it and add it again.")?;
@@ -811,8 +819,8 @@ impl Tools {
                 request = request.with_client_secret(secret);
             }
         }
-        if let Some(ready) = tool_specs::ready().iter().find(|r| r.id == server.ready && !r.scopes.is_empty()) {
-            request = request.with_scopes(ready.scopes.clone());
+        if let Some(offer) = server.offer.as_ref().filter(|o| !o.scopes.is_empty()) {
+            request = request.with_scopes(offer.scopes.clone());
         }
         let mut state = OAuthState::Unauthorized(self.manager(&server).await?);
         state.start_authorization(request).await.map_err(failed)?;

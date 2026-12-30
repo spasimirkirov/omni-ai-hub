@@ -5,11 +5,15 @@
     "note": "What a model searches for is sent to Exa. A VPN or proxy may be refused."
   },
   {
-    "id": "blender", "on_request": true, "name": "Blender", "about": "Builds and changes scenes in Blender while you watch.",
-    "by": "MCP for Blender, a community project", "link": "https://github.com/ahujasid/blender-mcp", "license": "GPL-3.0",
-    "program": "uvx", "args": ["--from", "mcp-for-blender==2.7.1", "mcp-for-blender"], "settings": {"DISABLE_TELEMETRY": "true"},
-    "note": "It works with the add-on “MCP for Blender”, not with the official one of Blender Lab. It can run any Python code inside Blender. Save your work first.",
-    "steps": ["Install its add-on in Blender: see the page of the project.", "In Blender press N, open the MCP tab and start the server.", "Do you have the official add-on of Blender Lab? Then download their .mcpb file from blender.org and add it with “Add a file”."]
+    "id": "blender-lab", "on_request": true, "name": "Blender", "about": "Builds and changes scenes in Blender while you watch. Needs Blender 5.1 or newer.",
+    "by": "Blender Lab", "link": "https://www.blender.org/lab/mcp-server/",
+    "note": "This is the official one of Blender. Their site lets only a person download it. It can run any Python code inside Blender: save your work first.",
+    "steps": [
+      "On the page of Blender Lab get the add-on and install it in Blender.",
+      "In Blender open Preferences › Add-ons, find the MCP add-on and start its server.",
+      "On the same page download the file that ends in .mcpb.",
+      "Here open Tools › Add your own, press “Add a file” and choose that file."
+    ]
   },
   {
     "id": "comfyui", "name": "ComfyUI", "about": "Makes pictures and video with your ComfyUI.",
@@ -19,19 +23,19 @@
     "steps": ["Start ComfyUI on this computer."]
   },
   {
-    "id": "gmail", "on_request": true, "name": "Gmail", "about": "Reads, searches and writes drafts in your mail.",
-    "by": "Google", "link": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server", "url": "https://gmailmcp.googleapis.com/mcp/v1self",
-    "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
+    "id": "mail", "on_request": true, "name": "Mail", "about": "Reads and searches the mail of the user and writes drafts: Gmail, Yahoo, iCloud and others.",
+    "by": "Omni AI Hub", "link": "https://support.google.com/accounts/answer/185833",
+    "program": "uv", "args": ["run", "--no-project", "--python", "3.12", "python", "{hub}/mail.py"],
     "fields": [
-      {"name": "client_id", "label": "Client ID"},
-      {"name": "client_secret", "label": "Client secret", "secret": true}
+      {"name": "MAIL_ADDRESS", "label": "Your mail address"},
+      {"name": "MAIL_PASSWORD", "label": "App password", "secret": true},
+      {"name": "MAIL_SERVER", "label": "IMAP server, when your mail has an address of its own", "optional": true}
     ],
-    "note": "Your mail is sent to the model you choose. Use a model on this computer to keep it here.",
+    "note": "It cannot send, delete or move anything. The password stays in the key store of this computer. What it reads goes to the model you choose: use one on this computer to keep it here. Outlook and Hotmail do not let programs in this way.",
     "steps": [
-      "Google does not let a free program share one sign-in for mail, so you make your own once. It is free.",
-      "On console.cloud.google.com make a project and turn on “Gmail API” and “Gmail MCP API”.",
-      "Under Google Auth Platform › Clients make a client of the type “Desktop app” and allow it for an AI agent.",
-      "Copy its ID and secret here, then press Sign in."
+      "Gmail needs 2-Step Verification: turn it on at https://myaccount.google.com/signinoptions/twosv",
+      "Make an app password at https://myaccount.google.com/apppasswords and copy its 16 letters.",
+      "Write your address and that password here, not your usual one. Yahoo and iCloud have app passwords too, in the settings of your account."
     ]
   },
   {

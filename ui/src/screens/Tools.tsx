@@ -4,7 +4,7 @@ import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
 import { Tabs } from '../Sections.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
-import { Button, Card, Confirm, Field, Input, Link, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Field, Input, Link, Linked, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
 
 const runs = (o: ToolOffer) => o.url || [o.program, ...o.args].join(' ');
 
@@ -115,7 +115,7 @@ function Install({ offer, checked, onClose, onDone }: { offer: ToolOffer; checke
   );
 }
 
-const Steps = ({ steps }: { steps: string[] }) => (steps.length ? <ol className="list-decimal pl-5 text-[13px] text-muted">{steps.map((s) => <li key={s}>{s}</li>)}</ol> : null);
+const Steps = ({ steps }: { steps: string[] }) => (steps.length ? <ol className="list-decimal pl-5 text-[13px] text-muted">{steps.map((s) => <li key={s}><Linked text={s} /></li>)}</ol> : null);
 
 function Folders({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const [typed, setTyped] = useState('');
