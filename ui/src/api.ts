@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ComfyView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, ComfyView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -47,6 +47,14 @@ export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('c
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
+/** A picture kept by the Hub, as base64. */
+export const readMade = (path: string) => invoke<string>('read_made', { path });
+/** How many tokens the model can read, where somebody says. */
+export const contextSize = (model: string) => invoke<number | null>('context_size', { model });
+export const chats = () => invoke<ChatEntry[]>('chats');
+export const readChat = <T,>(id: string) => invoke<T>('read_chat', { id });
+export const saveChat = (id: string, chat: object) => invoke<void>('save_chat', { id, chat });
+export const deleteChat = (id: string) => invoke<void>('delete_chat', { id });
 export const openMade = (kind: 'images' | 'videos', session: string | null) => invoke<void>('open_made', { kind, session });
 export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
 export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });

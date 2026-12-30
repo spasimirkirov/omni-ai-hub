@@ -1,0 +1,128 @@
+// One turn of a chat: ask the model, use the tools it wants, ask again, until it answers.
+// No screen and no network here, so it can be tested; both come from outside.
+import { addCalls } from './chat.ts';
+import type { Call, Chunk } from './chat.ts';
+import { contextError, plan, summaryRequest } from './context.ts';
+import type { Message, Sizes } from './context.ts';
+
+/** A tool as the model is told of it. */
+export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
+/** `made`: files that were made, by their paths. */
+export interface Result { text: string; failed?: boolean; made?: string[] }
+export interface Used extends Call { result?: Result }
+/** `unseen`: pictures for the tools, of a model that cannot look at them. */
+export interface Question { role: 'user'; text: string; images?: string[]; unseen?: string[] }
+export interface Answer { role: 'assistant'; text: string; thinking?: string; calls?: Used[]; error?: string; facts?: string }
+export type Item = Question | Answer;
+/** So many of the first messages are told by `text`. */
+export interface Summary { count: number; text: string }
+export interface Reply { status: number; raw: string; facts?: string }
+
+export interface Turn {
+  items: Item[];
+  system: string;
+  tools: Tool[];
+  sizes: Pick<Sizes, 'limit' | 'reserve'>;
+  summary: Summary;
+  ask: (messages: Message[], tools: Tool[], onChunk: (c: Chunk) => void) => Promise<Reply>;
+  /** The old part of the talk in a few words; '' when that did not work. */
+  sumUp: (messages: Message[]) => Promise<string>;
+  use: (call: Call, input: Record<string, unknown>) => Promise<Result>;
+  onChange: (items: Item[], summary: Summary) => void;
+  stopped: () => boolean;
+}
+
+/** Questions to the model in one turn: a small one may go round and round. */
+const ROUNDS = 15;
+/** The longest result of a tool a model gets. */
+const LONGEST = 24_000;
+
+/** What the model is sent. Grows only at the end, so a summary of the first ones stays true. */
+export function toMessages(items: Item[]): Message[] {
+  const out: Message[] = [];
+  for (const item of items) {
+    if (item.role === 'user') {
+      out.push({ role: 'user', content: item.images?.length ? [{ type: 'text', text: item.text }, ...item.images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))] : item.text });
+    } else if (item.calls?.length) {
+      out.push({ role: 'assistant', content: item.text, tool_calls: item.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })) });
+      for (const c of item.calls) out.push({ role: 'tool', tool_call_id: c.id, content: (c.result?.text ?? 'The user stopped this.').slice(0, LONGEST) });
+    } else if (item.text) out.push({ role: 'assistant', content: item.text });
+  }
+  return out;
+}
+
+function input(call: Call): Record<string, unknown> | null {
+  if (!call.args.trim()) return {};
+  try {
+    const read: unknown = JSON.parse(call.args);
+    return read && typeof read === 'object' && !Array.isArray(read) ? (read as Record<string, unknown>) : null;
+  } catch { return null; }
+}
+
+export async function turn(o: Turn): Promise<Item[]> {
+  let { items, tools, summary } = o;
+  let limit = o.sizes.limit;
+  let again = 0;
+  const show = () => o.onChange(items, summary);
+  const change = (f: (a: Answer) => Answer) => { items = [...items.slice(0, -1), f(items.at(-1) as Answer)]; show(); };
+  for (let round = 0; round < ROUNDS && !o.stopped(); round++) {
+    const all = toMessages(items);
+    const fixed = Math.ceil((o.system.length + summary.text.length + JSON.stringify(tools).length) / 3.5);
+    const fits = plan(all.slice(summary.count), { limit, reserve: Math.min(o.sizes.reserve, Math.floor(limit / 3)), fixed, scale: 1.1 });
+    items = [...items, { role: 'assistant', text: '' }];
+    show();
+    if (fits.summarize) {
+      const text = await o.sumUp(summaryRequest(all.slice(summary.count, summary.count + fits.summarize), summary.text, Math.floor(limit / 2)));
+      if (o.stopped()) break;
+      // When it could not be summed up, the old part is still left out: otherwise nothing could be asked any more.
+      summary = { count: summary.count + fits.summarize, text: text || summary.text };
+    }
+    if (fits.tooLong) {
+      change((a) => ({ ...a, error: 'This message is too long for the model. Choose a model that can read more, or send less.' }));
+      break;
+    }
+    const system = summary.text ? `${o.system}\n\nWhat was said before, summed up:\n${summary.text}` : o.system;
+    const calls: Call[] = [];
+    const reply = await o.ask([{ role: 'system', content: system }, ...fits.messages], tools, (c) => {
+      addCalls(calls, c.calls);
+      if (c.text || c.thinking) change((a) => ({ ...a, text: a.text + c.text, thinking: (a.thinking ?? '') + c.thinking }));
+    });
+    if (reply.status >= 300 && !o.stopped()) {
+      const size = contextError(reply.raw);
+      const noTools = tools.length > 0 && reply.status < 500 && /\btools?\b|function call|--jinja/i.test(reply.raw);
+      if (again < 2 && (size !== null || noTools)) {
+        again++;
+        if (size !== null) limit = size > 0 && size < limit ? size : Math.floor(limit * 0.6);
+        else tools = [];
+        items = items.slice(0, -1);
+        continue;
+      }
+      change((a) => ({ ...a, error: reply.raw || `HTTP ${reply.status}` }));
+      break;
+    }
+    const wanted: Used[] = calls.filter((c) => c.name);
+    change((a) => ({ ...a, facts: reply.facts, ...(wanted.length && { calls: wanted }) }));
+    if (!wanted.length || o.stopped()) break;
+    for (const [i, call] of wanted.entries()) {
+      if (o.stopped()) break;
+      const read = input(call);
+      const known = tools.some((t) => t.function.name === call.name);
+      let result: Result;
+      if (!known) result = { failed: true, text: `There is no tool "${call.name}".` };
+      else if (!read) result = { failed: true, text: 'The input is not a valid JSON object. Try again.' };
+      else result = await o.use(call, read).catch((e: unknown) => ({ failed: true, text: e instanceof Error ? e.message : String(e) }));
+      change((a) => ({ ...a, calls: a.calls!.map((c, n) => (n === i ? { ...c, result } : c)) }));
+    }
+    if (round === ROUNDS - 1) { items = [...items, { role: 'assistant', text: '', error: 'It used its tools too many times without an answer, so it was stopped.' }]; show(); }
+  }
+  show();
+  return items;
+}
+
+/** The name of a chat: its first sentence. */
+export function nameOf(text: string): string {
+  const line = text.trim().split('\n')[0]?.trim() ?? '';
+  const first = /^.*?[.!?…。！？](?=\s|$)/u.exec(line)?.[0] ?? line;
+  const name = first.replace(/[.。…]+$/, '');
+  return (name.length > 60 ? `${name.slice(0, 59).replace(/\s+\S*$/, '')}…` : name) || 'New chat';
+}

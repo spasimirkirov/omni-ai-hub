@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { nameOf, toMessages, turn } from './agent.ts';
+import type { Answer, Item, Reply, Tool, Turn } from './agent.ts';
+import type { Chunk } from './chat.ts';
+import type { Message } from './context.ts';
+
+const tool = (name: string): Tool => ({ type: 'function', function: { name, description: '', parameters: {} } });
+const wants = (name: string, args: string): Chunk => ({ text: '', thinking: '', calls: [{ index: 0, id: 'c1', function: { name, arguments: args } }] });
+const says = (text: string): Chunk => ({ text, thinking: '', calls: [] });
+const good: Reply = { status: 200, raw: '' };
+
+function setup(answers: (Chunk | Reply)[], more: Partial<Turn> = {}) {
+  const asked: { messages: Message[]; tools: Tool[] }[] = [];
+  const o: Turn = {
+    items: [{ role: 'user', text: 'Draw a fox' }], system: 'Be kind.', tools: [tool('draw')], sizes: { limit: 8000, reserve: 1000 }, summary: { count: 0, text: '' },
+    ask: async (messages, tools, onChunk) => { asked.push({ messages, tools }); const a = answers.shift()!; if ('status' in a) return a; onChunk(a); return good; },
+    sumUp: async () => 'the short story', use: async (call, input) => ({ text: `${call.name} ${JSON.stringify(input)}`, made: ['a.png'] }), onChange: () => {}, stopped: () => false, ...more,
+  };
+  return { o, asked };
+}
+
+test('a tool is used and its result goes back to the model', async () => {
+  const { o, asked } = setup([wants('draw', '{"what":"fox"}'), says('Here it is.')]);
+  const items = await turn(o);
+  assert.deepEqual(items.map((i) => i.role), ['user', 'assistant', 'assistant']);
+  assert.deepEqual((items[1] as Answer).calls?.[0]?.result, { text: 'draw {"what":"fox"}', made: ['a.png'] });
+  assert.deepEqual(asked[1]!.messages.map((m) => m.role), ['system', 'user', 'assistant', 'tool']);
+  assert.equal((items[2] as Answer).text, 'Here it is.');
+});
+
+test('a wrong name, a broken input and a failing tool are told to the model, not to the user as a crash', async () => {
+  const results: string[] = [];
+  for (const [chunk, use] of [[wants('dance', '{}')], [wants('draw', '{"wh')], [wants('draw', '{}'), async () => { throw new Error('no paper'); }]] as [Chunk, Turn['use']?][]) {
+    const { o } = setup([chunk, says('Sorry.')], use ? { use } : {});
+    results.push((((await turn(o))[1] as Answer).calls![0]!.result!).text);
+  }
+  assert.match(results[0]!, /no tool "dance"/);
+  assert.match(results[1]!, /not a valid JSON/);
+  assert.equal(results[2], 'no paper');
+});
+
+test('a model that cannot use tools is asked again without them', async () => {
+  const { o, asked } = setup([{ status: 400, raw: 'This model does not support tools' }, says('Hello')]);
+  const items = await turn(o);
+  assert.deepEqual([asked[0]!.tools.length, asked[1]!.tools.length, items.length], [1, 0, 2]);
+});
+
+test('a refusal is shown, and a talk that is too long for the model is made shorter', async () => {
+  const { o } = setup([{ status: 402, raw: 'No credits left' }]);
+  assert.equal(((await turn(o)).at(-1) as Answer).error, 'No credits left');
+  const long: Item[] = Array.from({ length: 20 }, (_, i) => (i % 2 ? { role: 'assistant', text: 'word '.repeat(200) } : { role: 'user', text: 'word '.repeat(200) }));
+  let kept = { count: 0, text: '' };
+  const second = setup([{ status: 400, raw: '{"n_ctx": 3000}' }, says('Yes')], { items: [...long, { role: 'user', text: 'And?' }], sizes: { limit: 100_000, reserve: 500 }, onChange: (_, s) => { kept = s; } });
+  const items = await turn(second.o);
+  assert.equal((items.at(-1) as Answer).text, 'Yes');
+  assert.ok(second.asked[1]!.messages.length < 12 && kept.count > 0 && kept.text === 'the short story');
+  assert.match(second.asked[1]!.messages[0]!.content as string, /the short story/);
+});
+
+test('it ends when it is stopped or goes round and round', async () => {
+  let stop = false;
+  const first = setup([wants('draw', '{}'), says('no')], { use: async () => { stop = true; return { text: 'x' }; }, stopped: () => stop });
+  assert.equal((await turn(first.o)).length, 2);
+  assert.equal(first.asked.length, 1);
+  const second = setup(Array.from({ length: 50 }, () => wants('draw', '{}')));
+  assert.match(((await turn(second.o)).at(-1) as Answer).error!, /too many times/);
+  assert.ok(second.asked.length <= 15);
+});
+
+test('a call without a result still has an answer', () => {
+  const messages = toMessages([{ role: 'user', text: 'a', images: ['data:x'] }, { role: 'assistant', text: '', calls: [{ id: '1', name: 'draw', args: '' }] }, { role: 'assistant', text: '', error: 'x' }]);
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant', 'tool']);
+  assert.equal(messages[1]!.tool_calls![0]!.function.arguments, '{}');
+});
+
+test('a chat is named by its first sentence', () => {
+  assert.equal(nameOf('  Нарисувай ми лисица. После я направи синя.'), 'Нарисувай ми лисица');
+  assert.equal(nameOf('What is version 2.5 of it? Tell me'), 'What is version 2.5 of it?');
+  assert.ok(nameOf('word '.repeat(40)).length <= 60);
+  assert.equal(nameOf('\n'), 'New chat');
+});

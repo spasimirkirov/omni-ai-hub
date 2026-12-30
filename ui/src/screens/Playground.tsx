@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
 import { chatReader } from '../chat.ts';
+import ChatRoom from '../ChatRoom.tsx';
 import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
@@ -91,11 +92,11 @@ function Talk({ turns }: { turns: Turn[] }) {
   );
 }
 
-function Chat({ as = 'chat' }: { as?: 'chat' | 'vision' | 'decision' }) {
+function Chat({ as = 'chat', both = false }: { as?: 'chat' | 'vision' | 'decision'; both?: boolean }) {
   const { base } = useHub();
   const options = useOptions(as === 'vision' ? 'vision' : 'chat', as);
   const [models, setModels] = useState<[string, string]>(['', '']);
-  const [two, setTwo] = useState(false);
+  const [two, setTwo] = useState(both);
   const [effort, setEffort] = useState('');
   const [text, setText] = useState('');
   const [image, setImage] = useState('');
@@ -429,16 +430,23 @@ function Video() {
     show={(a) => <VideoJob id={parsed<{ id: string }>(a).id} />} />;
 }
 
-const PANELS: Record<Kind, () => ReactNode> = { chat: () => <Chat />, vision: () => <Chat as="vision" />, generate: Generate, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
+const PANELS: Record<Exclude<Kind, 'chat'>, () => ReactNode> = { vision: () => <Chat as="vision" />, generate: Generate, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
+
+function Talks() {
+  const { all } = useHub();
+  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom compare={<Chat both />} /> : <None kind="chat" />;
+}
 
 export default function Playground({ wanted }: { wanted: Wanted }) {
   const [kind, setKind] = useState<Kind>('chat');
   useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
-  const Panel = PANELS[kind];
+  const Panel = kind === 'chat' ? null : PANELS[kind];
   return (
     <Screen title="Playground" about="Try your models. Requests go the same way as those of your programs, and are billed the same.">
       <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, k === 'generate' ? 'Generate' : SERVICE_LABELS[k]])} value={kind} onChange={setKind} />
-      <Panel key={kind} />
+      {/* Stays alive: an answer or a download goes on while you look at another tab. */}
+      <div hidden={kind !== 'chat'}><Talks /></div>
+      {Panel && <Panel key={kind} />}
     </Screen>
   );
 }

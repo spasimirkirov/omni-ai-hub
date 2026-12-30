@@ -10,7 +10,7 @@ fn folder(dir: &Path, kind: &str) -> Result<PathBuf, String> {
 }
 
 /// "2026-12-30_14-05-12": from our own page, but it becomes a path, so it is checked.
-fn is_moment(text: &str) -> bool {
+pub fn is_moment(text: &str) -> bool {
     text.len() == 19 && text.bytes().zip(b"0000-00-00_00-00-00").all(|(c, like)| if *like == b'0' { c.is_ascii_digit() } else { c == *like })
 }
 
@@ -55,6 +55,17 @@ pub fn place(dir: &Path, kind: &str, session: Option<&str>) -> Result<PathBuf, S
     Ok(one.unwrap_or(all))
 }
 
+/// One of our own files, and nothing else on this computer.
+pub fn read(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let gone = "This file is not there any more";
+    let ours = dir.join("generated").canonicalize().map_err(|_| gone)?;
+    let path = Path::new(path).canonicalize().map_err(|_| gone)?;
+    if !path.starts_with(ours) {
+        return Err("This file was not made here".into());
+    }
+    std::fs::read(path).map_err(|_| gone.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +78,9 @@ mod tests {
         assert_eq!(first, dir.join("generated/images").join(moment).join("001.png"));
         assert!(keep(&dir, "images", moment, b"\x89PNG").unwrap().ends_with("002.png"));
         assert!(keep(&dir, "videos", moment, b"\0\0\0\x20ftypisom").unwrap().ends_with("001.mp4"));
+        assert_eq!(read(&dir, first.to_str().unwrap()).unwrap(), b"\x89PNG");
+        std::fs::write(dir.join("secret.txt"), "x").unwrap();
+        assert!(read(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err());
         for wrong in ["..", "2026-12-30_14-05-1/", ""] {
             assert!(keep(&dir, "images", wrong, b"x").is_err());
         }

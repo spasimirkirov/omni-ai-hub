@@ -19,6 +19,14 @@ Stable Diffusion checkpoints (1.5, XL), FLUX.1, FLUX.2 Klein 4B, FLUX.3 Klein, Z
 Edit and Anima. A model that lacks its text encoder or VAE is named on the page, with the file it needs. FLUX.3 Klein must be
 downloaded by hand: its licence has to be accepted on Hugging Face.
 
+## From the chat
+
+In the Playground say what you want to see, such as "draw my dog as an anime hero". The chat model looks at what is ready, and
+when something better is needed it proposes a model from the list. You see its size and licence, and nothing is downloaded
+before you press **Yes**. The chat model must be able to use tools; most of the newer ones are.
+
+The pictures are kept in a folder for each chat: **Open Generated Images**.
+
 ## Your own workflow
 
 In ComfyUI choose **File › Export Workflow (API)**, then **Add a workflow** in the Hub. It becomes the model

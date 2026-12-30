@@ -4,6 +4,7 @@
 
 mod calls;
 mod catalog;
+mod chats;
 mod comfy;
 mod comfy_get;
 mod comfy_recipes;

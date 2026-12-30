@@ -62,6 +62,8 @@ leaves it running in the tray.
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **Pictures with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
+- **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one for ComfyUI,
+  and keeps the chat and the pictures on your computer.
 - **A playground** for every kind of model, with two chat models side by side.
 
 Later: voices and hearing on this computer, web search and MCP. The full plan is in the
@@ -105,8 +107,8 @@ on a model. A model that does not exist is an error, never quietly another one.
   computer and your home network.
 - The gateway listens on `127.0.0.1` only, needs an app key for every request (only the
   question "may I connect?" needs none) and refuses requests from web pages.
-- The conversations, pictures and recordings of your programs are not stored. Pictures you make in the Playground are kept as
-  files on your computer. The statistics hold only numbers: when,
+- The conversations, pictures and recordings of your programs are not stored. Your chats in the Playground and the
+  pictures you make there are kept as files on your computer, until you delete them. The statistics hold only numbers: when,
   which app and model, how many tokens, how long, what it cost.
 - Once a day the app downloads the public price list of [models.dev](https://models.dev), so that
   costs stay current. Nothing about you is sent, and Settings can turn it off.

@@ -60,6 +60,8 @@ export interface Local {
   jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
   disk_free: number | null; others: [string, string][];
 }
+/** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
+export interface ChatEntry { id: string; name: string; changed: number }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; missing: [string, string][]; workflows: string[];

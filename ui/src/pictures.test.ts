@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { usePictures } from './pictures.ts';
+import type { World } from './pictures.ts';
+import type { ComfyView } from './types.ts';
+
+const set = (id: string, more: object = {}) => ({ id, model: `${id}-file`, name: id, good_for: 'Photos.', changes: true, license: 'MIT', page: '', size: 2 ** 33, missing: 2 ** 33, fit: 'fits', ...more });
+function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
+  const done: unknown[] = [];
+  const w: World = {
+    view: async () => ({ folder, sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as ComfyView,
+    ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
+    allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
+    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], ...more,
+  };
+  return { w, done };
+}
+
+test('the model hears what is ready and what it can get', async () => {
+  const said = JSON.parse((await usePictures('picture_models', {}, world().w)).text);
+  assert.deepEqual(said.ready.map((r: { model: string }) => r.model), ['comfyui/here-file', 'openai/gpt-image']);
+  assert.deepEqual(said.downloads.map((d: { id: string; on_this_computer: string }) => [d.id, d.on_this_computer]), [['fox', 'fits'], ['huge', 'too big']]);
+  assert.match(JSON.parse((await usePictures('picture_models', {}, world({}, '').w)).text).note, /Providers/);
+});
+
+test('nothing is downloaded without a yes', async () => {
+  const yes = world();
+  assert.match((await usePictures('download_picture_model', { id: 'fox' }, yes.w)).text, /comfyui\/fox-file/);
+  assert.match(String((yes.done[0] as string[])[1]), /8(\.0)? GB from Hugging Face.*Licence: MIT/);
+  const no = world({ allow: async () => false });
+  assert.equal((await usePictures('download_picture_model', { id: 'fox' }, no.w)).failed, true);
+  assert.deepEqual(no.done, []);
+  for (const id of ['huge', 'other']) assert.equal((await usePictures('download_picture_model', { id }, world().w)).failed, true);
+});
+
+test('a picture is made here without asking, online only after a yes', async () => {
+  const here = world();
+  assert.deepEqual((await usePictures('make_picture', { prompt: 'a fox', shape: 'wide' }, here.w)).made, ['a.png']);
+  assert.deepEqual(here.done, [[{ model: 'comfyui/here-file', prompt: 'a fox', size: '1216x832' }, false]]);
+  const online = world({ allow: async () => false });
+  assert.equal((await usePictures('make_picture', { prompt: 'a fox', model: 'openai/gpt-image' }, online.w)).failed, true);
+  const change = world();
+  await usePictures('make_picture', { prompt: 'blue', change: 'last' }, change.w);
+  assert.deepEqual((change.done[0] as [{ images: unknown }, boolean])[0].images, [{ image_url: 'data:last' }]);
+  assert.match((await usePictures('make_picture', { prompt: 'blue', change: 'attached' }, world().w)).text, /not sent a picture/);
+  assert.match((await usePictures('make_picture', { prompt: 'x', model: 'made-up' }, world().w)).text, /not ready/);
+});

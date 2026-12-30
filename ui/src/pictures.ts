@@ -1,0 +1,78 @@
+// The Hub's own tools for a chat: what can make pictures here, getting more of it, and making them.
+import type { Result, Tool } from './agent.ts';
+import { gigabytes } from './live.ts';
+import type { ComfyView } from './types.ts';
+
+const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): Tool =>
+  ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
+
+export const SHAPES: Record<string, string> = { square: '1024x1024', wide: '1216x832', tall: '832x1216', very_wide: '1344x768', very_tall: '768x1344' };
+
+export const PICTURE_TOOLS: Tool[] = [
+  tool('picture_models', 'Lists the models that can make or change pictures: those that are ready, and those that can be downloaded for ComfyUI, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
+  tool('download_picture_model', 'Downloads all the files of one model for ComfyUI. The program itself asks the user for permission and shows the size, so do not ask in words first. Ends when the model is ready.',
+    { id: { type: 'string', description: 'The id from the list of downloads in picture_models' } }, ['id']),
+  tool('make_picture', 'Makes a new picture or changes one. The user sees it at once. Describe the picture in detail, in English.', {
+    prompt: { type: 'string', description: 'What is in the picture, or what to change' },
+    model: { type: 'string', description: 'A ready model from picture_models. Leave it out for the usual one.' },
+    shape: { type: 'string', enum: Object.keys(SHAPES) },
+    change: { type: 'string', enum: ['none', 'attached', 'last'], description: 'none = a new picture; attached = change the pictures the user sent last; last = change the picture that was made last' },
+    negative_prompt: { type: 'string', description: 'What must not be in it' },
+  }, ['prompt']),
+];
+
+export const PICTURE_ADVICE = 'You can make and change pictures with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so.';
+
+export interface Ready { id: string; local: boolean }
+export interface World {
+  view: () => Promise<ComfyView>;
+  /** The models for pictures that are on, the one in use first. */
+  ready: () => Promise<Ready[]>;
+  /** The user says yes or no. */
+  allow: (title: string, text: string) => Promise<boolean>;
+  /** Gives the id of the new model, as programs write it. */
+  get: (id: string) => Promise<string>;
+  make: (body: Record<string, unknown>, change: boolean) => Promise<string[]>;
+  /** The pictures the user sent last, and those made last, as data: addresses. */
+  attached: () => string[];
+  last: () => Promise<string[]>;
+}
+
+const NO: Result = { failed: true, text: 'The user said no. Do not try again unless they ask for it.' };
+
+export async function usePictures(name: string, input: Record<string, unknown>, world: World): Promise<Result> {
+  const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string).trim() : '');
+  if (name === 'picture_models') {
+    const [view, ready] = await Promise.all([world.view(), world.ready()]);
+    const connect = view.folder ? undefined : 'Nothing can be downloaded yet: ask the user to choose their ComfyUI in Omni AI Hub under Providers, Add a provider, ComfyUI.';
+    return { text: JSON.stringify({
+      ready: ready.map((m) => { const set = view.sets.find((s) => m.id.endsWith(`/${s.model}`)); return { model: m.id, runs: m.local ? 'on this computer' : 'online, may cost money', ...(set && { good_for: set.good_for }) }; }),
+      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, changes_pictures: s.changes, download: gigabytes(s.missing), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
+      ...(connect && { note: connect }),
+    }) };
+  }
+  if (name === 'download_picture_model') {
+    const view = await world.view();
+    const set = view.sets.find((s) => s.id === text('id'));
+    if (!set) return { failed: true, text: `There is no download "${text('id')}". Look at picture_models.` };
+    if (!view.folder) return { failed: true, text: 'Ask the user to choose their ComfyUI first: in Omni AI Hub under Providers, Add a provider, ComfyUI.' };
+    if (set.fit === 'too_big') return { failed: true, text: `${set.name} is too big for this computer. Choose another one.` };
+    if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing)} from Hugging Face, into the models folder of ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
+    return { text: `It is ready. Use it in make_picture as model "${await world.get(set.id)}".` };
+  }
+  const ready = await world.ready();
+  const model = text('model') || ready[0]?.id;
+  if (!model) return { failed: true, text: 'No model for pictures is ready. Look at picture_models and get one.' };
+  const known = ready.find((m) => m.id === model);
+  if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
+  if (!text('prompt')) return { failed: true, text: 'The prompt is empty.' };
+  const from = text('change');
+  const sources = from === 'attached' ? world.attached() : from === 'last' ? await world.last() : [];
+  if ((from === 'attached' || from === 'last') && !sources.length) return { failed: true, text: from === 'last' ? 'No picture was made in this chat yet.' : 'The user has not sent a picture.' };
+  if (!known.local && !(await world.allow('Make a picture online?', `With ${model}. It may cost money. “${text('prompt').slice(0, 300)}”`))) return NO;
+  const made = await world.make({
+    model, prompt: text('prompt'), size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }),
+    ...(sources.length && { images: sources.map((image_url) => ({ image_url })) }),
+  }, sources.length > 0);
+  return { made, text: `Done with ${model}. The user sees the picture now.` };
+}

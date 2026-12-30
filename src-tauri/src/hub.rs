@@ -706,6 +706,31 @@ fn keep_made(hub: State<'_, Hub>, kind: String, session: String, base64: String)
 }
 
 #[tauri::command(async)]
+fn read_made(hub: State<'_, Hub>, path: String) -> Answer<String> {
+    crate::made::read(&hub.made, &path).map(|raw| base64::engine::general_purpose::STANDARD.encode(raw))
+}
+
+#[tauri::command(async)]
+fn chats(hub: State<'_, Hub>) -> Vec<crate::chats::Entry> {
+    crate::chats::list(&hub.made)
+}
+
+#[tauri::command(async)]
+fn read_chat(hub: State<'_, Hub>, id: String) -> Answer<Value> {
+    crate::chats::read(&hub.made, &id)
+}
+
+#[tauri::command(async)]
+fn save_chat(hub: State<'_, Hub>, id: String, chat: Value) -> Answer<()> {
+    crate::chats::save(&hub.made, &id, &chat)
+}
+
+#[tauri::command(async)]
+fn delete_chat(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    crate::chats::delete(&hub.made, &id)
+}
+
+#[tauri::command(async)]
 fn open_made(app: AppHandle, hub: State<'_, Hub>, kind: String, session: Option<String>) -> Answer<()> {
     let place = crate::made::place(&hub.made, &kind, session.as_deref())?;
     app.opener().open_path(place.display().to_string(), None::<&str>).map_err(|e| e.to_string())
@@ -1151,7 +1176,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
-            comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, open_made,
+            comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])
