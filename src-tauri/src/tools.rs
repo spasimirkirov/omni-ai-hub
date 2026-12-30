@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::{host_kind, sha256_hex, HostKind, ToolServer};
+use crate::downloads::{Get, History, What};
 use crate::engine::{self, Package};
 use crate::store::Store;
 use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer};
@@ -175,6 +176,15 @@ pub struct Tools {
     /// Only one download of uv or Node at a time.
     runtimes: tokio::sync::Mutex<()>,
     adding: Mutex<()>,
+    pub history: History,
+}
+
+/// The first run of a program, which downloads its libraries.
+pub struct First {
+    get: Get,
+    mark: PathBuf,
+    what: String,
+    had: usize,
 }
 
 /// The sign-in of one server, in the key store. Windows takes at most 2560 bytes a key, so it is
@@ -265,8 +275,8 @@ fn build(builds: &[Build], from: String) -> Result<Package, String> {
 }
 
 impl Tools {
-    pub fn new(dir: PathBuf, store: Arc<Store>) -> Tools {
-        Tools { dir, store, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
+    pub fn new(dir: PathBuf, store: Arc<Store>, history: History) -> Tools {
+        Tools { dir, store, history, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -539,8 +549,16 @@ impl Tools {
             return Ok(found);
         }
         *one.status.lock().unwrap() = Status { state: "downloading".into(), size: package.size, ..Default::default() };
-        let seen = |got| one.status.lock().unwrap().got = got;
-        engine::install(&engine::client(), &[package], &dir, program, &AtomicBool::new(false), seen).await
+        let cancel = Arc::new(AtomicBool::new(false));
+        let title = if name == "uv" { "uv, which runs tools made with Python" } else { "Node.js, which runs tools made with JavaScript" };
+        let get = self.history.begin(What { name: title.into(), kind: "tool", from: &package.url, folder: Some(&dir), size: package.size, cancel: Some(cancel.clone()) });
+        let seen = |got| {
+            one.status.lock().unwrap().got = got;
+            get.seen(got);
+        };
+        let result = engine::install(&engine::client(), std::slice::from_ref(&package), &dir, program, &cancel, seen).await;
+        get.end(&result);
+        result
     }
 
     /// The program and its first arguments, with our own copies in place of `uvx`, `npx` and the like.
@@ -566,6 +584,37 @@ impl Tools {
         let log = self.log(name);
         let _ = std::fs::remove_file(&log);
         self.spawn(self.command(&program, &args, program.parent(), &log)?, name)
+    }
+
+    /// How many packages are there: `uv` and `npx` do not say what they download.
+    fn packages(&self) -> usize {
+        ["uv-cache/archive-v0", "npm-cache/_npx"].iter().filter_map(|f| std::fs::read_dir(self.dir.join(f)).ok()).map(Iterator::count).sum()
+    }
+
+    /// None when exactly this has run before: then nothing is downloaded.
+    pub fn first(&self, name: &str, title: &str, kind: &str, args: &[String]) -> Option<First> {
+        let mut what = args.join("\n");
+        // The head of a script names the libraries it needs.
+        for script in args.iter().filter(|a| a.ends_with(".py")) {
+            what += &std::fs::read_to_string(script).unwrap_or_default().lines().take_while(|l| l.starts_with('#')).collect::<String>();
+        }
+        let mark = self.dir.join("ran").join(name);
+        let what = engine::sha256(what.as_bytes());
+        if std::fs::read_to_string(&mark).is_ok_and(|before| before == what) {
+            return None;
+        }
+        let get = self.history.begin(What { name: format!("What {title} runs on"), kind, ..Default::default() });
+        Some(First { get, mark, what, had: self.packages() })
+    }
+
+    pub fn ran(&self, first: First, result: &Result<(), String>) {
+        if result.is_ok() {
+            let _ = std::fs::create_dir_all(self.dir.join("ran")).and_then(|_| std::fs::write(&first.mark, &first.what));
+            if self.packages() == first.had {
+                return first.get.forget();
+            }
+        }
+        first.get.end(result);
     }
 
     pub fn log_end(&self, name: &str) -> String {
@@ -616,25 +665,36 @@ impl Tools {
         })
     }
 
+    /// Only downloads what the tool needs.
+    async fn fetch(&self, server: &ToolServer, program: &Path, path: Option<&Path>, log: &Path, fetch: Vec<String>) -> Result<(), String> {
+        let first = if server.program.to_lowercase().starts_with("npx") { vec![npx(program)?] } else { vec![] };
+        let mut process = self.spawn(self.command(program, &[first, fetch].concat(), path, log)?, &server.program)?;
+        drop(process.child.stdin.take());
+        // A full pipe would stop it.
+        let mut out = process.child.stdout.take().ok_or("no output")?;
+        let ended = tokio::time::timeout(FETCH, async {
+            let _ = tokio::io::copy(&mut out, &mut tokio::io::sink()).await;
+            process.child.wait().await
+        });
+        let ended = ended.await.map_err(|_| "The download took too long. Try again: it goes on where it stopped.")?;
+        if !ended.is_ok_and(|s| s.success()) {
+            return Err(format!("What it needs could not be downloaded.\n{}", tail(log)));
+        }
+        Ok(())
+    }
+
     async fn run_program(&self, server: &ToolServer, one: &One) -> Result<Live, String> {
         let log = self.log(&server.id);
         let _ = std::fs::remove_file(&log);
         let (program, args, path) = self.resolve(server, one).await?;
         if let Some(fetch) = fetch_only(server) {
             *one.status.lock().unwrap() = Status { state: "downloading".into(), ..Default::default() };
-            let first = if server.program.to_lowercase().starts_with("npx") { vec![npx(&program)?] } else { vec![] };
-            let mut process = self.spawn(self.command(&program, &[first, fetch].concat(), path.as_deref(), &log)?, &server.program)?;
-            drop(process.child.stdin.take());
-            // A full pipe would stop it.
-            let mut out = process.child.stdout.take().ok_or("no output")?;
-            let ended = tokio::time::timeout(FETCH, async {
-                let _ = tokio::io::copy(&mut out, &mut tokio::io::sink()).await;
-                process.child.wait().await
-            });
-            let ended = ended.await.map_err(|_| "The download took too long. Try again: it goes on where it stopped.")?;
-            if !ended.is_ok_and(|s| s.success()) {
-                return Err(format!("What it needs could not be downloaded.\n{}", tail(&log)));
+            let first = self.first(&server.id, &server.name, "tool", &fetch);
+            let result = self.fetch(server, &program, path.as_deref(), &log, fetch).await;
+            if let Some(first) = first {
+                self.ran(first, &result);
             }
+            result?;
             self.say(one, "starting", "");
         }
         let mut args = args;

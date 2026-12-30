@@ -13,6 +13,7 @@ use crate::comfy_flows::{self, Saved};
 use crate::comfy_get::{self, Downloads};
 use crate::comfy_recipes::{self as recipes, Files, Wish};
 use crate::config::{host_kind, HostKind, Provider};
+use crate::downloads::History;
 use crate::engine::Running;
 use crate::machine;
 use crate::store::Store;
@@ -324,9 +325,9 @@ impl Drop for Working<'_> {
 }
 
 impl Comfy {
-    pub fn new(dir: PathBuf, store: Arc<Store>) -> Comfy {
+    pub fn new(dir: PathBuf, store: Arc<Store>, history: History) -> Comfy {
         let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().connect_timeout(Duration::from_secs(3)).build().expect("http client");
-        Comfy { dir, store, client, up: Default::default(), working: Default::default(), downloads: Default::default() }
+        Comfy { dir, store, client, up: Default::default(), working: Default::default(), downloads: Downloads(Default::default(), history) }
     }
 
     fn workflows(&self) -> Vec<String> {

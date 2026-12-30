@@ -56,6 +56,7 @@ leaves it running in the tray.
   [For developers](docs/connect.md)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
+- **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.

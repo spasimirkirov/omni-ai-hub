@@ -95,7 +95,7 @@ mod tests {
     async fn the_real_voices_speak_bulgarian() {
         let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/edge");
         let store = Arc::new(crate::store::Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
-        let edge = Edge::new(Arc::new(Tools::new(home.join("tools"), store)));
+        let edge = Edge::new(Arc::new(Tools::new(home.join("tools"), store, Default::default())));
         for n in 0..3 {
             let began = std::time::Instant::now();
             let audio = edge.speech("Здравей! Аз съм гласът на Хъба.", "bg-BG-KalinaNeural", None).await.unwrap_or_else(|e| panic!("{}", e.message));

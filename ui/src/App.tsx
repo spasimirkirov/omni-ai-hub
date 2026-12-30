@@ -1,4 +1,4 @@
-import { Blocks, ChartColumn, ChevronDown, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
+import { Blocks, ChartColumn, ChevronDown, Download, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { Component, useCallback, useEffect, useState } from 'react';
@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import * as api from './api.ts';
 import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
+import DownloadsScreen, { useDownloads } from './screens/Downloads.tsx';
 import Home from './screens/Home.tsx';
 import Ability from './screens/Ability.tsx';
 import type { Wanted } from './screens/Playground.tsx';
@@ -20,6 +21,7 @@ import { ABILITIES, can, choices, inUse, RARE, SERVICE_LABELS } from './logic.ts
 import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
+import { goingOn } from './downloads.ts';
 import { DoingNow } from './Doings.tsx';
 import Update from './Update.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
@@ -27,7 +29,7 @@ import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks]];
-const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {
   return (
@@ -38,6 +40,12 @@ function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onCli
       {about !== undefined && <span className={cx('min-w-0 flex-1 truncate text-right text-[11px]', about ? 'text-muted' : 'text-muted/60')} title={about || 'Nothing chosen'}>{about || '–'}</span>}
     </button>
   );
+}
+
+/** With how far it is, while something is being downloaded. */
+function DownloadsItem({ here, onClick }: { here: boolean; onClick: () => void }) {
+  const far = goingOn(useDownloads(1500)[0] ?? []);
+  return <Item icon={Download} here={here} onClick={onClick} name="Downloads" {...(far && { about: far })} />;
 }
 
 const Title = ({ children }: { children: ReactNode }) => <p className="px-2.5 pt-3 pb-1 text-[10px] font-semibold tracking-wider text-muted/80 uppercase">{children}</p>;
@@ -90,7 +98,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         <Title>Manage</Title>
-        {LAST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
+        {LAST.map(([id, name, icon]) => id === 'downloads' ? <DownloadsItem key={id} here={id === place} onClick={() => go(id)} /> : <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         </div>
         <div className="pt-3"><Update /></div>
         <DoingNow />
@@ -110,6 +118,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}
           {place === 'tools' && <Tools />}
+          {place === 'downloads' && <DownloadsScreen />}
           {place === 'usage' && <Usage />}
           {place === 'status' && <StatusScreen />}
           {place === 'settings' && <SettingsScreen />}

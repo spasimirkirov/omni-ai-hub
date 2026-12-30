@@ -113,4 +113,9 @@ export type Played =
 export interface Loaded { engine: string; id: string; name: string; program: string; about: string; held: number }
 export interface Status { card: { name: string; total: number; used: number } | null; loaded: Loaded[]; programs: { name: string; held: number }[]; rest: number }
 /** One step of the Hub. `app`: the program that asked, '' for the Hub's own work. */
+/** src-tauri/src/downloads.rs. `size` 0 = not known. */
+export interface Download {
+  id: number; at: number; ended: number | null; name: string; kind: 'model' | 'voice' | 'hearing' | 'tool' | 'update'; from: string; folder: string;
+  done: number; size: number; state: 'now' | 'done' | 'failed' | 'stopped'; problem: string; can_stop: boolean;
+}
 export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number }

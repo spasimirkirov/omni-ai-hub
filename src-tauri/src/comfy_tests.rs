@@ -33,7 +33,7 @@ fn comfy_in(dir: &Path) {
 
 fn comfy(place: &Place) -> Comfy {
     save_config(&Config::default(), &place.0.join("config.json")).unwrap();
-    Comfy::new(place.0.join("comfyui"), Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![])))
+    Comfy::new(place.0.join("comfyui"), Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![])), Default::default())
 }
 
 #[test]

@@ -617,6 +617,28 @@ fn load_model(hub: State<'_, Hub>, ability: String, model: String) {
 
 /// The steps the Hub takes, for the window.
 #[tauri::command]
+fn downloads(hub: State<'_, Hub>) -> Vec<crate::downloads::Entry> {
+    hub.tools.history.list()
+}
+
+#[tauri::command]
+fn download_stop(hub: State<'_, Hub>, id: u64) {
+    hub.tools.history.stop(id);
+}
+
+/// The files stay.
+#[tauri::command(async)]
+fn downloads_clear(hub: State<'_, Hub>) {
+    hub.tools.history.clear();
+}
+
+#[tauri::command(async)]
+fn download_folder(app: AppHandle, hub: State<'_, Hub>, id: u64) -> Answer<()> {
+    let folder = hub.tools.history.list().into_iter().find(|e| e.id == id).map(|e| e.folder).filter(|f| std::path::Path::new(f).is_dir());
+    app.opener().open_path(folder.ok_or("Its folder is not there any more.")?, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn doings(hub: State<'_, Hub>) -> Vec<crate::doings::Doing> {
     hub.state.doings.list()
 }
@@ -1281,7 +1303,28 @@ async fn look_for_update(app: AppHandle, hub: State<'_, Hub>) -> Answer<bool> {
 /// Installs it. The page hears how much is downloaded: [so far, all or 0].
 #[tauri::command]
 async fn install_update(app: AppHandle, hub: State<'_, Hub>, progress: Channel<(u64, u64)>) -> Answer<()> {
-    update::install(&app, &hub.updates, |done, all| drop(progress.send((done, all))), || hub.usage.flush()).await
+    let what = crate::downloads::What { name: "A new version of Omni AI Hub".into(), kind: "update", from: "https://github.com", ..Default::default() };
+    let get = Mutex::new(Some(hub.tools.history.begin(what)));
+    let seen = |done, all| {
+        if let Some(get) = get.lock().unwrap().as_ref() {
+            get.size(all);
+            get.seen(done);
+        }
+        let _ = progress.send((done, all));
+    };
+    let ended = |result: Result<(), String>| {
+        if let Some(get) = get.lock().unwrap().take() {
+            get.end(&result);
+        }
+    };
+    // When the installer takes over, this program ends: the download is over before that.
+    let result = update::install(&app, &hub.updates, seen, || {
+        ended(Ok(()));
+        hub.usage.flush();
+    });
+    let result = result.await;
+    ended(result.clone());
+    result
 }
 
 #[tauri::command(async)]
@@ -1507,10 +1550,11 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let (hidden, from_pal) = (has(args, "--hidden"), has(args, "--settings"));
     let (store, usage) = (Arc::new(store), Arc::new(usage));
     let state = AppState::new(store.clone(), Some(usage.clone()), random_token(), false).expect("the token is long enough");
-    let comfy = Arc::new(Comfy::new(local_dir.join("comfyui"), store.clone()));
+    let history = crate::downloads::History::open(local_dir.join("downloads.json"));
+    let comfy = Arc::new(Comfy::new(local_dir.join("comfyui"), store.clone(), history.clone()));
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
-    let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
+    let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone(), history));
     let _ = state.tools.set(tools.clone());
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
@@ -1608,7 +1652,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BasaltHere,
-  Alias, AppEntry, Doing, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
@@ -35,6 +35,10 @@ export const addressGet = (address: string) => invoke<string>('address_get', { a
 export const comfyView = () => invoke<ComfyView>('comfy_view');
 /** Starts the ComfyUI in this folder and turns on its models; '' uses the one that runs. */
 export const comfyUse = (folder: string) => invoke<Provider>('comfy_use', { folder });
+export const downloads = () => invoke<Download[]>('downloads');
+export const downloadStop = (id: number) => invoke<void>('download_stop', { id });
+export const downloadsClear = () => invoke<void>('downloads_clear');
+export const downloadFolder = (id: number) => invoke<void>('download_folder', { id });
 export const doings = () => invoke<Doing[]>('doings');
 export const loadModel = (ability: Service, model: string) => invoke<void>('load_model', { ability, model });
 export const status = () => invoke<Status>('status');

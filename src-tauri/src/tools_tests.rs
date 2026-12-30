@@ -21,7 +21,7 @@ fn tools() -> (Tools, Place) {
     let place = Place(std::env::temp_dir().join(format!("omni-tools-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&place.0).unwrap();
     let store = Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![]));
-    (Tools::new(place.0.join("tools"), store), place)
+    (Tools::new(place.0.join("tools"), store, Default::default()), place)
 }
 
 /// An older server: it knows only `initialize`.
@@ -79,7 +79,7 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     tokio::spawn(async move { axum::serve(small, Router::new().route("/mcp", post(answer))).await });
     let (_, place) = tools();
     let store = Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![]));
-    let tools = Arc::new(Tools::new(place.0.join("tools"), store.clone()));
+    let tools = Arc::new(Tools::new(place.0.join("tools"), store.clone(), Default::default()));
     let id = tools.add(from_text(&address).unwrap()).unwrap().remove(0);
     let give = |given: Value| store.update(|c| {
         c.apps = vec![AppEntry { id: "friend".into(), name: "Friend".into(), enabled: true, key_sha256: sha256_hex("omni-k"), tools: serde_json::from_value(given.clone()).unwrap(), ..Default::default() }];

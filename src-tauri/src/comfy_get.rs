@@ -9,6 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::comfy_recipes::{id_of, Files};
+use crate::downloads::{History, What, STOPPED};
 use crate::engine::{self, Package};
 use crate::machine::{self, Machine};
 
@@ -92,7 +93,7 @@ pub fn offers(seen: Option<&Files>, models: Option<&Path>, machine: &Machine) ->
 }
 
 #[derive(Default)]
-struct Job {
+pub(crate) struct Job {
     done: Arc<AtomicU64>,
     size: u64,
     cancel: Arc<AtomicBool>,
@@ -108,7 +109,7 @@ pub struct JobView {
 }
 
 #[derive(Default)]
-pub struct Downloads(Mutex<BTreeMap<String, Job>>);
+pub struct Downloads(pub(crate) Mutex<BTreeMap<String, Job>>, pub History);
 
 impl Downloads {
     pub fn view(&self) -> Vec<JobView> {
@@ -150,10 +151,18 @@ impl Downloads {
             jobs.insert(pack.id.clone(), new);
             shared
         };
-        let result = fetch(&files, models, &cancel, &done).await;
+        let folder = files.first().map_or(models.to_path_buf(), |f| models.join(&f.folder));
+        let from = files.first().map_or("", |f| f.url.as_str());
+        let get = self.1.begin(What { name: pack.name.clone(), kind: "model", from, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
+        let seen = |n| {
+            done.store(n, Ordering::Relaxed);
+            get.seen(n);
+        };
+        let result = fetch(&files, models, &cancel, seen).await;
+        get.end(&result);
         let mut jobs = self.0.lock().unwrap();
         match &result {
-            Err(problem) if problem != "Stopped." => {
+            Err(problem) if problem != STOPPED => {
                 if let Some(job) = jobs.get_mut(&pack.id) {
                     job.problem = Some(problem.clone());
                 }
@@ -169,7 +178,7 @@ fn part_of(models: &Path, file: &File) -> PathBuf {
     models.join(&file.folder).join(format!("{}.part", file.name))
 }
 
-async fn fetch(files: &[&File], models: &Path, cancel: &AtomicBool, done: &AtomicU64) -> Result<(), String> {
+async fn fetch(files: &[&File], models: &Path, cancel: &AtomicBool, seen: impl Fn(u64)) -> Result<(), String> {
     let client = engine::client();
     let mut before = 0;
     for file in files {
@@ -177,14 +186,14 @@ async fn fetch(files: &[&File], models: &Path, cancel: &AtomicBool, done: &Atomi
         let disk = |e: std::io::Error| format!("{} could not be saved: {e}", file.name);
         std::fs::create_dir_all(models.join(&file.folder)).map_err(disk)?;
         let package = Package { url: file.url.clone(), size: file.size, sha256: file.sha256.clone() };
-        engine::download(&client, &package, &part, cancel, |n| done.store(before + n, Ordering::Relaxed)).await?;
+        engine::download(&client, &package, &part, cancel, |n| seen(before + n)).await?;
         if whole.exists() {
             let _ = std::fs::remove_file(&part);
         } else {
             std::fs::rename(&part, &whole).map_err(disk)?;
         }
         before += file.size;
-        done.store(before, Ordering::Relaxed);
+        seen(before);
     }
     Ok(())
 }
@@ -245,6 +254,8 @@ mod tests {
         assert!(downloads.get(&pack, None, &models).await.is_err());
         assert!(!models.join("loras/b.safetensors").exists() && !models.join("loras/b.safetensors.part").exists());
         assert!(downloads.view()[0].problem.is_some());
+        let kept: Vec<_> = downloads.1.list().into_iter().map(|e| (e.state, e.done, e.size)).collect();
+        assert_eq!(kept, [("failed".to_string(), 7, 7), ("done".to_string(), 7, 7)]);
         downloads.cancel(&pack.id);
         assert!(downloads.view().is_empty());
         std::fs::remove_dir_all(models).unwrap();

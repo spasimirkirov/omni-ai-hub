@@ -10,6 +10,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::downloads::{Get, What};
 use crate::engine::{self, Package};
 use crate::helper::Helper;
 use crate::sound::Sound;
@@ -293,16 +294,29 @@ impl Speech {
             return Ok(folder);
         }
         let size = missing.iter().map(|(_, p)| p.size).sum();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let name = if one.id == "piper" { format!("Piper, voice {voice}") } else { one.helper.title().to_string() };
+        let kind = if matches!(one.id, "parakeet" | "whisper") { "hearing" } else { "voice" };
+        let get = one.helper.history().begin(What { name, kind, from: &missing[0].1.url, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
+        let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
+        get.end(&result);
+        result.map(|_| folder)
+    }
+
+    async fn fetch(&self, one: &One, folder: &Path, missing: &[(String, Package)], size: u64, cancel: &AtomicBool, get: &Get) -> Result<(), String> {
         let mut before = 0;
-        for (name, package) in &missing {
+        for (name, package) in missing {
             let part = folder.join(format!("{name}.part"));
-            std::fs::create_dir_all(part.parent().unwrap_or(&folder)).map_err(|e| e.to_string())?;
-            let seen = |got: u64| *one.progress.lock().unwrap() = Progress { note: "Downloading the model".into(), done: before + got, size };
-            engine::download(&self.client, package, &part, &AtomicBool::new(false), seen).await?;
+            std::fs::create_dir_all(part.parent().unwrap_or(folder)).map_err(|e| e.to_string())?;
+            let seen = |got: u64| {
+                *one.progress.lock().unwrap() = Progress { note: "Downloading the model".into(), done: before + got, size };
+                get.seen(before + got);
+            };
+            engine::download(&self.client, package, &part, cancel, seen).await?;
             std::fs::rename(&part, folder.join(name)).map_err(|e| e.to_string())?;
             before += package.size;
         }
-        Ok(folder)
+        Ok(())
     }
 
     async fn ask(&self, engine: &str, voice: &str, what: Value) -> Result<Value, UpstreamError> {
@@ -467,7 +481,7 @@ mod tests {
     async fn real_supertonic_speaks_many_languages() {
         let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/speech/home");
         let store = Arc::new(Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
-        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone())), store, home.join("speech"));
+        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone(), Default::default())), store, home.join("speech"));
         let device = std::env::var("SPEECH_ON").unwrap_or_else(|_| "cpu".into());
         let began = std::time::Instant::now();
         speech.run_on("supertonic", &device).await.unwrap();
@@ -498,7 +512,7 @@ mod tests {
     async fn real_speech_is_made_and_understood() {
         let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/speech/home");
         let store = Arc::new(Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
-        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone())), store, home.join("speech"));
+        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone(), Default::default())), store, home.join("speech"));
         let device = std::env::var("SPEECH_ON").unwrap_or_else(|_| "cpu".into());
         let mut failures = 0;
         for engine in ENGINES {

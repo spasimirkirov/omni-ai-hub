@@ -15,6 +15,7 @@ mod config;
 mod connect;
 mod elevenlabs;
 mod doings;
+mod downloads;
 mod edge;
 mod engine;
 mod graphics;

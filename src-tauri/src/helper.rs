@@ -12,7 +12,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::sound::Parts;
-use crate::tools::{Process, Tools};
+use crate::tools::{First, Process, Tools};
 
 /// The first time Python and the libraries are downloaded.
 const FIRST: Duration = Duration::from_secs(20 * 60);
@@ -55,14 +55,23 @@ impl Helper {
         Ok(Talk { input, output: BufReader::new(output).lines(), _process: process })
     }
 
+    fn first(&self, args: &[&str]) -> Option<First> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        self.tools.first(self.name, self.title, "voice", &args)
+    }
+
     /// One at a time; `args` start it when it does not run. While it answers it is out of its place:
     /// a request that is given up ends it, so that nobody hears the answer to another one.
     pub async fn ask(&self, args: &[&str], what: &Value) -> Result<Value, String> {
         let title = self.title;
         let mut place = self.talk.lock().await;
+        let mut first = None;
         let (mut talk, wait) = match place.take() {
             Some(talk) => (talk, LATER),
-            None => (self.start(args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST),
+            None => {
+                first = self.first(args);
+                (self.start(args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST)
+            }
         };
         let said = tokio::time::timeout(wait, async {
             talk.say(&what.to_string()).await?;
@@ -70,6 +79,9 @@ impl Helper {
         });
         let said = said.await.map_err(|_| format!("{title} did not answer in time."))?;
         let said = said.ok_or_else(|| format!("{title} ended.\n{}", self.tools.log_end(self.name)))?;
+        if let Some(first) = first.take() {
+            self.tools.ran(first, &Ok(()));
+        }
         *place = Some(talk);
         *self.asked.lock().unwrap() = Instant::now();
         let answer: Value = serde_json::from_str(&said).map_err(|_| format!("{title} said something else."))?;
@@ -96,9 +108,13 @@ impl Helper {
         let title = self.title;
         let mut place = self.talk.lock().await;
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut first = None;
         let (mut talk, mut wait) = match place.take() {
             Some(talk) => (talk, LATER),
-            None => (self.start(&args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST),
+            None => {
+                first = self.first(&args);
+                (self.start(&args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST)
+            }
         };
         let mut next = what.to_string();
         loop {
@@ -108,6 +124,9 @@ impl Helper {
             });
             let said = said.await.map_err(|_| format!("{title} did not answer in time."))?;
             let said = said.ok_or_else(|| format!("{title} ended.\n{}", self.tools.log_end(self.name)))?;
+            if let Some(first) = first.take() {
+                self.tools.ran(first, &Ok(()));
+            }
             let said: Value = serde_json::from_str(&said).map_err(|_| format!("{title} said something else."))?;
             if let Some(part) = said["part"].as_str() {
                 let part = base64::engine::general_purpose::STANDARD.decode(part).map_err(|_| format!("{title} said something else."))?;
@@ -129,6 +148,10 @@ impl Helper {
         if self.asked.lock().unwrap().elapsed() > Duration::from_secs(minutes * 60) {
             self.end();
         }
+    }
+
+    pub fn history(&self) -> &crate::downloads::History {
+        &self.tools.history
     }
 
     pub fn title(&self) -> &'static str {
