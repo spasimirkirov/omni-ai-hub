@@ -181,7 +181,7 @@ export default function Connections({ program }: { program: string | null }) {
   };
   const keyed = all.apps.filter((a) => !a.program);
   return (
-    <Screen title="Connections" about="The programs that use your models.">
+    <Screen title="Connections" about="The programs that use your models." side={<Link url="https://github.com/spasimirkirov/omni-ai-hub/blob/main/docs/connect.md">For developers: connect your own program</Link>}>
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Sections label="Parts of Connections" parts={[
         { id: 'self', title: 'Programs that connect by themselves', icon: Link2, about: 'They find the Hub and ask. You press Allow, and nothing is copied.', body: <Programs onOpen={setOpen} onError={setError} /> },

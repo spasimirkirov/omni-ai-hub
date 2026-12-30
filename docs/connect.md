@@ -1,10 +1,33 @@
-# Connecting a program with one click
+# Using Omni AI Hub from your program
 
-For developers. Any program can work with Omni AI Hub like with every OpenAI-compatible server: an
-address and a key the user copies. This page is the shorter way: the user presses **Connect** in your
-program, Omni AI Hub asks "Connect Your Program?", and after **Allow** your program gets its own key.
+For developers: everything a program needs, on one page. The Hub is a server on the user's computer (`127.0.0.1`) that speaks
+the API of OpenAI. Your program asks for "a chat model" or "a voice", and the one the user has chosen answers, local or online.
+Your program needs no keys of providers and no list of models.
 
-Everything happens on the user's computer, over `127.0.0.1`.
+**Two ways to get a key**
+
+- **With one click** (parts 1 to 3): the user presses **Connect** in your program, the Hub asks "Connect Your Program?", and
+  after **Allow** your program gets a key of its own.
+- **By hand**, for scripts and programs that only have a field for an address and a key: in the Hub, **Connections**, make a key
+  and copy it. The address is `http://127.0.0.1:16664/v1`. The Hub cannot tell which program uses such a key, so choices and
+  settings of its own ([part 5](#choose-for-your-own-program-open-the-hub)) and requests for more (part 6) are not for it.
+
+**What is where**
+
+| You want | Request | Part |
+|---|---|---|
+| to be connected | `hub.json`, `POST /connect` | [1 to 3](#1-find-omni-ai-hub) |
+| to know what can be used now | `GET /v1/hub`, `GET /v1/models` | [4](#4-use-it), [5](#5-see-what-the-hub-gives-you) |
+| your own model, voice and settings | `PUT /v1/hub/abilities/{id}` | [5](#choose-for-your-own-program-open-the-hub) |
+| something that is not installed yet | `POST /v1/hub/requests` | [6](#6-ask-for-what-is-missing) |
+| web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
+| to speak and to hear | `POST /v1/audio/speech`, `/v1/audio/transcriptions` | [8](#8-voices-and-hearing-from-the-hub) |
+| chat, and questions about pictures | `POST /v1/chat/completions` | [9](#9-chat-and-vision) |
+| to make and change pictures | `POST /v1/images/generations`, `/v1/images/edits` | [10](#10-pictures) |
+| to make videos | `POST /v1/videos` | [11](#11-videos) |
+| quick decisions, search by meaning | `POST /v1/decisions`, `/v1/embeddings`, `/v1/rerank` | [12](#12-decisions-embeddings-reranking) |
+| what an error means | | [13](#13-errors-and-limits) |
+| code to copy | | [14](#14-a-whole-example) |
 
 **No program needs the Hub.** It is one provider your program can offer beside its own. Keep what your program has, let the user
 choose "Omni AI Hub" for each thing by itself (the chat, the voice, the hearing), and work on without it when it is not there.
@@ -243,6 +266,238 @@ Hub could not tell.
 
 Your own engine means one on this computer, or one the user has chosen for this. Never hold your program back for the Hub, and never
 start or open it without a press of a button.
+
+## 9. Chat and vision
+
+`POST /v1/chat/completions` takes and answers what OpenAI's does: `messages`, `stream`, `tools`, `temperature`, `response_format`
+and the rest go on to the model as you send them. What a model does not know, its provider ignores or refuses.
+
+```http
+POST /v1/chat/completions
+{ "model": "chat", "stream": true, "messages": [{ "role": "user", "content": "Hello!" }] }
+```
+
+**`model`, everywhere**
+
+| You send | Who answers |
+|---|---|
+| nothing, or a word: `chat`, `vision`, `image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video` | what your program has chosen for it, else what the user has. If it fails, its backups |
+| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another |
+| a name the user made up, such as `fast` | the models the user put behind it |
+
+- The answer's header `x-omni-model` says which model it was, `x-omni-attempts` how many were asked.
+- **A stream** is `data: {…}` lines that end with `data: [DONE]`. Without that last line the answer was cut: say so. To stop it, close
+  the connection. For the tokens used send `"stream_options": { "include_usage": true }`.
+- **A model that thinks** sends its thoughts first, in `reasoning` (some providers: `reasoning_content`) beside an empty `content`. Show
+  that it is thinking. A small one sometimes stops there: an empty answer is possible, so offer to ask again.
+- **Pictures:** put them in the message, and the model for vision answers by itself, also when you ask for `chat`. Send the picture
+  itself, not a link: a model on this computer cannot open one.
+
+```json
+{ "messages": [{ "role": "user", "content": [
+  { "type": "text", "text": "What is in this picture?" },
+  { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/4AAQ…" } }] }] }
+```
+
+- The Hub remembers no conversation: send the earlier messages each time.
+- `POST /generate` is for one question: `{ "prompt": "…", "system": "…" }` gives `{ "text": "…", "model": "…" }`.
+- `POST /v1/responses` (Codex) and `/v1/messages` (Claude Code) work only with providers that speak them; others answer
+  `400 unsupported_format`. For your own program use chat completions.
+
+## 10. Pictures
+
+```http
+POST /v1/images/generations
+{ "model": "image", "prompt": "A lighthouse in the fog, oil painting", "size": "1024x1024", "n": 1 }
+```
+
+The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, never a link, whatever the provider sends.
+
+- `n` is 1 to 10. For ComfyUI also `negative_prompt`, `seed`, `steps`, `cfg`; for providers that speak OpenAI's words `quality`,
+  `style`, `background`, `output_format`. What does not fit the model in use is left out.
+- **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
+  `"images": ["data:image/png;base64,…"]`. No links and no `mask`: say in words what to change. It needs a model that can do it.
+- On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
+
+## 11. Videos
+
+They take minutes, so you start one and ask for it:
+
+```http
+POST /v1/videos                 { "prompt": "The fox runs into the forest", "seconds": 3 }
+GET  /v1/videos/vid_…           "status", every few seconds
+GET  /v1/videos/vid_…/content   the file, when it is "completed"
+POST /v1/videos/vid_…/cancel    only one that is made on this computer
+```
+
+`status` is `queued`, `pending` or `in_progress`, then `completed`, `failed` (see `error`) or `expired`. Treat a word you do not know as
+"not ready yet". What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
+
+## 12. Decisions, embeddings, reranking
+
+**A decision model** writes no text. It gets a situation and questions, and gives each allowed answer a probability, in a fraction
+of a second. Good for "which mood", "is a tool needed", "is this worth remembering":
+
+```http
+POST /v1/decisions
+{ "state": "The user wrote: I missed you!",
+  "questions": {
+    "mood": { "type": "choice", "instructions": "How does the character feel?", "criteria": { "happy": "Glad, warm", "sad": "Hurt, lonely" } },
+    "remember": { "type": "noul", "instructions": "Is this worth remembering?" } } }
+```
+
+```json
+{ "answers": { "mood": { "type": "choice", "choice": "sad", "probabilities": { "happy": 0.13, "sad": 0.87 }, "confidence": 0.73 },
+               "remember": { "type": "noul", "noul": 0.83 } } }
+```
+
+`noul` is a yes-or-no question: the number is how sure the yes is. Other types: [recommendations](recommendations.md#decisions).
+
+**Embeddings:** `POST /v1/embeddings` with `{ "input": ["one text", "another"] }`, as OpenAI's. Keep the name from `x-omni-model` with what you store:
+numbers of two models cannot be compared, and the user may change the model. Name the model to be sure.
+
+**Reranking:** `POST /v1/rerank` with `{ "query": "…", "documents": ["…", "…"], "top_n": 3 }`.
+
+These two have no model until the user chooses one: look at `usable` in `GET /v1/hub`.
+
+**Short addresses**, the same requests with the same key: `/chat`, `/vision`, `/decision`, `/image`, `/tts`, `/stt`, `/generate`.
+
+## 13. Errors and limits
+
+Every error is `{ "error": { "message": "…", "type": "…", "code": "…" } }`. `message` is written for people: show it. Decide by the
+status and `code`. (`/v1/messages` answers in Anthropic's shape.)
+
+| Status | `code` | What to do |
+|---|---|---|
+| 400 | `invalid_…`, `unknown_…`, `unsupported_…` | the request is wrong, or this model cannot do it: do not repeat it |
+| 401 | `invalid_api_key`, and the message speaks of Omni AI Hub, Connections | your key is no longer valid: forget it, show Connect |
+| 401 | `missing_api_key`, or `invalid_api_key` that names a provider | the provider's key, not yours: keep yours, offer to open the Hub |
+| 402 | `monthly_limit` | the limit the user gave your program |
+| 402 | `insufficient_quota` | the user's account at the provider is empty |
+| 403 | `app_disabled`, `not_allowed` | the user turned your program off, or does not give it this. Keep the key |
+| 403 | `origin_forbidden` | you ask from a web page: ask from the main process |
+| 404 | `model_not_found`, `provider_not_found` | nothing is chosen for this, or the model is gone: offer to open the Hub |
+| 413 | `too_large` | a recording over 25 MB |
+| 429 | `rate_limited`, `too_many_requests` | wait, then try again |
+| 502, 503, 504 | `upstream_…`, `comfyui_not_running`, `local_…` | the provider or program behind the Hub does not answer. Try again later |
+| no connection | | the Hub is closed: [part 1](#1-find-omni-ai-hub) |
+
+To tell the two kinds of 401 apart without reading the message, ask `GET /v1/models`: it answers `401` only when your own key is wrong.
+
+**Backups are the Hub's work.** When the user has set some, they were already asked before you get the error. A picture, a voice or a
+video that may have been made is not asked for a second time, because it may have been paid for: do the same.
+
+| Limit | |
+|---|---|
+| One request | 40 MB, with the pictures in it |
+| One recording | 25 MB |
+| A chat answer that is not a stream | five minutes. Long ones: use `stream` |
+
+## 14. A whole example
+
+Node 22, no packages. It finds the Hub, connects once, and prints an answer as it is written. In your own program keep the key
+in the key store of the system; here it is only shown how it is got.
+
+```js
+import { readFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function hubFile() {
+  const folder = process.platform === 'win32' ? join(process.env.APPDATA, 'OmniAIHub')
+    : process.platform === 'darwin' ? join(homedir(), 'Library/Application Support/OmniAIHub')
+    : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'omni-ai-hub');
+  return JSON.parse(await readFile(join(folder, 'hub.json'), 'utf8').catch(() => '{}'));
+}
+
+/** The address of the running Hub, or null. */
+async function findHub() {
+  const { port = 16664 } = await hubFile();
+  const root = `http://127.0.0.1:${port}`;
+  const about = await fetch(`${root}/connect`, { signal: AbortSignal.timeout(1000) }).then((r) => r.json()).catch(() => null);
+  return about?.app === 'Omni AI Hub' && about.connect === 1 ? root : null;
+}
+
+/** After the user has pressed your button. */
+async function startHub() {
+  const { exe } = await hubFile();
+  if (!exe) return null;
+  const child = spawn(exe, ['--hidden'], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  for (let i = 0; i < 40; i++) {
+    const root = await findHub();
+    if (root) return root;
+    await wait(500);
+  }
+  return null;
+}
+
+/** Asks the user once. Gives the key; keep it in the key store of the system. */
+async function connect(root) {
+  const asked = await fetch(`${root}/connect`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'your-program', name: 'Your Program' }),
+  }).then((r) => r.json());
+  if (asked.error) throw new Error(asked.error.message);
+  for (;;) {
+    const answer = await fetch(`${root}/connect/${asked.request}`).then((r) => r.json());
+    if (answer.status === 'allowed') return answer.api_key;
+    if (answer.status !== 'waiting') throw new Error(`Not connected: ${answer.status ?? answer.error?.message}`);
+    await wait(1000);
+  }
+}
+
+async function chat(root, key, messages, onText) {
+  const answer = await fetch(`${root}/v1/chat/completions`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: 'chat', stream: true, messages }),
+  });
+  if (!answer.ok) throw new Error((await answer.json()).error.message);
+  let rest = '', whole = false;
+  for await (const part of answer.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + part).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') whole = true;
+      else onText(JSON.parse(data).choices?.[0]?.delta?.content ?? '');
+    }
+  }
+  if (!whole) throw new Error('The answer was cut.');
+}
+
+const root = (await findHub()) ?? (await startHub());
+if (!root) throw new Error('Omni AI Hub is not installed.');
+const key = process.env.OMNI_KEY || (await connect(root));
+await chat(root, key, [{ role: 'user', content: 'Say hello in one short sentence.' }], (text) => process.stdout.write(text));
+```
+
+With a library of OpenAI only the address and the key change. Python:
+
+```python
+from openai import OpenAI
+
+hub = OpenAI(base_url="http://127.0.0.1:16664/v1", api_key="omni-…")
+answer = hub.chat.completions.create(model="chat", messages=[{"role": "user", "content": "Hello!"}])
+print(answer.choices[0].message.content)
+
+with hub.audio.speech.with_streaming_response.create(model="tts", voice="auto", input="Hello!") as sound:
+    sound.stream_to_file("hello.mp3")
+```
+
+**Before you ship**
+
+- [ ] Your program works without the Hub, and when the Hub is closed in the middle of something.
+- [ ] Connect, start and "ask for what is missing" happen only after a press of a button.
+- [ ] The key is in the key store of the system, and after a `401` for it Connect is shown again.
+- [ ] The port is read from `hub.json` at every start.
+- [ ] You ask for `chat`, `tts`, `stt`… and not for a model by name, unless the user picked one in your program.
+- [ ] `error.message` is shown to the user.
 
 ## Rules
 

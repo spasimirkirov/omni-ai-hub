@@ -53,7 +53,7 @@ leaves it running in the tray.
 - **Your own names:** put one or several models behind a name such as `fast`. When the first model
   fails the next one answers, or the requests are spread between them.
 - **Programs connect with one click:** they find the app, you press Allow, nothing is copied.
-  [For developers](docs/connect.md)
+  [For developers: everything a program needs](docs/connect.md)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
@@ -74,6 +74,8 @@ The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).
 
 ## The API
+
+The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs/connect.md)**.
 
 | Endpoint | |
 |---|---|
