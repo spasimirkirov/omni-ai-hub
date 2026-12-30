@@ -1,4 +1,4 @@
-# Tools for the chat
+# Shared tools
 
 With tools a model can do more than talk: search the web, work in Blender, read your mail. They speak
 [MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
@@ -9,6 +9,18 @@ With tools a model can do more than talk: search the web, work in Blender, read 
    changes after you allowed it, you are asked again.
 
 Python and Node are not needed: the Hub downloads its own copies the first time (16 and 41 MB on Windows), into its own folder.
+
+## For your other programs
+
+These are the tools every program can share: installed once, here. What belongs to one program, such as its own memory, stays
+in that program.
+
+- **Connections**, the program, **Shared tools**: turn on what it may use. At first it may use none.
+- You are asked before a program uses one: **Allow once**, **Always allow this one** or **No**. What you allowed in the
+  Playground does not count for programs.
+- A program can ask for a tool or a provider that is missing. Nothing is installed before you say yes in the window.
+
+For developers: [Connecting a program](connect.md), parts 5 to 7.
 
 ## Ready to install
 

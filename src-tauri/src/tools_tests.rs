@@ -70,6 +70,93 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
 }
 
 #[tokio::test]
+async fn a_program_uses_only_the_tools_it_was_given() {
+    use crate::config::{sha256_hex, AppEntry};
+    use crate::tool_door::Word;
+    let listen = || async { tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap() };
+    let small = listen().await;
+    let address = format!("http://{}/mcp", small.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(small, Router::new().route("/mcp", post(answer))).await });
+    let (_, place) = tools();
+    let store = Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![]));
+    let tools = Arc::new(Tools::new(place.0.join("tools"), store.clone()));
+    let id = tools.add(from_text(&address).unwrap()).unwrap().remove(0);
+    let give = |given: Value| store.update(|c| {
+        c.apps = vec![AppEntry { id: "friend".into(), name: "Friend".into(), enabled: true, key_sha256: sha256_hex("omni-k"), tools: serde_json::from_value(given.clone()).unwrap(), ..Default::default() }];
+        Ok(())
+    }).unwrap();
+    give(json!({}));
+    let state = crate::server::AppState::new(store.clone(), None, "t".repeat(40), false).unwrap();
+    let _ = state.tools.set(tools.clone());
+    let gate = listen().await;
+    let door = format!("http://{}/mcp", gate.local_addr().unwrap());
+    let router = crate::server::router(state.clone());
+    tokio::spawn(async move { axum::serve(gate, router).await });
+    let ask = |method: &'static str, params: Value| {
+        let made = reqwest::Client::new().post(&door).bearer_auth("omni-k").header("accept", "application/json, text/event-stream").json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}));
+        async move { made.send().await.unwrap().json::<Value>().await.unwrap()["result"].clone() }
+    };
+    let add = format!("{id}__add");
+    let call = || ask("tools/call", json!({"name": add, "arguments": {"n": 2}}));
+    let hello = ask("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "f", "version": "1"}})).await;
+    assert_eq!(hello["serverInfo"]["name"], "omni-ai-hub");
+    // Nothing at first, and a wrong key opens nothing.
+    assert_eq!(ask("tools/list", json!({})).await["tools"], json!([]));
+    assert_eq!(call().await["isError"], true);
+    assert!(state.wishes.waiting().is_empty(), "nobody is asked about a tool that was not given");
+    assert_eq!(reqwest::Client::new().post(&door).bearer_auth("no").send().await.unwrap().status(), 401);
+    // Given: it is seen, and each use is asked for, also when the Playground may use it without asking.
+    give(json!({&id: {}}));
+    assert_eq!(ask("tools/list", json!({})).await["tools"][0]["name"], add);
+    tools.set(&id, "add", true, true).unwrap();
+    let (state, call) = (&state, &call);
+    let with = |word: Word| async move {
+        let (said, wish) = tokio::join!(call(), async {
+            loop {
+                if let Some(wish) = state.wishes.waiting().pop() {
+                    state.wishes.answer(wish.id, word).unwrap();
+                    return wish;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        assert_eq!((wish.app.as_str(), wish.tool.as_str()), ("Friend", "add"));
+        said
+    };
+    assert_eq!(with(Word::No).await["isError"], true);
+    let said = with(Word::Once).await;
+    assert_eq!((&said["content"][0]["text"], &said["content"][1]["mimeType"]), (&json!("got 2"), &json!("image/png")));
+    with(Word::Always).await;
+    assert_eq!(call().await["content"][0]["text"], "got 2", "always means no more questions");
+    // The list says what is true: given and working, and what could be installed.
+    let web = |method: reqwest::Method, path: &str| reqwest::Client::new().request(method, door.replace("/mcp", path)).bearer_auth("omni-k");
+    let hub: Value = web(reqwest::Method::GET, "/v1/hub?check=true").send().await.unwrap().json().await.unwrap();
+    let tool = |id: &str| hub["tools"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    assert_eq!((&tool(&id)["usable"], &tool(&id)["status"], &tool(&id)["tools"][0]["asks_user"]), (&json!(true), &json!("ready"), &json!(false)));
+    assert_eq!((&tool("web-search")["usable"], &tool("web-search")["status"]), (&json!(false), &json!("not_installed")));
+    let tts = hub["abilities"].as_array().unwrap().iter().find(|a| a["id"] == "tts").unwrap();
+    assert_eq!((&tts["usable"], &tts["allowed"]), (&json!(false), &json!(true)));
+    assert!(hub["providers"].as_array().unwrap().iter().any(|p| p["id"] == "kokoro" && p["added"] == false && p["needs_key"] == false));
+    // It asks for what is missing. Nothing happens before the user answers.
+    let want = |body: Value| { let made = web(reqwest::Method::POST, "/v1/hub/requests").json(&body); async move { made.send().await.unwrap().json::<Value>().await.unwrap() } };
+    assert_eq!(want(json!({"tool": id})).await["status"], "done");
+    assert_eq!(want(json!({"tool": "rm -rf"})).await["error"]["code"], "unknown_tool");
+    let asked = want(json!({"provider": "kokoro"})).await;
+    assert_eq!((asked["status"].as_str(), want(json!({"provider": "kokoro"})).await["request"] == asked["request"]), (Some("waiting"), true));
+    let look = || async { web(reqwest::Method::GET, &format!("/v1/hub/requests/{}", asked["request"].as_str().unwrap())).send().await.unwrap().json::<Value>().await.unwrap()["status"].clone() };
+    assert_eq!(look().await, "waiting");
+    assert!(store.config().providers.is_empty());
+    state.wants.answer(state.wants.list()[0].id, false).unwrap();
+    assert_eq!(look().await, "denied");
+    // A tool that looks different now is asked for again.
+    give(json!({&id: {"add": "another"}}));
+    with(Word::Once).await;
+    // Removed: what was given goes with it.
+    tools.remove(&id).await.unwrap();
+    assert!(store.config().apps[0].tools.is_empty());
+}
+
+#[tokio::test]
 async fn it_is_installed_once_without_questions_and_set_up_later() {
     let (tools, _place) = tools();
     let gmail = ready().iter().find(|o| o.id == "gmail").unwrap();

@@ -9,12 +9,15 @@ import type { AppEntry, Program, Service } from '../types.ts';
 import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toggle } from '../ui.tsx';
 
 function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
-  const { all, reload } = useHub();
+  const { all, reload, go } = useHub();
   const [name, setName] = useState(app.name);
   const [services, setServices] = useState<Service[] | undefined>(app.services);
   const [models, setModels] = useState<string[] | undefined>(app.models);
   const [limit, setLimit] = useState(app.monthly_limit === undefined ? '' : String(app.monthly_limit / 1e6));
   const [uses, setUses] = useState(app.uses ?? {});
+  const [tools, setTools] = useState(app.tools ?? {});
+  const [servers, setServers] = useState<{ id: string; name: string; on: boolean }[]>([]);
+  useEffect(() => { void api.toolsView().then((v) => setServers(v.servers), () => {}); }, []);
   const [search, setSearch] = useState('');
   const [dialog, setDialog] = useState<'delete' | 'key' | null>(null);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
@@ -23,7 +26,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const save = async () => {
     try {
       await api.saveApp({
-        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }), ...(Object.keys(uses).length && { uses }),
+        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }), ...(Object.keys(uses).length && { uses }), tools,
         ...(limitValue !== undefined && { monthly_limit: limitValue }),
       });
       await reload();
@@ -62,6 +65,24 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
           </div>
           {!models.length && <p className="mt-2 text-warn">! Nothing is chosen, so it can use no model.</p>}
         </> : <p className="text-muted">It may use every model that is on, also ones you add later.</p>}
+      </Card>
+      <Card title="Shared tools" side={<Button onClick={() => go('tools')}>Open Tools</Button>}>
+        <p className="mb-2 text-muted">What {app.name} may use besides the models. You are asked before it uses one.</p>
+        {!servers.length && <p className="text-muted">No tools are installed yet.</p>}
+        <div className="divide-y divide-line">
+          {servers.map((s) => {
+            const free = Object.keys(tools[s.id] ?? {});
+            return (
+              <div key={s.id} className="flex items-center gap-3 py-2.5">
+                <Mark name={s.name} />
+                <span className="min-w-0 flex-1"><b>{s.name}</b>{!s.on && <span className="ml-2 text-[13px] text-warn">turned off in Tools</span>}
+                  {free.length > 0 && <span className="block text-[13px] text-muted">Without asking: {free.map((t) => t.replaceAll('_', ' ')).join(', ')}</span>}</span>
+                {free.length > 0 && <Button look="quiet" onClick={() => setTools({ ...tools, [s.id]: {} })}>Ask again</Button>}
+                <Toggle label={`${s.name} for ${app.name}`} on={!!tools[s.id]} onChange={(on) => setTools(({ [s.id]: _, ...rest }) => (on ? { ...rest, [s.id]: {} } : rest))} />
+              </div>
+            );
+          })}
+        </div>
       </Card>
       <Card>
         <details open={Object.keys(uses).length > 0}>

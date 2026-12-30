@@ -122,6 +122,10 @@ struct Everything {
     unknown: Vec<Unknown>,
     /// Programs that wait for an answer.
     asking: Vec<Asking>,
+    /// Programs that want to use a tool.
+    wishes: Vec<crate::tool_door::Wish>,
+    /// What programs asked the Hub to install or turn on.
+    wants: Vec<crate::offering::Want>,
     troubles: Vec<Trouble>,
     autostart: bool,
     stays: bool,
@@ -381,6 +385,11 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         config_path: hub.store.path().display().to_string(),
         unknown: hub.state.unknown(),
         asking: hub.state.requests.waiting(),
+        wishes: hub.state.wishes.waiting(),
+        wants: {
+            crate::offering::refresh(&hub.state);
+            hub.state.wants.list()
+        },
         troubles: hub.state.health.list(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         stays: hub.stays.load(Ordering::Relaxed),
@@ -896,6 +905,66 @@ fn new_key(hub: State<'_, Hub>, id: String) -> Answer<String> {
     hub.renew_key(&id)
 }
 
+/// The user's answer to a program that wants to use a tool.
+#[tauri::command]
+fn answer_wish(hub: State<'_, Hub>, id: u64, word: crate::tool_door::Word) -> Answer<()> {
+    hub.state.wishes.answer(id, word)
+}
+
+/// Installs what a program asked for, turns it on and gives it to that program.
+async fn fulfil(hub: &Hub, want: &crate::offering::Want) -> Result<crate::offering::Stage, String> {
+    use crate::offering::{one_click, Kind, Stage};
+    if want.kind == Kind::Provider {
+        let preset = preset_for(&want.what).ok_or("Unknown provider")?;
+        if !one_click(preset) {
+            return Ok(Stage::NeedsUser);
+        }
+        if !hub.store.config().providers.iter().any(|p| p.preset == preset.id) {
+            add_known(hub, preset.id, String::new()).await?;
+        }
+        return Ok(Stage::Done);
+    }
+    let there = hub.store.config().tools.iter().find(|s| if want.installed { s.id == want.what } else { s.ready == want.what }).map(|s| s.id.clone());
+    let id = match there {
+        Some(id) => id,
+        None => hub.tools.install(tool_specs::ready().iter().find(|o| o.id == want.what).ok_or("This tool is not here any more")?)?,
+    };
+    hub.tools.switch(&id, true).await?;
+    hub.store.update(|config| {
+        let app = config.apps.iter_mut().find(|a| a.id == want.app).ok_or("This app was deleted")?;
+        app.tools.entry(id.clone()).or_default();
+        Ok(())
+    })?;
+    let Err(problem) = hub.tools.start(&id).await else { return Ok(Stage::Done) };
+    let state = serde_json::to_value(hub.tools.view()).unwrap_or_default();
+    let status = state["servers"].as_array().and_then(|l| l.iter().find(|s| s["id"] == id.as_str())).map(|s| s["status"]["state"].clone()).unwrap_or_default();
+    if status == "set_up" || status == "sign_in" { Ok(Stage::NeedsUser) } else { Err(problem) }
+}
+
+/// The user's answer to a program that wants something installed. The work goes on by itself.
+#[tauri::command]
+fn answer_want(app: AppHandle, hub: State<'_, Hub>, id: u64, allow: bool) -> Answer<()> {
+    let want = hub.state.wants.answer(id, allow).ok_or("The program stopped waiting")?;
+    if allow {
+        tauri::async_runtime::spawn(async move {
+            let hub = app.state::<Hub>();
+            let (stage, problem) = match fulfil(&hub, &want).await {
+                Ok(stage) => (stage, String::new()),
+                Err(problem) => (crate::offering::Stage::Failed, problem),
+            };
+            hub.state.wants.finish(want.id, stage, &problem);
+            let _ = app.emit("asking", ());
+        });
+    }
+    Ok(())
+}
+
+/// Closes the note about one.
+#[tauri::command]
+fn forget_want(hub: State<'_, Hub>, id: u64) {
+    hub.state.wants.forget(id);
+}
+
 /// The user's answer to a program that asked to connect.
 #[tauri::command(async)]
 fn answer_program(hub: State<'_, Hub>, id: u64, allow: bool) -> Answer<()> {
@@ -1215,6 +1284,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
     let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
+    let _ = state.tools.set(tools.clone());
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
@@ -1293,7 +1363,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             context_size,
             address_look, address_get,
             speech_view, speech_run_on, speech_language, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
-            tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
+            answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

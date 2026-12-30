@@ -86,6 +86,11 @@ pub struct AppState {
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
     pub requests: connect::Requests,
+    /// The shared tools, and the programs that wait for a yes to use one. Not under Pal Engine.
+    pub tools: OnceLock<Arc<crate::tools::Tools>>,
+    pub wishes: crate::tool_door::Wishes,
+    /// What programs asked the Hub to install or turn on.
+    pub wants: crate::offering::Wants,
     cache: Mutex<HashMap<String, CachedModels>>,
 }
 
@@ -110,6 +115,9 @@ impl AppState {
             films: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),
+            tools: OnceLock::new(),
+            wishes: Default::default(),
+            wants: Default::default(),
             cache: Mutex::default(),
         }))
     }
@@ -146,6 +154,9 @@ pub struct Caller {
 }
 
 impl Caller {
+    pub fn app(&self) -> Option<&AppEntry> {
+        self.app.as_deref()
+    }
     pub fn allows_service(&self, service: &str) -> bool {
         self.app.as_ref().is_none_or(|a| a.allows_service(service))
     }
@@ -235,7 +246,8 @@ async fn guard(State(state): State<Shared>, mut request: Request, next: Next) ->
         Ok(caller) => caller,
         Err(error) => return error_answer(&error),
     };
-    if request.method() == Method::POST {
+    // Tools and questions cost nothing.
+    if request.method() == Method::POST && path != "/mcp" && !path.starts_with("/v1/hub") {
         if let Err(error) = within_limit(&state, &caller) {
             return error_answer(&error);
         }
@@ -408,7 +420,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes() };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))

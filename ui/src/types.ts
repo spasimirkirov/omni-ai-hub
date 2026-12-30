@@ -32,12 +32,21 @@ export interface AppEntry {
   uses?: Uses;
   /** Set when the program connected by itself. */
   program?: string;
+  /** The shared tools it may use: by server, those that need no question. */
+  tools?: Record<string, Record<string, string>>;
 }
 export interface Program { id: string; name: string; about: string; url: string; place: string; installed: boolean }
+/** Something a program asked the Hub to install or turn on. */
+export interface Want {
+  id: number; app_name: string; kind: 'tool' | 'provider'; what: string; name: string; about: string; warning: string; installed: boolean;
+  status: 'waiting' | 'working' | 'needs_user' | 'done' | 'failed' | 'denied'; problem: string;
+}
 export interface Everything {
   version: string; services: Service[]; providers: Provider[]; aliases: Alias[]; uses: Uses; apps: AppEntry[]; port: number;
   welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
   config_path: string; unknown: { model: string; app: string }[]; asking: { id: number; program: string; name: string }[];
+  wishes: { id: number; app: string; server: string; tool: string; input: string; changed: boolean }[];
+  wants: Want[];
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;
   update_prices: boolean; look_for_updates: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;
 }

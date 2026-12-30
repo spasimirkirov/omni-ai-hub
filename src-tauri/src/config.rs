@@ -375,6 +375,9 @@ pub struct AppEntry {
     /// The program that connected by itself (connect.rs), such as "pal-engine".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// The servers of shared tools it may use, each with its tools that need no question and how they looked then.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn yes() -> bool {

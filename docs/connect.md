@@ -82,6 +82,70 @@ your program may use:
   `app_disabled`: turned off for now, keep the key. `402` `monthly_limit`: the limit was reached. Show
   `error.message`, it is written for people.
 
+## 5. See what the Hub gives you
+
+`GET /v1/hub` is one list of everything: what your program can use now, and what could be added.
+`404` means an older Hub: update it.
+
+```json
+{
+  "object": "hub", "version": "0.9.0",
+  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "local": true, "problem": null }],
+  "tools": [
+    { "id": "web-search", "name": "Web search", "installed": true, "given": true, "status": "ready", "usable": true, "problem": "",
+      "tools": [{ "name": "web-search__web_search_exa", "title": "", "about": "…", "input": {}, "asks_user": true }] },
+    { "id": "browser", "name": "Browser", "installed": false, "given": false, "status": "not_installed", "usable": false }
+  ],
+  "providers": [{ "id": "kokoro", "name": "Kokoro", "services": ["tts"], "added": false, "where": "local", "needs_key": false }]
+}
+```
+
+- **`usable` is the answer to "can I use it now?"** Show or hide things in your program by it.
+- `abilities`: ask for `model` and the one the user has chosen answers. `problem` is the last error of that model,
+  until it works again.
+- `tools`: `status` is `ready`, `not_started` (it starts by itself with the first use), `starting`, `downloading`, `set_up` or
+  `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
+- `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
+  20 seconds: use it on your settings page, not at every start.
+- Which models there are: `GET /v1/models`. Which voices: `GET /v1/audio/voices`.
+
+## 6. Ask for what is missing
+
+```http
+POST /v1/hub/requests
+{ "tool": "browser" }        or        { "provider": "kokoro" }
+```
+
+with an `id` from the list. The window of the Hub asks the user, and after a yes the Hub installs it, turns it on and, for a
+tool, gives it to your program. A provider that needs a key opens its page: the user types the key there, never in your program.
+
+`202` answers `{ "request": "123", "status": "waiting" }`; `"status": "done"` without a request means you have it already.
+Then `GET /v1/hub/requests/123` every second or two:
+
+| `status` | |
+|---|---|
+| `waiting` | the user has not answered (five minutes at most) |
+| `working` | it is being downloaded or started |
+| `needs_user` | a key, a sign-in or a setting is left to do in the Hub |
+| `done` | ask `GET /v1/hub` again |
+| `failed` | see `problem` |
+| `denied`, `expired` | stop, and do not ask again by yourself |
+
+`DELETE` takes the question back. Ask only when the user presses a button.
+
+## 7. Use the shared tools
+
+They speak MCP (Streamable HTTP) at `http://127.0.0.1:<port>/mcp`, without `/v1`, with the same key. Every MCP library can use
+it: `tools/list` gives the tools your program was given, `tools/call` uses one. Without a library send JSON-RPC with
+`Accept: application/json, text/event-stream`; no session is needed.
+
+1. Put the tools of the Hub and your own in `tools` of the chat request.
+2. When the model calls one whose name came from the Hub, send it to `/mcp`; run your own yourself.
+3. Give the answer back to the model. A refusal or an error is an answer too (`isError`), written for the model.
+
+The Hub asks the user before a tool is used, unless they chose "Always allow this one" for your program: wait at least three
+minutes for an answer. Do not ask a second time yourself.
+
 ## Rules
 
 - **Keep the key in the key store of the system**, never in a plain file, a log or a web page.

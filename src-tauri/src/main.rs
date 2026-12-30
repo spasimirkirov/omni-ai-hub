@@ -23,6 +23,7 @@ mod made;
 mod media;
 mod pal;
 mod address;
+mod offering;
 mod presets;
 mod prices;
 mod programs;
@@ -34,6 +35,7 @@ mod signin;
 mod speech;
 mod store;
 mod tiktok;
+mod tool_door;
 mod tool_specs;
 mod tools;
 #[cfg(test)]

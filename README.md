@@ -65,7 +65,7 @@ leaves it running in the tray.
 - **Pictures and short videos with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
-- **Tools (MCP) for the chat:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
+- **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
   [how it works](docs/tools.md).
 - **A playground** for every kind of model, with two chat models side by side.
 
@@ -76,6 +76,8 @@ The full plan is in the
 
 | Endpoint | |
 |---|---|
+| `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added; `POST /v1/hub/requests` asks the user to add it |
+| `/mcp` | the [shared tools](docs/tools.md#for-your-other-programs) this program was given (MCP) |
 | `GET /v1/providers` | the providers this app key can use: local or not, what they can do, how many models |
 | `GET /v1/providers/{id}/models` | the models of one provider |
 | `GET /v1/models` | all the models this app key may use |

@@ -244,7 +244,7 @@ fn lifecycle() -> ClientLifecycleMode {
 }
 
 /// How a tool looks to a model. When this changes the user is asked again.
-fn mark(tool: &Tool) -> String {
+pub fn mark(tool: &Tool) -> String {
     sha256_hex(&json!([tool.name, tool.title, tool.description, tool.input_schema]).to_string())
 }
 
@@ -392,6 +392,8 @@ impl Tools {
         self.stop(id).await;
         self.store.update(|config| {
             config.tools.retain(|s| s.id != id);
+            // The next one with this name is another tool.
+            config.apps.iter_mut().for_each(|a| drop(a.tools.remove(id)));
             Ok(())
         })?;
         for name in &server.secrets {
@@ -717,13 +719,17 @@ impl Tools {
         }
     }
 
+    /// The tools of a server that are on, as it listed them last.
+    pub fn known(&self, id: &str) -> Vec<Tool> {
+        let off = self.server(id).map(|s| s.off).unwrap_or_default();
+        self.one(id).tools.lock().unwrap().iter().filter(|t| !off.iter().any(|o| *o == t.name)).cloned().collect()
+    }
+
     /// Uses a tool, if the user allows it.
     pub async fn call(&self, call: u32, id: &str, tool: &str, input: Value, allow: Allow) -> Result<Said, String> {
         self.start(id).await?;
         let server = self.server(id)?;
-        let one = self.one(id);
-        let found = one.tools.lock().unwrap().iter().find(|t| t.name == tool).cloned();
-        let Some(found) = found.filter(|_| !server.off.iter().any(|t| t == tool)) else { return Err(format!("{} has no tool {tool}", server.name)) };
+        let Some(found) = self.known(id).into_iter().find(|t| t.name == tool) else { return Err(format!("{} has no tool {tool}", server.name)) };
         let before = server.allowed.get(tool);
         let looks = mark(&found);
         match allow {
@@ -731,7 +737,21 @@ impl Tools {
             Allow::Always => self.set(id, tool, true, true)?,
             _ => {}
         }
-        let mut params = CallToolRequestParams::new(found.name.clone());
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        self.calls.lock().unwrap().insert(call, stop);
+        info!("Tool used: {id}, {tool}");
+        let said = tokio::select! {
+            said = self.run(id, tool, input) => said,
+            _ = stopped => Err("Stopped".into()),
+        };
+        self.calls.lock().unwrap().remove(&call);
+        said
+    }
+
+    /// Uses a tool the user has said yes to.
+    pub async fn run(&self, id: &str, tool: &str, input: Value) -> Result<Said, String> {
+        let one = self.one(id);
+        let mut params = CallToolRequestParams::new(tool.to_string());
         params.arguments = match input {
             Value::Object(map) => Some(map),
             Value::Null => None,
@@ -741,15 +761,7 @@ impl Tools {
             let live = one.live.lock().await;
             live.as_ref().ok_or("It is not running")?.client.peer().clone()
         };
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        self.calls.lock().unwrap().insert(call, stop);
-        info!("Tool used: {id}, {tool}");
-        let answer = tokio::select! {
-            answer = tokio::time::timeout(CALL, peer.call_tool(params)) => answer.map_err(|_| "It took too long".to_string()).and_then(|a| a.map_err(|e| short(&e.to_string()))),
-            _ = stopped => Err("Stopped".into()),
-        };
-        self.calls.lock().unwrap().remove(&call);
-        let answer = answer?;
+        let answer = tokio::time::timeout(CALL, peer.call_tool(params)).await.map_err(|_| "It took too long".to_string())?.map_err(|e| short(&e.to_string()))?;
         let mut said = Said { failed: answer.is_error == Some(true), ..Default::default() };
         let mut texts = Vec::new();
         for block in answer.content {
