@@ -203,6 +203,12 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
                     ("onnx/decoder_model_merged_int8.onnx", 439_936_716, "61481bd3be3a445d5a4b9070e8f8b2c6cc4fbbbbdc9f0e7ed048a132b8b84e0d"),
                     ("onnx/encoder_model_int8.onnx", 644_822_094, "e44c0d5cfcc6ad283011602a738fa28dfa1ad7f7540c9503205479072a9cc1ef"),
                 ]
+            } else if device == "cuda" {
+                // Hears the same as fp16, in half of the memory of the card.
+                &[
+                    ("onnx/decoder_model_merged_q4f16.onnx", 193_505_017, "45981cdd958a4c8e1447839850d2e6e27e30974ccbe31b4a1e5ebe9ad8965a5f"),
+                    ("onnx/encoder_model_q4f16.onnx", 369_974_078, "aafd3383f1aa372db0825a885730ebbbae7e34871ec0460428663c69641a63d0"),
+                ]
             } else {
                 &[
                     ("onnx/decoder_model_merged_fp16.onnx", 344_227_339, "fdf10afca73a0c7bf87286cfb96cf7028a9edbc9bb02512509a526f95b126c9d"),

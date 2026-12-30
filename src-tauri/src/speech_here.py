@@ -30,6 +30,15 @@ if device == "cuda":
     onnxruntime.preload_dlls()
 options = onnxruntime.SessionOptions()
 options.log_severity_level = 3
+if device == "cuda" and engine in ("kokoro", "whisper"):
+    # It takes memory of the card by doubling and keeps all of it: gigabytes for a small model. So it takes what it
+    # needs, and gives back what is left over after each run. The others make many small runs, which this would slow.
+    SETTINGS["arena_extend_strategy"] = "kSameAsRequested"
+    lean = onnxruntime.RunOptions()
+    lean.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+    run, run_bound = onnxruntime.InferenceSession.run, onnxruntime.InferenceSession.run_with_iobinding
+    onnxruntime.InferenceSession.run = lambda self, names, given, how=None: run(self, names, given, how or lean)
+    onnxruntime.InferenceSession.run_with_iobinding = lambda self, bound, how=None: run_bound(self, bound, how or lean)
 
 
 def session(path):
@@ -360,9 +369,9 @@ elif engine == "moss":
 else:
     import onnx_asr
 
-    size = "int8" if device == "cpu" else "fp16"
+    size = "int8" if device == "cpu" else "q4f16" if (engine, device) == ("whisper", "cuda") else "fp16"
     if device != "cpu":
-        session(f"{folder}/nemo128.onnx" if engine == "parakeet" else f"{folder}/onnx/decoder_model_merged_fp16.onnx")
+        session(f"{folder}/nemo128.onnx" if engine == "parakeet" else f"{folder}/onnx/decoder_model_merged_{size}.onnx")
     name = {"parakeet": "nemo-parakeet-tdt-0.6b-v3", "whisper": "onnx-community/whisper-large-v3-turbo"}[engine]
     model = onnx_asr.load_model(name, folder, quantization=size, providers=PROVIDERS, sess_options=options)
     RATE = 16000
