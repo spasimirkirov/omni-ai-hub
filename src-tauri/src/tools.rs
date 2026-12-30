@@ -269,6 +269,10 @@ impl Tools {
         Tools { dir, store, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
     }
 
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     fn server(&self, id: &str) -> Result<ToolServer, String> {
         self.store.config().tools.iter().find(|s| s.id == id).cloned().ok_or_else(|| "This tool is not here any more".into())
     }

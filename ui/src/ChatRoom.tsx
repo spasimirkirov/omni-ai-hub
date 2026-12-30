@@ -22,7 +22,7 @@ interface Chat { id: string; name: string; changed: number; model: string; pictu
 interface Asking { title: string; text: string; always?: boolean; answer: (yes: Yes) => void }
 type Yes = 'no' | 'once' | 'always';
 
-const LABELS: Record<string, string> = { picture_models: 'Looked at the models for pictures', download_picture_model: 'Download of a model', download_from_address: 'Download of a model', make_picture: 'A picture', make_video: 'A video', [FIND]: 'Looked for tools' };
+const LABELS: Record<string, string> = { picture_models: 'Looked at the models for pictures', download_picture_model: 'Download of a model', download_from_address: 'Download of a model', make_picture: 'A picture', change_picture: 'A change to a picture', make_video: 'A video', [FIND]: 'Looked for tools' };
 /** "blender__get_scene" as a person reads it. */
 const toolName = (call: string) => LABELS[call] ?? call.replace('__', ': ').replaceAll('_', ' ');
 let calls = 0;
@@ -277,6 +277,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
       attached: () => now.items.flatMap((i) => (i.role === 'user' && (i.images ?? i.unseen) ? [(i.images ?? i.unseen)!] : [])).at(-1) ?? [],
       last: async () => { const path = made().filter((p) => !isFilm(p)).at(-1); return path ? [dataUrl(await api.readMade(path))] : []; },
+      see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
     });
     try {
       const on = started.tools.filter((id) => servers.some((s) => s.id === id));
@@ -288,7 +289,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
         mine = readyTools((await api.toolsView()).servers, on);
       }
       const limit = (await api.contextSize(model).catch(() => null)) ?? UNKNOWN_SIZE;
-      const about = attached.length && !can('vision') ? ' The user attached a picture. You cannot see it, but make_picture can change it.' : '';
+      const about = attached.length && !can('vision') ? ' The user attached a picture. You cannot see it, but change_picture can change it.' : '';
       await turn({
         items: started.items, summary: started.summary, sizes: { limit, reserve: 4096 }, sees: can('vision'), use,
         tools: () => [...(started.pictures ? PICTURE_TOOLS : []), ...told(mine, known)],

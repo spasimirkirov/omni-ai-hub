@@ -13,6 +13,7 @@ mod connect;
 mod elevenlabs;
 mod edge;
 mod engine;
+mod graphics;
 mod helper;
 mod hub;
 mod lifecycle;

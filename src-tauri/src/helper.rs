@@ -73,6 +73,15 @@ impl Helper {
         }
     }
 
+    pub fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// It is in memory; also while it answers.
+    pub fn is_up(&self) -> bool {
+        self.talk.try_lock().map_or(true, |talk| talk.is_some())
+    }
+
     /// At once, unless it is answering.
     pub fn end(&self) {
         if let Ok(mut talk) = self.talk.try_lock() {

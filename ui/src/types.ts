@@ -100,3 +100,7 @@ export type Played =
   | { event: 'text'; text: string }
   | { event: 'data'; base64: string }
   | { event: 'end'; row: Row | null };
+
+/** A model that is in memory now. `held`: bytes, 0 when the program does not tell. */
+export interface Loaded { engine: string; id: string; name: string; program: string; about: string; held: number }
+export interface Status { card: { name: string; total: number; used: number } | null; loaded: Loaded[]; programs: { name: string; held: number }[]; rest: number }

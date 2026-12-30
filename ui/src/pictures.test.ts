@@ -12,7 +12,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
-    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], ...more,
+    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], see: async (paths) => paths.map((p) => `data:${p}`), ...more,
   };
   return { w, done };
 }
@@ -48,11 +48,37 @@ test('a picture is made here without asking, online only after a yes', async () 
   assert.deepEqual(here.done, [[{ model: 'comfyui/here-file', prompt: 'a fox', size: '1216x832' }, false]]);
   const online = world({ allow: async () => false });
   assert.equal((await usePictures('make_picture', { prompt: 'a fox', model: 'openai/gpt-image' }, online.w)).failed, true);
-  const change = world();
-  await usePictures('make_picture', { prompt: 'blue', change: 'last' }, change.w);
-  assert.deepEqual((change.done[0] as [{ images: unknown }, boolean])[0].images, [{ image_url: 'data:last' }]);
-  assert.match((await usePictures('make_picture', { prompt: 'blue', change: 'attached' }, world().w)).text, /not sent a picture/);
   assert.match((await usePictures('make_picture', { prompt: 'x', model: 'made-up' }, world().w)).text, /not ready/);
+});
+
+test('a change says only what changes, and the rest is kept', async () => {
+  const last = world();
+  await usePictures('change_picture', { change: 'Make the hair red.' }, last.w);
+  assert.deepEqual(last.done, [[{ model: 'comfyui/here-file', prompt: 'Make the hair red. Keep everything else exactly as it is in the picture.', images: [{ image_url: 'data:last' }] }, true]]);
+  const sent = world({ attached: () => ['data:sent'] });
+  await usePictures('change_picture', { change: 'a blue sky', picture: 'attached' }, sent.w);
+  assert.deepEqual((sent.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:sent' }]);
+  // It names the wrong one, but there is only one it can mean.
+  const other = world({ attached: () => ['data:sent'], last: async () => [] });
+  await usePictures('change_picture', { change: 'a blue sky' }, other.w);
+  assert.deepEqual((other.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:sent' }]);
+  assert.match((await usePictures('change_picture', { change: 'a blue sky' }, world({ last: async () => [] }).w)).text, /make_picture/);
+  assert.equal((await usePictures('change_picture', {}, world().w)).failed, true);
+});
+
+test('a new picture never fails because it names one to change', async () => {
+  const { w, done } = world({ last: async () => [] });
+  assert.deepEqual((await usePictures('make_picture', { prompt: 'a fox', change: 'last' }, w)).made, ['a.png']);
+  assert.equal((done[0] as [unknown, boolean])[1], false);
+});
+
+test('a model that sees looks at what was made, another one is told that it does not', async () => {
+  const sees = await usePictures('change_picture', { change: 'red hair' }, world().w);
+  assert.deepEqual([sees.look, sees.shown], [['data:a.png'], 1]);
+  assert.match(sees.text, /look/i);
+  const blind = await usePictures('make_picture', { prompt: 'a fox' }, world({ see: async () => [] }).w);
+  assert.equal(blind.look, undefined);
+  assert.match(blind.text, /cannot see/);
 });
 
 test('a video is made here from a picture, online only from words and after a yes', async () => {

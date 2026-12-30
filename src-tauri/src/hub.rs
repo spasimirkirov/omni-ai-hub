@@ -651,6 +651,66 @@ async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
     Ok(())
 }
 
+/// The address of an engine of this computer without "/v1", and its key.
+fn engine_at(hub: &Hub, preset: &str) -> Option<(String, String)> {
+    let provider = hub.store.config().providers.iter().find(|p| p.preset == preset).cloned()?;
+    let key = hub.store.key(&provider.id);
+    Some((provider.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string(), key))
+}
+
+/// What is loaded on this computer now, and who fills the graphics card.
+#[tauri::command]
+async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
+    use crate::graphics::{in_lmstudio, in_ollama, title, Loaded};
+    let (comfy, tools) = (hub.store.config().comfy_folder.clone(), hub.tools.dir().to_path_buf());
+    let client = crate::engine::client();
+    let (ollama, lmstudio) = (engine_at(&hub, "ollama-local"), engine_at(&hub, "lmstudio-local"));
+    let (status, ollama, lmstudio) = tokio::join!(
+        tokio::task::spawn_blocking(move || crate::graphics::look(&comfy, &tools)),
+        async { if let Some((root, _)) = &ollama { in_ollama(&client, root).await } else { vec![] } },
+        async { if let Some((root, key)) = &lmstudio { in_lmstudio(&client, root, key).await } else { vec![] } },
+    );
+    let mut status = status.map_err(|e| e.to_string())?.with(ollama.into_iter().chain(lmstudio).collect());
+    // ComfyUI does not tell which models it holds, only its program is seen.
+    let held = status.held_by("comfyui");
+    if held > 0 {
+        status.loaded.push(Loaded { engine: "comfyui", name: "Models for pictures and videos".into(), program: title("comfyui").into(), held, ..Default::default() });
+    }
+    let voices = hub.speech()?.up();
+    let on_card = voices.iter().filter(|(.., device)| device != "cpu").count();
+    for (id, name, device) in voices {
+        // Only the sum of all of them is known.
+        let held = if on_card == 1 && device != "cpu" { status.held_by("speech") } else { 0 };
+        let about = if device == "cpu" { "on the processor" } else { "on the graphics card" };
+        status.loaded.push(Loaded { engine: "speech", id: id.into(), name: name.into(), program: "Voice and hearing".into(), about: about.into(), held });
+    }
+    Ok(status)
+}
+
+/// The next question to it loads it again.
+#[tauri::command]
+async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
+    let client = crate::engine::client();
+    let gone = || "It is not among your providers any more.".to_string();
+    match engine.as_str() {
+        "ollama" => crate::graphics::unload_ollama(&client, &engine_at(&hub, "ollama-local").ok_or_else(gone)?.0, &id).await,
+        "lmstudio" => {
+            let (root, key) = engine_at(&hub, "lmstudio-local").ok_or_else(gone)?;
+            crate::graphics::unload_lmstudio(&client, &root, &key, &id).await
+        }
+        "comfyui" if hub.comfy().is_working() => Err("ComfyUI is making a picture or a video now. Unload it when that is ready.".into()),
+        "comfyui" => {
+            hub.comfy().rest(Some(&hub.comfy_provider())).await;
+            Ok(())
+        }
+        "speech" => {
+            hub.speech()?.unload(&id).await;
+            Ok(())
+        }
+        _ => Err("There is no such engine".into()),
+    }
+}
+
 #[tauri::command(async)]
 fn tools_view(hub: State<'_, Hub>) -> tools::View {
     hub.tools.view()
@@ -1366,7 +1426,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, status, unload, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

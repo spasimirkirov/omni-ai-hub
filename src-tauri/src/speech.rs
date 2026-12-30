@@ -353,6 +353,18 @@ impl Speech {
         self.engines.iter().for_each(|e| e.helper.rest_when_idle(minutes));
     }
 
+    /// The engines that are in memory, with where they run ("cpu", "cuda", …).
+    pub fn up(&self) -> Vec<(&'static str, &'static str, String)> {
+        self.engines.iter().filter(|e| e.helper.is_up()).map(|e| (e.id, e.helper.title(), self.runs_on(e.id))).collect()
+    }
+
+    /// After what it is saying now.
+    pub async fn unload(&self, engine: &str) {
+        if let Some(one) = self.engines.iter().find(|e| e.id == engine) {
+            one.helper.stop().await;
+        }
+    }
+
     pub fn end(&self) {
         self.engines.iter().for_each(|e| e.helper.end());
     }

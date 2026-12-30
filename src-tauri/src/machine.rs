@@ -35,7 +35,7 @@ pub struct Machine {
 }
 
 /// What a small program of the system says; nothing when it is not there.
-fn said(program: &str, args: &[&str]) -> Option<String> {
+pub fn said(program: &str, args: &[&str]) -> Option<String> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
