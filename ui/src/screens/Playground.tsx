@@ -432,12 +432,12 @@ function Video() {
 
 const PANELS: Record<Exclude<Kind, 'chat'>, () => ReactNode> = { vision: () => <Chat as="vision" />, generate: Generate, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
 
-function Talks() {
+function Talks({ visible }: { visible: boolean }) {
   const { all } = useHub();
-  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom compare={<Chat both />} /> : <None kind="chat" />;
+  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom visible={visible} compare={<Chat both />} /> : <None kind="chat" />;
 }
 
-export default function Playground({ wanted }: { wanted: Wanted }) {
+export default function Playground({ wanted, visible }: { wanted: Wanted; visible: boolean }) {
   const [kind, setKind] = useState<Kind>('chat');
   useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
   const Panel = kind === 'chat' ? null : PANELS[kind];
@@ -445,7 +445,7 @@ export default function Playground({ wanted }: { wanted: Wanted }) {
     <Screen title="Playground" about="Try your models. Requests go the same way as those of your programs, and are billed the same.">
       <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, k === 'generate' ? 'Generate' : SERVICE_LABELS[k]])} value={kind} onChange={setKind} />
       {/* Stays alive: an answer or a download goes on while you look at another tab. */}
-      <div hidden={kind !== 'chat'}><Talks /></div>
+      <div hidden={kind !== 'chat'}><Talks visible={visible && kind === 'chat'} /></div>
       {Panel && <Panel key={kind} />}
     </Screen>
   );

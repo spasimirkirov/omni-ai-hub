@@ -60,6 +60,22 @@ export interface Local {
   jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
   disk_free: number | null; others: [string, string][];
 }
+/** Something that can be installed, with what to know before that. */
+export interface ToolOffer {
+  id: string; name: string; about: string; by: string; link: string; license: string; note: string; steps: string[];
+  fields: { name: string; label: string; secret: boolean; folder: boolean; optional: boolean }[];
+  scopes: string[]; program: string; args: string[]; url: string; settings: Record<string, string>;
+}
+/** `call` is its name as a model is told; `changed`: it was allowed, but looks different now. */
+export interface ToolView { name: string; title: string; about: string; call: string; input: unknown; on: boolean; allowed: boolean; changed: boolean; reads_only: boolean }
+export interface ToolServer {
+  id: string; name: string; on: boolean; ready: string; runs: string; remote: boolean; signed_in: boolean;
+  status: { state: '' | 'downloading' | 'starting' | 'ready' | 'sign_in' | 'failed'; problem: string; got: number; size: number }; tools: ToolView[];
+}
+export interface ToolsView { servers: ToolServer[]; ready: ToolOffer[] }
+export interface ToolDraft { name: string; runs: string; secrets: string[] }
+/** `ask`: nothing was done yet, the user has to say yes. */
+export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */

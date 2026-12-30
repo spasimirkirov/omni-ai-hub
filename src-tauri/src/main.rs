@@ -35,6 +35,8 @@ mod store;
 mod tiktok;
 mod tool_specs;
 mod tools;
+#[cfg(test)]
+mod tools_tests;
 mod update;
 mod upstream;
 mod usage;

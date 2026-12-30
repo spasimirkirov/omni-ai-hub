@@ -1,0 +1,35 @@
+# Tools for the chat
+
+With tools a model can do more than talk: search the web, work in Blender, read your mail. They speak
+[MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
+
+1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree.
+2. In a chat of the Playground turn the tool on, under the message. In a new chat all are off.
+3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
+   changes after you allowed it, you are asked again.
+
+Python and Node are not needed: the Hub downloads its own copies the first time (16 and 41 MB on Windows), into its own folder.
+
+## Ready to install
+
+| | What to know |
+|---|---|
+| Web search | Exa, free, no account. What is searched for is sent to them. |
+| Blender | A community project. Its add-on has to be installed in Blender. For the official add-on of Blender Lab download their `.mcpb` file and use **Add a file**. |
+| ComfyUI | By Comfy Org. The chat can make pictures with ComfyUI without it: see [Pictures with ComfyUI](comfyui.md). |
+| Gmail | By Google. You make a sign-in client of your own once; the window shows how. |
+| Files | One folder that you choose. |
+| Browser | A window of Chrome or Edge without your sign-ins. |
+
+## Your own
+
+Paste an address, a command such as `npx -y a-server`, or the `mcpServers` settings of another program; or add a `.mcpb` file.
+**Search the official list** looks in the registry of the MCP project. Nobody checks what is published there.
+
+## Safety
+
+- Only you can add a tool, in the window. A model or a program cannot.
+- Keys and sign-ins are kept in the key store of your system. A tool does not get the other settings of your environment.
+- A tool that runs on your computer can do what you can do: add only those you trust.
+- What a web page or a mail says can try to mislead a model. That is why you are asked; think before you allow for always.
+- With more than 12 tools the model looks for the right one first, so that small models do not get lost.

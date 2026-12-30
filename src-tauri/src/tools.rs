@@ -3,10 +3,10 @@
 //! the Hub. Nothing is used without the user's word: that is checked here, not in the window.
 //! https://modelcontextprotocol.io/specification/2026-07-28
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,7 +22,6 @@ use crate::config::{host_kind, sha256_hex, HostKind, ToolServer};
 use crate::engine::{self, Package};
 use crate::store::Store;
 use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer};
-use crate::vault::Vault;
 use crate::{info, warn};
 
 const UV: &str = "0.14.0";

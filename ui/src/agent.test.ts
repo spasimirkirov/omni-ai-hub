@@ -13,7 +13,7 @@ const good: Reply = { status: 200, raw: '' };
 function setup(answers: (Chunk | Reply)[], more: Partial<Turn> = {}) {
   const asked: { messages: Message[]; tools: Tool[] }[] = [];
   const o: Turn = {
-    items: [{ role: 'user', text: 'Draw a fox' }], system: 'Be kind.', tools: [tool('draw')], sizes: { limit: 8000, reserve: 1000 }, summary: { count: 0, text: '' },
+    items: [{ role: 'user', text: 'Draw a fox' }], system: 'Be kind.', tools: () => [tool('draw')], sees: true, sizes: { limit: 8000, reserve: 1000 }, summary: { count: 0, text: '' },
     ask: async (messages, tools, onChunk) => { asked.push({ messages, tools }); const a = answers.shift()!; if ('status' in a) return a; onChunk(a); return good; },
     sumUp: async () => 'the short story', use: async (call, input) => ({ text: `${call.name} ${JSON.stringify(input)}`, made: ['a.png'] }), onChange: () => {}, stopped: () => false, ...more,
   };
@@ -72,6 +72,13 @@ test('a call without a result still has an answer', () => {
   const messages = toMessages([{ role: 'user', text: 'a', images: ['data:x'] }, { role: 'assistant', text: '', calls: [{ id: '1', name: 'draw', args: '' }] }, { role: 'assistant', text: '', error: 'x' }]);
   assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant', 'tool']);
   assert.equal(messages[1]!.tool_calls![0]!.function.arguments, '{}');
+});
+
+test('pictures of a tool are shown to a model that sees, and the count of messages stays the same', () => {
+  const items = (look?: string[]): Item[] => [{ role: 'user', text: 'a' }, { role: 'assistant', text: '', calls: [{ id: '1', name: 'draw', args: '', result: { text: 'ok', shown: 1, look } }] }];
+  assert.deepEqual(toMessages(items(['data:x'])).at(-1)!.content, [{ type: 'text', text: '[Pictures from the tools]' }, { type: 'image_url', image_url: { url: 'data:x' } }]);
+  assert.match(toMessages(items(['data:x']), false).at(-1)!.content as string, /you do not/);
+  assert.equal(toMessages(items()).length, 4);
 });
 
 test('a chat is named by its first sentence', () => {

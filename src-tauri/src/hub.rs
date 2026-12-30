@@ -34,6 +34,8 @@ use crate::server::{router, AppState, Shared, Unknown};
 use crate::comfy::{self, Comfy};
 use crate::signin::{self, SignIn};
 use crate::store::Store;
+use crate::tool_specs;
+use crate::tools::{self, Tools};
 use crate::update::{self, Updates};
 use crate::upstream::{check_key, is_running, list_models, OfferedModel};
 use crate::usage::{Filter, Report, Row, Usage};
@@ -62,6 +64,7 @@ pub struct Hub {
     pub updates: Updates,
     /// Ends the sign-in that waits for the browser.
     signing: Mutex<Option<oneshot::Sender<()>>>,
+    tools: Arc<Tools>,
     /// The window was shown once: from then on its size is the user's.
     shown: AtomicBool,
 }
@@ -661,6 +664,97 @@ async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
     Ok(())
 }
 
+#[tauri::command(async)]
+fn tools_view(hub: State<'_, Hub>) -> tools::View {
+    hub.tools.view()
+}
+
+#[derive(Serialize)]
+struct Draft {
+    name: String,
+    runs: String,
+    /// Names of the secret values in it.
+    secrets: Vec<String>,
+}
+
+/// What would be added, to be shown first.
+#[tauri::command(async)]
+fn tools_read(text: String) -> Answer<Vec<Draft>> {
+    Ok(tool_specs::from_text(&text)?.into_iter().map(|(s, _)| Draft { runs: tool_specs::command_line(&s), name: s.name, secrets: s.secrets }).collect())
+}
+
+/// Adds what `tools_read` has shown.
+#[tauri::command(async)]
+fn tools_add(hub: State<'_, Hub>, text: String) -> Answer<Vec<String>> {
+    hub.tools.add(tool_specs::from_text(&text)?)
+}
+
+#[tauri::command(async)]
+fn tools_install(hub: State<'_, Hub>, offer: tool_specs::Offer, values: std::collections::BTreeMap<String, String>) -> Answer<Vec<String>> {
+    hub.tools.add(vec![tool_specs::filled(&offer, &values)?])
+}
+
+#[tauri::command(async)]
+fn tools_bundle(hub: State<'_, Hub>, base64: String) -> Answer<tool_specs::Offer> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|_| "The file could not be read")?;
+    hub.tools.open_bundle(&bytes)
+}
+
+#[tauri::command]
+async fn tools_search(hub: State<'_, Hub>, words: String) -> Answer<Vec<tool_specs::Offer>> {
+    hub.tools.search(&words).await
+}
+
+#[tauri::command]
+async fn tools_remove(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    hub.tools.remove(&id).await
+}
+
+#[tauri::command]
+async fn tools_switch(hub: State<'_, Hub>, id: String, on: bool) -> Answer<()> {
+    hub.tools.switch(&id, on).await
+}
+
+#[tauri::command(async)]
+fn tools_set(hub: State<'_, Hub>, id: String, tool: String, on: bool, allowed: bool) -> Answer<()> {
+    hub.tools.set(&id, &tool, on, allowed)
+}
+
+/// Ends when it is ready; `tools_view` tells how far it is.
+#[tauri::command]
+async fn tools_start(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    hub.tools.start(&id).await
+}
+
+#[tauri::command]
+async fn tools_stop(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    hub.tools.stop(&id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn tools_sign_in(app: AppHandle, hub: State<'_, Hub>, id: String) -> Answer<()> {
+    let (stop, stopped) = oneshot::channel();
+    *hub.signing.lock().unwrap() = Some(stop);
+    let open = |url: &str| app.opener().open_url(url, None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"));
+    tokio::select! {
+        done = hub.tools.sign_in(&id, open, signin::WAIT) => done?,
+        _ = stopped => return Err("The sign-in was cancelled.".into()),
+    }
+    show(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn tool_call(hub: State<'_, Hub>, call: u32, id: String, tool: String, input: Value, allow: tools::Allow) -> Answer<tools::Said> {
+    hub.tools.call(call, &id, &tool, input, allow).await
+}
+
+#[tauri::command]
+fn tool_call_stop(hub: State<'_, Hub>, call: u32) {
+    hub.tools.call_stop(call);
+}
+
 /// A workflow of the user becomes a model like the others.
 #[tauri::command(async)]
 fn comfy_save_workflow(hub: State<'_, Hub>, name: String, text: String) -> Answer<()> {
@@ -1041,6 +1135,7 @@ fn leave(app: &AppHandle) {
         hub.usage.flush();
         hub.local().end();
         hub.comfy().end();
+        hub.tools.end();
     }
     app.exit(0);
 }
@@ -1103,12 +1198,13 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let comfy = Arc::new(Comfy::new(local_dir.join("comfyui"), store.clone()));
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
+    let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
     let local = Arc::new(Local::new(local_dir, store.clone()));
     if let Err(problem) = local.refresh() {
         warn!("The models on this computer were not read: {problem}");
     }
     let _ = state.local.set(local);
-    let hub = Hub { made, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
+    let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             if !has(&args, "--settings") {
@@ -1177,6 +1273,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
             comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            tools_view, tools_read, tools_add, tools_install, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

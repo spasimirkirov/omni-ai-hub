@@ -10,6 +10,7 @@ import type { Wanted } from './screens/Playground.tsx';
 import Playground from './screens/Playground.tsx';
 import Providers from './screens/Providers.tsx';
 import SettingsScreen from './screens/Settings.tsx';
+import Tools from './screens/Tools.tsx';
 import Usage from './screens/Usage.tsx';
 import Welcome from './screens/Welcome.tsx';
 import { ABILITIES, can, choices, inUse, RARE, SERVICE_LABELS } from './logic.ts';
@@ -21,7 +22,7 @@ import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string][] = [['home', 'Home'], ['providers', 'Providers']];
-const LAST: [Place, string][] = [['connections', 'Connections'], ['play', 'Playground'], ['usage', 'Usage'], ['settings', 'Settings']];
+const LAST: [Place, string][] = [['connections', 'Connections'], ['tools', 'Tools'], ['play', 'Playground'], ['usage', 'Usage'], ['settings', 'Settings']];
 
 function Item({ here, onClick, name, about }: { here: boolean; onClick: () => void; name: string; about?: string }) {
   return (
@@ -95,11 +96,12 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
           {place === 'providers' && <Providers />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections />}
+          {place === 'tools' && <Tools />}
           {place === 'usage' && <Usage />}
           {place === 'settings' && <SettingsScreen />}
         </Safe>
         {/* Stays alive: an answer that is being written goes on while you look elsewhere. */}
-        <div hidden={place !== 'play'}><Safe><Playground wanted={wanted} /></Safe></div>
+        <div hidden={place !== 'play'}><Safe><Playground wanted={wanted} visible={place === 'play'} /></Safe></div>
       </main>
     </div>
   );

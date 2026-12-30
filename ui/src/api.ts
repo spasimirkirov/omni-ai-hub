@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ChatEntry, ComfyView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, ComfyView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -47,6 +47,27 @@ export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('c
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
+export const toolsView = () => invoke<ToolsView>('tools_view');
+/** What would be added; `toolsAdd` then adds it. */
+export const toolsRead = (text: string) => invoke<ToolDraft[]>('tools_read', { text });
+export const toolsAdd = (text: string) => invoke<string[]>('tools_add', { text });
+export const toolsInstall = (offer: ToolOffer, values: Record<string, string>) => invoke<string[]>('tools_install', { offer, values });
+export const toolsBundle = (base64: string) => invoke<ToolOffer>('tools_bundle', { base64 });
+export const base64Of = (file: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+  reader.onerror = () => reject(new Error('The file could not be read'));
+  reader.readAsDataURL(file);
+});
+export const toolsSearch = (words: string) => invoke<ToolOffer[]>('tools_search', { words });
+export const toolsRemove = (id: string) => invoke<void>('tools_remove', { id });
+export const toolsSwitch = (id: string, on: boolean) => invoke<void>('tools_switch', { id, on });
+export const toolsSet = (id: string, tool: string, on: boolean, allowed: boolean) => invoke<void>('tools_set', { id, tool, on, allowed });
+export const toolsStart = (id: string) => invoke<void>('tools_start', { id });
+export const toolsStop = (id: string) => invoke<void>('tools_stop', { id });
+export const toolsSignIn = (id: string) => invoke<void>('tools_sign_in', { id });
+export const toolCall = (call: number, id: string, tool: string, input: unknown, allow: 'ask' | 'once' | 'always') => invoke<ToolSaid>('tool_call', { call, id, tool, input, allow });
+export const toolCallStop = (call: number) => invoke<void>('tool_call_stop', { call });
 /** A picture kept by the Hub, as base64. */
 export const readMade = (path: string) => invoke<string>('read_made', { path });
 /** How many tokens the model can read, where somebody says. */

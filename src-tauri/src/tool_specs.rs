@@ -200,6 +200,53 @@ pub fn from_json(text: &str) -> Result<Drafts, String> {
     if out.is_empty() { Err("There are no servers in it. It should have a part named mcpServers.".into()) } else { Ok(out) }
 }
 
+/// What a person typed or pasted: settings of another program, an address, or a command.
+pub fn from_text(text: &str) -> Result<Drafts, String> {
+    let text = text.trim();
+    if text.starts_with('{') {
+        return from_json(text);
+    }
+    let mut server = ToolServer { on: true, ..Default::default() };
+    if text.starts_with("http://") || text.starts_with("https://") {
+        server.url = text.into();
+        server.name = url::Url::parse(text).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").trim_start_matches("mcp.").to_string())).unwrap_or_default();
+    } else {
+        let mut words = words(text)?.into_iter();
+        server.program = words.next().ok_or("Write an address, a command, or paste the settings")?;
+        server.args = words.collect();
+        // "npx -y @a/files@1 C:\\x" is called "files".
+        let named = server.args.iter().find(|a| !a.starts_with('-')).filter(|_| runtime(&server.program).is_some()).unwrap_or(&server.program);
+        let last = named.trim_end_matches(".exe").rsplit(['/', '\\']).next().unwrap_or("");
+        server.name = last.split(['@', '=']).next().unwrap_or("").to_string();
+    }
+    if server.name.is_empty() {
+        server.name = "tool".into();
+    }
+    check(&server)?;
+    Ok(vec![(server, vec![])])
+}
+
+/// The words of a command. A backslash is part of a Windows path, so only quotes join words.
+fn words(text: &str) -> Result<Vec<String>, String> {
+    let (mut out, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    for c in text.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => out.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err("A quote is not closed".into());
+    }
+    out.extend(word);
+    Ok(out)
+}
+
 /// What a bundle file (.mcpb) says about itself. `dir` is where it was unpacked.
 pub fn from_bundle(manifest: &str, dir: &Path) -> Result<Offer, String> {
     let data: Value = serde_json::from_str(manifest).map_err(|e| format!("Its manifest.json could not be read: {e}"))?;
@@ -337,6 +384,7 @@ mod tests {
     #[test]
     fn everything_in_our_list_can_be_installed_and_is_one_exact_version() {
         let here = std::env::temp_dir().to_string_lossy().to_string();
+        let exact = regex::Regex::new(r"(==|@)\d+\.\d+\.\d+$").unwrap();
         for offer in ready() {
             let all = offer.fields.iter().map(|f| (f.name.clone(), if f.folder { here.clone() } else { "x".into() })).collect();
             let (server, _) = filled(offer, &all).unwrap();
@@ -344,7 +392,7 @@ mod tests {
             assert!(offer.link.starts_with("https://") && !offer.about.is_empty() && !offer.by.is_empty());
             if !server.program.is_empty() {
                 assert!(runtime(&server.program).is_some() && fetch_only(&server).is_some());
-                assert!(regex::Regex::new(r"(==|@)\d+\.\d+\.\d+$").unwrap().is_match(server.args.iter().find(|a| a.contains("==") || a[1..].contains('@')).unwrap()));
+                assert!(exact.is_match(server.args.iter().find(|a| a.contains("==") || a[1..].contains('@')).unwrap()));
             }
         }
     }
@@ -368,6 +416,20 @@ mod tests {
         assert_eq!(from_json(r#"{"command": "npx", "args": ["-y", "p"]}"#).unwrap()[0].0.program, "npx");
         for bad in ["{", "{}", "[]", r#"{"mcpServers": {"x": {"url": "http://evil.example/mcp"}}}"#, r#"{"mcpServers": {"x": {"command": "cmd", "args": ["/c", "x"]}}}"#, r#"{"mcpServers": {"x": {"url": "https://me:pw@a.b/"}}}"#] {
             assert!(from_json(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_address_or_a_command_is_enough() {
+        let one = |text: &str| from_text(text).map(|mut l| l.remove(0).0);
+        let far = one(" https://mcp.exa.ai/mcp ").unwrap();
+        assert_eq!((far.name.as_str(), far.url.as_str()), ("exa.ai", "https://mcp.exa.ai/mcp"));
+        let files = one(r#"npx -y @a/files@1.0.0 "C:\My files""#).unwrap();
+        assert_eq!((files.name.as_str(), files.program.as_str(), files.args.last().unwrap().as_str()), ("files", "npx", r"C:\My files"));
+        assert_eq!(one(r"C:\tools\my-server.exe --x").unwrap().name, "my-server");
+        assert_eq!(from_text(r#"{"mcpServers": {"git": {"command": "uvx", "args": ["mcp-git"]}}}"#).unwrap()[0].0.name, "git");
+        for bad in ["", "npx \"open", "http://evil.example/mcp", "cmd /c x"] {
+            assert!(from_text(bad).is_err(), "{bad}");
         }
     }
 

@@ -6,7 +6,7 @@ import * as api from './api.ts';
 import type { Everything, Preset, Service } from './types.ts';
 
 /** The ability menus are named by their ability. */
-export type Place = 'home' | 'providers' | 'computer' | 'connections' | 'play' | 'usage' | 'settings' | Service;
+export type Place = 'home' | 'providers' | 'computer' | 'connections' | 'tools' | 'play' | 'usage' | 'settings' | Service;
 interface Hub {
   all: Everything;
   presets: Preset[];

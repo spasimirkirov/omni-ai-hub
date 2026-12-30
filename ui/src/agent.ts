@@ -8,7 +8,11 @@ import type { Message, Sizes } from './context.ts';
 /** A tool as the model is told of it. */
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
 /** `made`: files that were made, by their paths. */
-export interface Result { text: string; failed?: boolean; made?: string[] }
+export interface Result {
+  text: string; failed?: boolean; made?: string[];
+  /** So many pictures the model should see, and the pictures themselves; those are not kept with the chat. */
+  shown?: number; look?: string[];
+}
 export interface Used extends Call { result?: Result }
 /** `unseen`: pictures for the tools, of a model that cannot look at them. */
 export interface Question { role: 'user'; text: string; images?: string[]; unseen?: string[] }
@@ -21,7 +25,10 @@ export interface Reply { status: number; raw: string; facts?: string }
 export interface Turn {
   items: Item[];
   system: string;
-  tools: Tool[];
+  /** Asked before each question: tools that were found come later. */
+  tools: () => Tool[];
+  /** The model can look at pictures. */
+  sees: boolean;
   sizes: Pick<Sizes, 'limit' | 'reserve'>;
   summary: Summary;
   ask: (messages: Message[], tools: Tool[], onChunk: (c: Chunk) => void) => Promise<Reply>;
@@ -38,14 +45,19 @@ const ROUNDS = 15;
 const LONGEST = 24_000;
 
 /** What the model is sent. Grows only at the end, so a summary of the first ones stays true. */
-export function toMessages(items: Item[]): Message[] {
+export function toMessages(items: Item[], sees = true): Message[] {
+  const pictures = (text: string, urls: string[] | undefined): Message['content'] => (sees && urls?.length ? [{ type: 'text', text }, ...urls.map((url) => ({ type: 'image_url' as const, image_url: { url } }))] : text);
   const out: Message[] = [];
   for (const item of items) {
     if (item.role === 'user') {
-      out.push({ role: 'user', content: item.images?.length ? [{ type: 'text', text: item.text }, ...item.images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))] : item.text });
+      out.push({ role: 'user', content: pictures(item.text, item.images) });
     } else if (item.calls?.length) {
       out.push({ role: 'assistant', content: item.text, tool_calls: item.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })) });
       for (const c of item.calls) out.push({ role: 'tool', tool_call_id: c.id, content: (c.result?.text ?? 'The user stopped this.').slice(0, LONGEST) });
+      // The result of a tool can only be text, so its pictures come right after. The message is there
+      // also without them: the count of messages must not change when a chat is opened again.
+      const shown = item.calls.flatMap((c) => c.result?.look ?? []);
+      if (item.calls.some((c) => c.result?.shown)) out.push({ role: 'user', content: pictures(shown.length && sees ? '[Pictures from the tools]' : '[The tools gave pictures. The user sees them, you do not.]', shown) });
     } else if (item.text) out.push({ role: 'assistant', content: item.text });
   }
   return out;
@@ -60,13 +72,15 @@ function input(call: Call): Record<string, unknown> | null {
 }
 
 export async function turn(o: Turn): Promise<Item[]> {
-  let { items, tools, summary } = o;
+  let { items, summary } = o;
+  let noTools = false;
   let limit = o.sizes.limit;
   let again = 0;
   const show = () => o.onChange(items, summary);
   const change = (f: (a: Answer) => Answer) => { items = [...items.slice(0, -1), f(items.at(-1) as Answer)]; show(); };
   for (let round = 0; round < ROUNDS && !o.stopped(); round++) {
-    const all = toMessages(items);
+    const all = toMessages(items, o.sees);
+    const tools = noTools ? [] : o.tools();
     const fixed = Math.ceil((o.system.length + summary.text.length + JSON.stringify(tools).length) / 3.5);
     const fits = plan(all.slice(summary.count), { limit, reserve: Math.min(o.sizes.reserve, Math.floor(limit / 3)), fixed, scale: 1.1 });
     items = [...items, { role: 'assistant', text: '' }];
@@ -89,11 +103,11 @@ export async function turn(o: Turn): Promise<Item[]> {
     });
     if (reply.status >= 300 && !o.stopped()) {
       const size = contextError(reply.raw);
-      const noTools = tools.length > 0 && reply.status < 500 && /\btools?\b|function call|--jinja/i.test(reply.raw);
-      if (again < 2 && (size !== null || noTools)) {
+      const cannot = tools.length > 0 && reply.status < 500 && /\btools?\b|function call|--jinja/i.test(reply.raw);
+      if (again < 2 && (size !== null || cannot)) {
         again++;
         if (size !== null) limit = size > 0 && size < limit ? size : Math.floor(limit * 0.6);
-        else tools = [];
+        else noTools = true;
         items = items.slice(0, -1);
         continue;
       }

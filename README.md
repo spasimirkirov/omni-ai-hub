@@ -64,6 +64,8 @@ leaves it running in the tray.
 - **Pictures with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one for ComfyUI,
   and keeps the chat and the pictures on your computer.
+- **Tools (MCP) for the chat:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
+  [how it works](docs/tools.md).
 - **A playground** for every kind of model, with two chat models side by side.
 
 Later: voices and hearing on this computer, web search and MCP. The full plan is in the
