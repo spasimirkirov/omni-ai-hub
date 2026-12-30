@@ -498,6 +498,66 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
 }
 
 #[tokio::test]
+async fn while_comfyui_makes_something_the_others_leave_and_then_they_come_back() {
+    #[derive(Default)]
+    struct Card { loaded: Vec<String>, log: Vec<String> }
+    type Fake = Arc<Mutex<Card>>;
+    let app = Router::new()
+        .route("/api/ps", get(|State(s): State<Fake>| async move { Json(json!({"models": s.lock().unwrap().loaded.iter().map(|m| json!({"name": m, "size_vram": 5})).collect::<Vec<_>>()})) }))
+        .route("/api/tags", get(|| async { Json(json!({"models": [{"name": "a", "size": 1}, {"name": "b", "size": 1}, {"name": "small", "size": 1}]})) }))
+        .route("/api/generate", post(|State(s): State<Fake>, Json(body): Json<Value>| async move {
+            let (mut s, model, out) = (s.lock().unwrap(), body["model"].as_str().unwrap().to_string(), body["keep_alive"] == 0);
+            s.loaded.retain(|m| *m != model);
+            if !out { s.loaded.push(model.clone()); }
+            s.log.push(format!("{} {model}", if out { "unload" } else { "load" }));
+            Json(json!({"ok": true}))
+        }))
+        .route("/v1/{*rest}", post(|| async { Json(json!({"ok": true})) }));
+    let fake = Fake::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    let app = app.with_state(fake.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
+    let (comfy, far) = (provider("c", "comfyui", "http://127.0.0.1:1", &[]), provider("c2", "comfyui", "http://omni-no-such-pc:1", &[]));
+    let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
+    save_config(&Config { providers: vec![ollama, comfy.clone(), far.clone()], ..Config::default() }, &path).unwrap();
+    let state = AppState::new(Arc::new(Store::new(Arc::new(MemoryVault::default()), path, vec![])), None, TOKEN.into(), false).unwrap();
+    let gateway = {
+        let (listener, state) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), state.clone());
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+        Gateway { url, client: reqwest::Client::new() }
+    };
+    let ask = |path: &'static str, model: &'static str| { let q = gateway.post(path, json!({"model": model, "messages": []})); async move { assert_eq!(q.send().await.unwrap().status(), 200) } };
+    let log = || std::mem::take(&mut fake.lock().unwrap().log).join(", ");
+    ask("/v1/chat/completions", "o/a").await;
+    ask("/v1/systemone", "o/small").await;
+    assert_eq!(log(), "load a, load small");
+
+    // One that draws on another computer needs nothing from this card.
+    assert!(crate::room::lend(&state, &far).await.is_none());
+    let first = crate::room::lend(&state, &comfy).await;
+    let second = crate::room::lend(&state, &comfy).await;
+    assert_eq!(log(), "unload a, unload small");
+    drop(first);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(log(), "", "another one is still being made");
+    drop(second);
+    // A question right after it does not load it a second time.
+    ask("/v1/chat/completions", "o/a").await;
+    assert_eq!(log(), "load a, load small");
+
+    // Somebody went on with another model meanwhile: the room is theirs.
+    let card = crate::room::lend(&state, &comfy).await;
+    ask("/v1/chat/completions", "o/b").await;
+    log();
+    drop(card);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(log(), "");
+}
+
+#[tokio::test]
 async fn a_program_can_have_its_words_improved_and_go_on_from_its_last_picture() {
     let (fake_url, seen) = start_fake().await;
     let all = || vec![provider("a", "openai", &format!("{fake_url}/v1"), &[("gpt-image-1", &["images"]), ("writer", &["chat"])])];

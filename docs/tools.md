@@ -1,10 +1,10 @@
 # Shared tools
 
-With tools a model can do more than talk: search the web, work in Blender, read your mail. They speak
+With tools a model can do more than talk: search the web, open files, use a web page. They speak
 [MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
 
 1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree. What it needs, such as a key or folders, is in its **Settings** afterwards.
-2. In a chat of the Playground turn the tool on, under the message. A new chat goes on with the tools of the one before it.
+2. A tool that runs is on in every chat of the Playground. Under **Tools**, below the message, you turn it off for that chat, or turn on one that is not started. A new chat goes on as the one before it.
 3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
    changes after you allowed it, you are asked again.
 
@@ -30,9 +30,7 @@ For developers: [Connecting a program](connect.md), parts 5 to 7.
 | | What to know |
 |---|---|
 | Web search | Exa, free, no account. What is searched for is sent to them. |
-| Blender | A community project. Its add-on has to be installed in Blender. For the official add-on of Blender Lab download their `.mcpb` file and use **Add a file**. |
 | ComfyUI | By Comfy Org. The chat can make pictures with ComfyUI without it: see [Pictures with ComfyUI](comfyui.md). |
-| Gmail | By Google. You make a sign-in client of your own once; the window shows how. |
 | Files | Begins with one empty folder of its own. Under **Settings** give it the folders it may use, or full access to the computer. |
 | Browser | A window of Chrome or Edge without your sign-ins. |
 

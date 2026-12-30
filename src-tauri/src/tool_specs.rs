@@ -42,8 +42,17 @@ pub struct Offer {
     pub args: Vec<String>,
     pub url: String,
     pub settings: BTreeMap<String, String>,
+    /// Not offered any more. Who has it keeps it.
+    #[serde(skip_serializing)]
+    pub retired: bool,
 }
 
+/// What can be installed now.
+pub fn offered() -> impl Iterator<Item = &'static Offer> {
+    ready().iter().filter(|o| !o.retired)
+}
+
+/// Also those that are not offered any more.
 pub fn ready() -> &'static [Offer] {
     static READY: std::sync::OnceLock<Vec<Offer>> = std::sync::OnceLock::new();
     READY.get_or_init(|| serde_json::from_str(include_str!("../tools.json")).expect("tools.json"))
@@ -434,6 +443,12 @@ mod tests {
                 assert!(exact.is_match(server.args.iter().find(|a| a.contains("==") || a[1..].contains('@')).unwrap()));
             }
         }
+    }
+
+    #[test]
+    fn blender_and_gmail_are_not_offered_and_still_known() {
+        assert_eq!(offered().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "files", "browser"]);
+        assert!(offer("gmail").retired && offer("blender").retired);
     }
 
     #[test]

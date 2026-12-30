@@ -155,8 +155,6 @@ const TOOLS: [string, string, string][] = [
   ['Web search', 'Searches the internet and reads pages, so that the model knows what is new. Free, no account.', 'Install this one first. What is searched for is sent to Exa.'],
   ['Files', 'Reads and writes files on your computer.', 'Give it only the folders it needs, in its Settings.'],
   ['Browser', 'Opens pages in a browser of its own, clicks and fills in forms.', 'For pages that have to be used, not only read. It has none of your sign-ins.'],
-  ['Gmail', 'Reads and searches your mail, and writes drafts.', 'You make a sign-in of your own once; the window shows how. Better with a model you trust with your mail.'],
-  ['Blender', 'Builds and changes scenes while you watch.', 'Needs its add-on in Blender, and a strong chat model.'],
   ['ComfyUI', 'Works inside your ComfyUI: nodes and workflows.', 'You do not need it for pictures: the chat makes them without it.'],
 ];
 
@@ -211,6 +209,7 @@ function How() {
         <List>
           <li>A model needs about as much memory as its file is big, and somewhat more for long conversations. A file of 6.6 GB wants a card with about 8 GB free.</li>
           <li>When a new model does not fit, the Hub lets go of one that is not needed now. It never stops one that is answering.</li>
+          <li>While ComfyUI makes a picture or a video, it gets the whole card: the models of Ollama and LM Studio leave, and are loaded again as soon as it is ready. Voices stay.</li>
           <li>Status shows what is loaded and how much it takes. There you can unload it, and switch off that the Hub makes room by itself.</li>
         </List>
       </Card>
@@ -348,7 +347,7 @@ function ToolsPart() {
     <div className="flex flex-col gap-5">
       <Card title="What a tool is" side={<Button look="main" onClick={() => go('tools')}>Open Tools</Button>}>
         <div className="flex flex-col gap-3">
-          <P>A model alone can only write. With a tool it can also do something: look on the internet, open a file, write a draft of a mail. You install a tool once, and the Playground and all of your programs can share it.</P>
+          <P>A model alone can only write. With a tool it can also do something: look on the internet, open a file, use a web page. You install a tool once, and the Playground and all of your programs can share it. While it runs, it is on in every chat; Tools under the message turns it off for that chat.</P>
           <List>
             <li>In a chat turn it on under the message. A program may use it after you allow that under Connections.</li>
             <li>Before a tool is used you see what it wants to do: <b>Allow once</b>, <b>Always allow this one</b> or <b>No</b>.</li>

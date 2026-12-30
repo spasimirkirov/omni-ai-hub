@@ -207,8 +207,9 @@ fn edit_form(model: &str, prompt: &str, n: u64, size: Option<&str>, asked: &Map<
 }
 
 /// With the user's ComfyUI. Its own words beside OpenAI's: seed, steps, cfg, negative_prompt.
-async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
+async fn with_comfy(state: &Shared, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
     let comfy = comfy_ready(state, target).await?;
+    let _card = crate::room::lend(state, &target.provider).await;
     let mut made = Vec::new();
     for wish in wishes(prompt, n, size, asked) {
         let seed = wish.seed;
@@ -218,8 +219,10 @@ async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, siz
 }
 
 /// A video made on this computer, as base64.
-pub async fn film(state: &AppState, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
-    let made = comfy_ready(state, target).await?.make(&target.provider, &target.model, wish, first).await?;
+pub async fn film(state: &Shared, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
+    let comfy = comfy_ready(state, target).await?;
+    let _card = crate::room::lend(state, &target.provider).await;
+    let made = comfy.make(&target.provider, &target.model, wish, first).await?;
     made.into_iter().next().ok_or_else(|| UpstreamError::bad_answer("No video was made.".into()))
 }
 

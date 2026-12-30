@@ -172,7 +172,7 @@ pub struct ServerView {
 #[derive(Serialize)]
 pub struct View {
     servers: Vec<ServerView>,
-    ready: &'static [Offer],
+    ready: Vec<&'static Offer>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -346,7 +346,7 @@ impl Tools {
                 fields: offer.fields, note: offer.note, steps: offer.steps, values: server.values.clone(), secrets: server.secrets.clone(),
             }
         }).collect();
-        View { servers, ready: tool_specs::ready() }
+        View { servers, ready: tool_specs::offered().collect() }
     }
 
     /// Saves servers a person has just agreed to.

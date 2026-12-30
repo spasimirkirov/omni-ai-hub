@@ -41,8 +41,20 @@ pub struct Room {
     /// Models that only help for a moment now (`borrow`): no other chat model leaves for good because of them.
     helping: Mutex<HashSet<String>>,
     borrowing: Arc<tokio::sync::Mutex<()>>,
+    /// The card is ComfyUI's while it makes something (`lend`).
+    lent: Mutex<Lending>,
+    /// Held while those that left for ComfyUI come back: a question waits for that instead of loading one twice.
+    coming: Arc<tokio::sync::Mutex<()>>,
     /// The chat models, one after another.
     turns: Arc<Turns>,
+}
+
+/// How many pictures and videos are being made, who left for them, and who did what when the first began.
+#[derive(Default)]
+struct Lending {
+    making: u32,
+    moved: Vec<Moved>,
+    used: BTreeMap<String, Vec<Model>>,
 }
 
 /// While it lives its model is answering and is not unloaded.
@@ -156,6 +168,7 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
         widen(state, &target.provider, id, context, None).await;
         return Ok(None);
     }
+    drop(state.room.coming.lock().await);
     // The small ones for decisions and search stay loaded beside the chat model, and wait for nobody.
     let turn = if service == "chat" { Some(state.room.turns.take(&crate::doings::who(), &format!("{engine}/{id}"), at_once(engine)).await?) } else { None };
     // It may have waited long.
@@ -336,28 +349,139 @@ impl Drop for Borrowed {
             if !state.room.busy(&me) && unload(&state, &me).await {
                 tokio::time::sleep(SETTLE).await;
             }
-            for Moved(model, context, roles) in moved {
-                let Some((root, key)) = address(&state, model.engine) else { continue };
-                let good = if model.engine == "lmstudio" {
-                    let step = state.doings.begin("", format!("Loading {} into LM Studio again", model.id));
-                    let good = graphics::load_lmstudio(&state.client, &root, &key, &model.id, context).await;
-                    step.end(good);
-                    good
-                } else {
-                    load(&state, &model, &root, &key).await
-                };
-                if good {
-                    let mut now = state.room.used.lock().unwrap();
-                    for role in roles {
-                        let list = now.entry(role).or_default();
-                        if !list.contains(&model) {
-                            list.push(model.clone());
-                        }
-                    }
+            bring_back(&state, moved).await;
+        });
+    }
+}
+
+/// Loads again what left for a moment, unless a question has loaded it meanwhile. What nobody needs makes room for it.
+async fn bring_back(state: &Shared, moved: Vec<Moved>) {
+    for Moved(model, context, roles) in moved {
+        let Some((root, key)) = address(state, model.engine) else { continue };
+        let (loaded, size) = match model.engine {
+            "ollama" => (graphics::in_ollama(&state.client, &root).await, graphics::size_in_ollama(&state.client, &root, &model.id).await),
+            _ => (graphics::in_lmstudio(&state.client, &root, &key).await, graphics::size_in_lmstudio(&state.client, &root, &key, &model.id).await),
+        };
+        let good = loaded.iter().any(|l| l.id == model.id) || {
+            if let Some(size) = size {
+                clear(state, &model, roles.first().map_or("chat", String::as_str), &loaded, size).await;
+            }
+            if model.engine == "lmstudio" {
+                let step = state.doings.begin("", format!("Loading {} into LM Studio again", model.id));
+                let good = graphics::load_lmstudio(&state.client, &root, &key, &model.id, context).await;
+                step.end(good);
+                good
+            } else {
+                load(state, &model, &root, &key).await
+            }
+        };
+        if good {
+            let mut now = state.room.used.lock().unwrap();
+            for role in roles {
+                let list = now.entry(role).or_default();
+                if !list.contains(&model) {
+                    list.push(model.clone());
                 }
+            }
+        }
+    }
+}
+
+/// What the engines here have on the card now, and the provider of each.
+async fn on_the_card(state: &Shared, config: &Config) -> Vec<(Loaded, String)> {
+    let mut loaded = vec![];
+    for p in config.providers.iter().filter(|p| engine_here(config, p).is_some()) {
+        loaded.extend(loaded_in(state, p).await.into_iter().map(|l| (l, p.id.clone())));
+    }
+    loaded
+}
+
+/// How one that is loaded comes back later: its name, how much it read, and what it was used for.
+fn to_move(old: Loaded, provider: &str, used: &BTreeMap<String, Vec<Model>>) -> Moved {
+    // A second instance in LM Studio is called "name:2".
+    let id = if old.engine == "lmstudio" { old.id.split_once(':').map_or(old.id.as_str(), |(name, _)| name).to_string() } else { old.id };
+    let same = |m: &&Model| m.engine == old.engine && m.id == id;
+    let roles = used.iter().filter(|(_, list)| list.iter().any(|m| same(&m))).map(|(role, _)| role.clone()).collect();
+    // The entry with another size of context is known by the plain name.
+    let model = used.values().flatten().find(same).cloned().unwrap_or_else(|| Model { engine: old.engine, full: format!("{provider}/{id}"), id: id.clone() });
+    Moved(model, old.about.split(' ').find_map(|word| word.parse().ok()), roles)
+}
+
+/// While it lives ComfyUI has the graphics card for itself. When the last one ends, those that left come back at once,
+/// also when nothing was made or nobody waits for it any more.
+pub struct Lent(Shared);
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let (moved, used) = {
+            let mut lent = self.0.room.lent.lock().unwrap();
+            lent.making -= 1;
+            if lent.making > 0 {
+                return;
+            }
+            (std::mem::take(&mut lent.moved), std::mem::take(&mut lent.used))
+        };
+        if moved.is_empty() {
+            return;
+        }
+        // Taken here, so that the next question already finds it taken.
+        let (state, coming) = (self.0.clone(), self.0.room.coming.clone().try_lock_owned().ok());
+        tokio::spawn(async move {
+            let _coming = match coming {
+                Some(lock) => lock,
+                None => state.room.coming.clone().lock_owned().await,
+            };
+            let taken = others_came(&state.room.used.lock().unwrap(), &used);
+            let again = state.room.lent.lock().unwrap().making > 0;
+            if !taken && !again {
+                bring_back(&state, moved).await;
+            } else if again {
+                // Another picture has begun already: they come back after it.
+                let mut lent = state.room.lent.lock().unwrap();
+                lent.moved.extend(moved);
             }
         });
     }
+}
+
+/// `provider` (ComfyUI) is about to make something: what Ollama and LM Studio have on the card leaves, except one that is
+/// answering. Voices stay: somebody may talk meanwhile. None: it draws on another computer, or the user does not want it.
+pub async fn lend(state: &Shared, provider: &Provider) -> Option<Lent> {
+    let config = state.store.config();
+    if state.pal() || !config.settings.make_room || !provider.is_here() {
+        return None;
+    }
+    // What is still coming back from something else has to be there first, or it would come in the middle.
+    let _one = state.room.borrowing.lock().await;
+    let _coming = state.room.coming.lock().await;
+    let used = state.room.used.lock().unwrap().clone();
+    {
+        let mut lent = state.room.lent.lock().unwrap();
+        lent.making += 1;
+        if lent.making == 1 {
+            lent.used = used.clone();
+        }
+    }
+    let mine = Lent(state.clone());
+    let mut left = false;
+    for (old, provider) in on_the_card(state, &config).await.into_iter().filter(|(l, _)| l.held > 0) {
+        let moved = to_move(old, &provider, &used);
+        let model = moved.0.clone();
+        if state.room.busy(&model) {
+            continue;
+        }
+        {
+            let mut lent = state.room.lent.lock().unwrap();
+            if !lent.moved.iter().any(|m| m.0 == model) {
+                lent.moved.push(moved);
+            }
+        }
+        left |= unload(state, &model).await;
+    }
+    if left {
+        tokio::time::sleep(SETTLE).await;
+    }
+    Some(mine)
 }
 
 fn others_came(now: &BTreeMap<String, Vec<Model>>, before: &BTreeMap<String, Vec<Model>>) -> bool {
@@ -381,13 +505,7 @@ pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
     // Not while another model answers somebody. Its own questions take their turns after this.
     let _turn = state.room.turns.take(&crate::doings::who(), &format!("{engine}/{}", me.id), at_once(engine)).await.ok()?;
     mine.used = state.room.used.lock().unwrap().clone();
-    let mut loaded: Vec<(Loaded, String)> = vec![];
-    for p in &config.providers {
-        if engine_here(&config, p).is_none() {
-            continue;
-        }
-        loaded.extend(loaded_in(state, p).await.into_iter().map(|l| (l, p.id.clone())));
-    }
+    let mut loaded = on_the_card(state, &config).await;
     if loaded.iter().any(|(l, _)| l.engine == engine && l.id == me.id) {
         return Some(mine);
     }
@@ -403,19 +521,12 @@ pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
         if enough(size).await {
             break;
         }
-        // A second instance in LM Studio is called "name:2".
-        let id = if old.engine == "lmstudio" { old.id.split_once(':').map_or(old.id.as_str(), |(name, _)| name).to_string() } else { old.id.clone() };
-        let model = Model { engine: old.engine, full: format!("{provider}/{id}"), id };
-        // The entry with another size of context is known by the plain name.
-        let roles: Vec<String> = mine.used.iter().filter(|(_, list)| list.iter().any(|m| m.engine == old.engine && m.id == model.id)).map(|(role, _)| role.clone()).collect();
-        let known = mine.used.values().flatten().find(|m| m.engine == old.engine && m.id == model.id).cloned();
-        let model = known.unwrap_or(model);
-        if state.room.busy(&model) {
+        let moved = to_move(old, &provider, &mine.used);
+        if state.room.busy(&moved.0) {
             continue;
         }
-        let context = old.about.split(' ').find_map(|word| word.parse().ok());
-        if unload(state, &model).await {
-            mine.moved.push(Moved(model, context, roles));
+        if unload(state, &moved.0).await {
+            mine.moved.push(moved);
             tokio::time::sleep(SETTLE).await;
         }
     }

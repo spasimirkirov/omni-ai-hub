@@ -1579,7 +1579,7 @@ async fn fulfil(hub: &Hub, want: &crate::offering::Want) -> Result<crate::offeri
     let there = hub.store.config().tools.iter().find(|s| if want.installed { s.id == want.what } else { s.ready == want.what }).map(|s| s.id.clone());
     let id = match there {
         Some(id) => id,
-        None => hub.tools.install(tool_specs::ready().iter().find(|o| o.id == want.what).ok_or("This tool is not here any more")?)?,
+        None => hub.tools.install(tool_specs::offered().find(|o| o.id == want.what).ok_or("This tool is not here any more")?)?,
     };
     hub.tools.switch(&id, true).await?;
     hub.store.update(|config| {

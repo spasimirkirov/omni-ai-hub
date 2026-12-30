@@ -73,7 +73,7 @@ export default function StatusScreen() {
           })}
         </ul>
         <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
-          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. Those for decisions, pictures and voices stay.</span></p>
+          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. While ComfyUI makes a picture or a video, all of Ollama and LM Studio leave the card, and come back right after it.</span></p>
           <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
         </div>
         {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}

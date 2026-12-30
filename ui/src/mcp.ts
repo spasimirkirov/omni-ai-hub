@@ -5,6 +5,12 @@ import type { ToolServer } from './types.ts';
 /** One tool of a server that is on in this chat. */
 export interface Ready { server: string; from: string; name: string; call: string; about: string; input: unknown }
 
+const RUNS = ['ready', 'starting', 'downloading'];
+
+/** The tools that are on in a chat: every one that runs, without those turned off in it, and those turned on in it. */
+export const onIn = (chat: { tools: string[]; off: string[] }, servers: ToolServer[]): string[] => servers
+  .filter((s) => s.on && (chat.tools.includes(s.id) || (RUNS.includes(s.status.state) && !chat.off.includes(s.id)))).map((s) => s.id);
+
 /** With more than these a small model gets lost, so it looks for them first. */
 const MANY = 12;
 const FOUND = 6;

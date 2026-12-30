@@ -17,7 +17,7 @@ import { improve, makeFilm, makePictures, newJob } from './making.ts';
 import { ping } from './ping.ts';
 import { Enlarge, Viewer } from './Viewer.tsx';
 import { ProgressBar, Step, useDoings } from './Doings.tsx';
-import { FIND, find, ready as readyTools, told } from './mcp.ts';
+import { FIND, find, onIn, ready as readyTools, told } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
 import { chatModel } from './Studio.tsx';
@@ -29,7 +29,7 @@ import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolServer } from './types.ts';
 import { Button, cx, IconButton, ModelSelect, Note, Popover, Tabs, Toggle } from './ui.tsx';
 
-interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; items: Item[]; summary: Summary }
+interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; off: string[]; items: Item[]; summary: Summary }
 /** `always`: this kind of question can be answered for good. */
 interface Asking { title: string; text: string; always?: boolean; answer: (yes: Yes) => void }
 type Yes = 'no' | 'once' | 'always';
@@ -40,7 +40,7 @@ const toolName = (call: string) => LABELS[call] ?? call.replace('__', ': ').repl
 let calls = 0;
 /** What a model that does not say is taken to read. */
 const UNKNOWN_SIZE = 16_384;
-const fresh = (): Chat => ({ id: moment(new Date()), name: '', changed: 0, model: '', pictures: true, tools: [], items: [], summary: { count: 0, text: '' } });
+const fresh = (): Chat => ({ id: moment(new Date()), name: '', changed: 0, model: '', pictures: true, tools: [], off: [], items: [], summary: { count: 0, text: '' } });
 
 /** Without the pictures of tools as text: they are kept as files. */
 const light = (item: Item): Item => (item.role === 'assistant' && item.calls?.some((c) => c.result?.look) ? { ...item, calls: item.calls.map((c) => (c.result ? { ...c, result: { ...c.result, look: undefined } } : c)) } : item);
@@ -146,7 +146,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   seen.current = visible;
   const work = useRef(newJob());
   const [servers, setServers] = useState<ToolServer[]>([]);
-  useEffect(() => { const look = () => void api.toolsView().then((v) => setServers(v.servers.filter((s) => s.on)), () => {}); look(); window.addEventListener('focus', look); return () => window.removeEventListener('focus', look); }, [visible]);
+  useEffect(() => { const look = () => void api.toolsView().then((v) => setServers(v.servers.filter((s) => s.on)), () => {}); if (!visible) return; look(); const timer = setInterval(look, 5000); window.addEventListener('focus', look); return () => { clearInterval(timer); window.removeEventListener('focus', look); }; }, [visible]);
   const file = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const inside = useRef<HTMLDivElement>(null);
@@ -340,7 +340,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
     });
     try {
-      const on = started.tools.filter((id) => servers.some((s) => s.id === id));
+      const on = onIn(started, (await api.toolsView().catch(() => ({ servers }))).servers);
       if (on.length) {
         setNote('starting the tools…');
         const problems = await Promise.all(on.map((id) => api.toolsStart(id).then(() => '', (e) => `${servers.find((s) => s.id === id)?.name}: ${api.errorText(e)}`)));
@@ -404,13 +404,14 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   // As high as what is written in it.
   useEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight, 260)}px`; } }, [text, visible]);
   // A new chat goes on with the tools of the one before it.
-  const begin = () => { setChat({ ...fresh(), tools: chat.tools, pictures: chat.pictures }); setText(''); setImages([]); setAim('newest'); setRough(null); setError(''); box.current?.focus(); };
+  const begin = () => { setChat({ ...fresh(), tools: chat.tools, off: chat.off, pictures: chat.pictures }); setText(''); setImages([]); setAim('newest'); setRough(null); setError(''); box.current?.focus(); };
   const full = size.chat === chat.id && size.limit > 0 ? Math.min(100, Math.round((size.used / size.limit) * 100)) : null;
   const newest = pictureOf(chat.items, 'newest');
   const chosen = typeof aim === 'string' ? '' : aim[0] ?? '';
   const aimed = images.at(-1) ?? (newest && 'urls' in newest ? newest.urls.at(-1) : '') ?? '';
   const fresh_ = !images.length && (aim === 'new' || (aim === 'newest' && !newest));
-  const helping = chat.tools.filter((id) => servers.some((s) => s.id === id)).length + Number(chat.pictures);
+  const helpers = onIn(chat, servers);
+  const helping = helpers.length + Number(chat.pictures);
   const ideas = ['Explain something to me in simple words', ...(chat.pictures && preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
@@ -479,10 +480,10 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
                 <IconButton icon={ImagePlus} name="Add a picture" onClick={() => file.current?.click()} />
                 <Popover className="w-80" button={(open, flip) => <IconButton icon={Wrench} name="Tools" on={open || helping > 0} aria-expanded={open} onClick={flip}><span aria-hidden className="text-[13px]">Tools{helping > 0 && ` · ${helping}`}</span></IconButton>}>
                   <div role="group" aria-label="Tools in this chat">
-                    <p className="px-3 pt-1 pb-2 text-[13px] text-muted">What the model may do in this chat. It asks you before it uses one.</p>
+                    <p className="px-3 pt-1 pb-2 text-[13px] text-muted">What the model may do in this chat. Tools that run are on by themselves. It asks you before it uses one.</p>
                     <div className="flex items-center gap-3 rounded-lg px-3 py-2"><span className="flex-1">Pictures and videos</span><Toggle label="Pictures" disabled={busy} on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></div>
                     {servers.map((s) => <div key={s.id} className="flex items-center gap-3 rounded-lg px-3 py-2"><span className="min-w-0 flex-1 truncate">{s.name}</span>
-                      <Toggle label={`${s.name} in this chat`} disabled={busy} on={chat.tools.includes(s.id)} onChange={(on) => setChat({ ...chat, tools: on ? [...chat.tools, s.id] : chat.tools.filter((t) => t !== s.id) })} /></div>)}
+                      <Toggle label={`${s.name} in this chat`} disabled={busy} on={helpers.includes(s.id)} onChange={(on) => { const less = (l: string[]) => l.filter((t) => t !== s.id); setChat({ ...chat, tools: on ? [...less(chat.tools), s.id] : less(chat.tools), off: on ? less(chat.off) : [...less(chat.off), s.id] }); }} /></div>)}
                     <button type="button" className="mt-1 flex w-full items-center gap-2 border-t border-line px-3 pt-3 pb-1.5 text-accent" onClick={() => go('tools')}><Plus size={15} aria-hidden />Add tools</button>
                   </div>
                 </Popover>

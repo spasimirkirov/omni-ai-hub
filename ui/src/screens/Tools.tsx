@@ -231,7 +231,7 @@ export default function Tools() {
     signIn: (id) => { setSigning(id); act(() => api.toolsSignIn(id).finally(() => setSigning(''))); },
   };
   return (
-    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it.">
+    <Screen title="Tools" about="What a model can do besides talking. A tool that runs is on in every chat of the Playground. It is used only when you allow it.">
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Tabs<Tab> label="Tools" open={tab} onOpen={setOpened} tabs={[
         { id: 'yours', title: 'Yours', icon: Wrench, count: view.servers.length }, { id: 'ready', title: 'Ready to install', icon: PackagePlus },

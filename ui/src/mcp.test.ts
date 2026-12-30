@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIND, find, ready, told } from './mcp.ts';
+import { FIND, find, onIn, ready, told } from './mcp.ts';
 import type { ToolServer } from './types.ts';
 
 const server = (id: string, tools: [string, string, boolean?][], on = true) => ({ id, name: id, on, tools: tools.map(([name, about, is = true]) => ({ name, about, title: '', call: `${id}__${name}`, input: {}, on: is })) }) as unknown as ToolServer;
@@ -18,4 +18,11 @@ test('many tools are found first', () => {
   assert.equal(find(all, 'blender__tool_3')[0]!.name, 'tool_3');
   assert.deepEqual(find(all, '?!'), []);
   assert.deepEqual(told(all, new Set(['blender__tool_7'])).map((t) => t.function.name), [FIND, 'blender__tool_7']);
+});
+
+test('a tool that runs is on in a chat until it is turned off there', () => {
+  const is = (id: string, state: string, on = true) => ({ ...server(id, [], on), status: { state } }) as unknown as ToolServer;
+  const all = [is('runs', 'ready'), is('begins', 'starting'), is('sleeps', ''), is('off', 'ready', false)];
+  assert.deepEqual(onIn({ tools: [], off: [] }, all), ['runs', 'begins']);
+  assert.deepEqual(onIn({ tools: ['sleeps', 'gone'], off: ['runs'] }, all), ['begins', 'sleeps']);
 });
