@@ -16,8 +16,6 @@ pub const KEY: &str = "site/civitai";
 pub const HUGGING_FACE: &str = "https://huggingface.co";
 /// Its levels are bits: 1 and 2 are for everybody, from 4 up for adults.
 const FOR_ALL: u64 = 3;
-/// Civitai gives a bigger number to what it has blocked.
-const WORST: u64 = 16;
 /// A page is filled from so many answers at most.
 const LOOKS: usize = 4;
 const PAGE: usize = 24;
@@ -49,7 +47,6 @@ pub struct Found {
     pub page: String,
     pub downloads: u64,
     pub license: String,
-    pub adult: bool,
     /// Its maker gives it only to people who agreed to something on its page.
     pub gated: bool,
     /// What its maker says about it, without their HTML; "" = nothing.
@@ -58,7 +55,7 @@ pub struct Found {
     pub tags: Vec<String>,
     /// What its maker allows, one by one.
     pub terms: Vec<&'static str>,
-    /// Small ones. Those of a LoRA for adults are veiled until the user wants to see them.
+    /// Small ones.
     pub pictures: Vec<String>,
     pub words: String,
     /// What can be downloaded: its name for `get`, how it is called, bytes (0 = not known yet).
@@ -73,22 +70,10 @@ pub struct Page {
     pub next: String,
 }
 
-/// Never shown, whatever the user turned on: made for undressing people, or about children.
+/// Never shown: made for undressing people, or about children.
 pub fn is_refused(text: &str) -> bool {
     let name = text.to_lowercase().replace(['-', '_', '.'], " ");
     ["undress", "nudify", "deepnude", "remove clothes", "clothes remov", "clothing remov", "remove clothing", "strip clothes", "underage", "loli", "shota", "jailbait"].iter().any(|w| name.contains(w))
-}
-
-/// Young people and pictures for adults do not go together.
-fn is_about_the_young(text: &str) -> bool {
-    let name = text.to_lowercase().replace(['-', '_', '.'], " ");
-    name.split(|c: char| !c.is_alphanumeric()).any(|w| ["teen", "teens", "teenage", "teenager", "child", "children", "kid", "kids", "baby", "young", "younger", "schoolgirl", "minor"].contains(&w)) || name.contains("age slider")
-}
-
-/// Civitai says which ones show somebody real; Hugging Face does not, so its words have to do.
-fn is_about_somebody_real(text: &str) -> bool {
-    let name = text.to_lowercase().replace(['-', '_', '.'], " ");
-    name.split(|c: char| !c.is_alphanumeric()).any(|w| ["celebrity", "celebrities", "celeb", "celebs", "actress", "actor", "influencer", "streamer", "youtuber", "deepfake", "faceswap", "lookalike"].contains(&w)) || name.contains("real person") || name.contains("face swap")
 }
 
 fn shelf(base: &str) -> Result<&'static (&'static str, &'static [&'static str], &'static [&'static str]), String> {
@@ -215,20 +200,16 @@ fn civitai(model: &Value, names: &[&str]) -> Option<Found> {
     let trade = &model["allowCommercialUse"];
     let sells = trade.as_str().is_some_and(|t| t.contains("Image") || t.contains("Sell")) || trade.as_array().is_some_and(|l| l.iter().any(|t| t == "Image" || t == "Sell"));
     // Their own "not for adults" lets such ones through, so the level counts.
-    let adult = model["nsfw"] == true || model["nsfwLevel"].as_u64().is_none_or(|l| l == 0 || l > FOR_ALL) || is_adult(&name) || tags.iter().any(|t| is_adult(t));
+    if model["nsfw"] == true || model["nsfwLevel"].as_u64().is_none_or(|l| l == 0 || l > FOR_ALL) || is_adult(&name) || tags.iter().any(|t| is_adult(t)) {
+        return None;
+    }
     let pictures = first["images"].as_array().into_iter().flatten().filter(|i| {
-        let level = i["nsfwLevel"].as_u64().unwrap_or(0);
-        // One for adults only when Civitai says for sure that nobody young and nobody real is on it.
-        i["type"] == "image" && match level {
-            1..=FOR_ALL => i["minor"] != true && i["poi"] != true,
-            _ => adult && (1..=WORST).contains(&level) && i["minor"] == false && i["poi"] == false,
-        }
+        i["type"] == "image" && (1..=FOR_ALL).contains(&i["nsfwLevel"].as_u64().unwrap_or(0)) && i["minor"] != true && i["poi"] != true
     }).filter_map(|i| i["url"].as_str()).filter(|u| u.starts_with("https://image.civitai.com/")).map(|u| u.replace("/original=true/", "/width=450/")).take(8).collect();
-    let young = is_about_the_young(&name) || tags.iter().any(|t| is_about_the_young(t));
-    (!files.is_empty() && !(adult && young)).then(|| Found {
+    (!files.is_empty()).then(|| Found {
         from: "civitai", by: text(&model["creator"]["username"]), page: format!("https://civitai.com/models/{}", model["id"]), downloads: model["stats"]["downloadCount"].as_u64().unwrap_or(0),
         license: if sells { "Its pictures may be sold" } else { "Not for selling its pictures" }.into(),
-        adult, pictures, words: words_of(first), files, name, about, gated: false, terms: terms(model),
+        pictures, words: words_of(first), files, name, about, gated: false, terms: terms(model),
         tags: tags.iter().filter(|t| t.len() <= 40).take(10).map(|t| t.to_string()).collect(),
     })
 }
@@ -256,17 +237,15 @@ fn hugging_face(model: &Value) -> Option<Found> {
         .map(|f| (format!("{id}/{f}"), f.trim_end_matches(".safetensors").to_string(), 0, id_of(&hugging_name(&id, f)))).take(12).collect();
     let (by, name) = id.split_once('/')?;
     let words: String = text(&model["cardData"]["instance_prompt"]).chars().take(300).collect();
-    let adult = tags.contains(&"not-for-all-audiences") || is_adult(&id) || is_adult(&words) || files.iter().any(|f: &(String, String, u64, String)| is_adult(&f.1)) || tags.iter().any(|t| is_adult(t));
-    let never = |t: &str| is_about_the_young(t) || is_about_somebody_real(t);
-    let bad = adult && (never(&id) || never(&words) || tags.iter().any(|t| never(t)));
-    (!files.is_empty() && !bad).then(|| Found {
+    let not_for_all = tags.contains(&"not-for-all-audiences") || is_adult(&id) || is_adult(&words) || files.iter().any(|f: &(String, String, u64, String)| is_adult(&f.1)) || tags.iter().any(|t| is_adult(t));
+    (!files.is_empty() && !not_for_all).then(|| Found {
         from: "huggingface", name: name.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: model["downloads"].as_u64().unwrap_or(0),
         license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
-        adult, gated: model["gated"] == true || model["gated"].is_string(), about: String::new(), tags: vec![], terms: vec![], pictures: vec![], words, files,
+        gated: model["gated"] == true || model["gated"].is_string(), about: String::new(), tags: vec![], terms: vec![], pictures: vec![], words, files,
     })
 }
 
-/// What the user looks for. `safe` and `adult`: which of the two are shown.
+/// What the user looks for.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Wanted {
@@ -277,40 +256,21 @@ pub struct Wanted {
     pub tag: String,
     pub newest: bool,
     pub next: String,
-    pub safe: bool,
-    pub adult: bool,
 }
 
 /// What there is for one family of models.
 pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Page, String> {
     let (_, civitai_names, repos) = shelf(&wanted.base)?;
     let (from, words, tag, newest) = (wanted.from.as_str(), wanted.words.trim(), wanted.tag.trim(), wanted.newest);
-    let shown = |f: &Found| if f.adult { wanted.adult } else { wanted.safe };
-    if is_refused(words) || is_refused(tag) || !(wanted.safe || wanted.adult) {
+    if is_refused(words) || is_refused(tag) {
         return Ok(Page::default());
     }
     let mut page = Page::default();
     if from == "huggingface" {
         // One family can be of several repositories, and each goes on from its own place; None: that one has ended.
-        // Those for adults are few among thousands: they are asked for by their mark, and by the word in their name.
-        let mut asks: Vec<(&str, bool, &str)> = vec![];
-        for repo in repos.iter() {
-            if wanted.safe {
-                asks.push((repo, false, words));
-            }
-            if wanted.adult {
-                asks.push((repo, true, words));
-                if words.is_empty() {
-                    asks.push((repo, false, "nsfw"));
-                }
-            }
-        }
-        let from_here: Vec<Option<String>> = serde_json::from_str(&wanted.next).ok().filter(|l: &Vec<_>| l.len() == asks.len()).unwrap_or_else(|| vec![Some(String::new()); asks.len()]);
-        let looks = asks.into_iter().zip(from_here).map(|((repo, marked, words), cursor)| {
+        let from_here: Vec<Option<String>> = serde_json::from_str(&wanted.next).ok().filter(|l: &Vec<_>| l.len() == repos.len()).unwrap_or_else(|| vec![Some(String::new()); repos.len()]);
+        let looks = repos.iter().zip(from_here).map(|(repo, cursor)| {
             let mut query = vec![("filter", format!("base_model:adapter:{repo}")), ("sort", if newest { "createdAt" } else { "downloads" }.to_string()), ("limit", "60".into()), ("full", "true".into()), ("cardData", "true".into())];
-            if marked {
-                query.push(("filter", "not-for-all-audiences".into()));
-            }
             if !words.is_empty() {
                 query.push(("search", words.into()));
             }
@@ -326,7 +286,7 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
         for answer in futures_util::future::join_all(looks).await {
             let (answer, next) = answer?;
             goes_on.push(next);
-            for found in answer.as_array().into_iter().flatten().filter_map(hugging_face).filter(shown) {
+            for found in answer.as_array().into_iter().flatten().filter_map(hugging_face) {
                 if !page.found.iter().any(|f| f.page == found.page) {
                     page.found.push(found);
                 }
@@ -342,7 +302,7 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
     }
     page.next = wanted.next.clone();
     for _ in 0..LOOKS {
-        let mut query = vec![("types", "LORA".to_string()), ("limit", "60".into()), ("nsfw", wanted.adult.to_string()), ("sort", if newest { "Newest" } else { "Most Downloaded" }.into())];
+        let mut query = vec![("types", "LORA".to_string()), ("limit", "60".into()), ("nsfw", "false".into()), ("sort", if newest { "Newest" } else { "Most Downloaded" }.into())];
         query.extend(civitai_names.iter().map(|n| ("baseModels", n.to_string())));
         if !words.is_empty() {
             query.push(("query", words.into()));
@@ -354,7 +314,7 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
             query.push(("cursor", page.next.clone()));
         }
         let answer = ask(client, &format!("{}/models", site.address), &query, None).await?;
-        page.found.extend(answer["items"].as_array().into_iter().flatten().filter_map(|m| civitai(m, civitai_names)).filter(shown));
+        page.found.extend(answer["items"].as_array().into_iter().flatten().filter_map(|m| civitai(m, civitai_names)));
         page.next = answer["metadata"]["nextCursor"].as_str().map(String::from).or_else(|| answer["metadata"]["nextCursor"].as_u64().map(|n| n.to_string())).unwrap_or_default();
         if page.next.is_empty() || page.found.len() >= PAGE {
             break;
@@ -364,7 +324,7 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
 }
 
 /// A name for a file on this disk, whatever the site says.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let stem = name.get(..name.len().saturating_sub(".safetensors".len())).unwrap_or("lora");
     let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).take(120).collect();
@@ -387,11 +347,10 @@ pub struct Chosen {
     pub picture: Option<String>,
     pub words: String,
     pub about: String,
-    pub adult: bool,
 }
 
 /// One that was chosen, asked for again: the page is not believed.
-pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &str, adults: bool) -> Result<Chosen, String> {
+pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &str) -> Result<Chosen, String> {
     let (_, civitai_names, _) = shelf(base)?;
     let (found, mut files) = if from == "huggingface" {
         let (repo, file) = id.rsplit_once('/').filter(|(repo, _)| repo.split('/').count() == 2 && repo.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !repo.contains("..")).ok_or("Unknown LoRA")?;
@@ -412,9 +371,6 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
         let found = civitai(&model, civitai_names).ok_or("This one cannot be downloaded here.")?;
         (found, civitai_files(&version))
     };
-    if found.adult && !adults {
-        return Err("This LoRA is for adults. Turn them on under LoRAs first.".into());
-    }
     if files.is_empty() || files.iter().any(|f| f.sha256.len() != 64 || f.size > BIGGEST) {
         return Err("This file cannot be checked, so it is not downloaded.".into());
     }
@@ -431,7 +387,7 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
     let about = crate::comfy_loras::in_short(&format!("{}. {}", found.name, found.about));
     let key = format!("lora-{}", files[0].name.trim_end_matches(".safetensors"));
     let pack = Pack { id: key, name: found.name, good_for: String::new(), changes: false, video: false, license: found.license, page: found.page, files };
-    Ok(Chosen { pack, picture: found.pictures.into_iter().next(), words: found.words, about, adult: found.adult })
+    Ok(Chosen { pack, picture: found.pictures.into_iter().next(), words: found.words, about })
 }
 
 /// Only from where Civitai keeps them. Without one the LoRA is as good.
@@ -504,14 +460,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn pictures_for_adults_come_only_with_a_lora_for_adults_and_never_of_the_young_or_real_people() {
+    fn only_pictures_for_everybody_are_shown() {
         let mut one = model("Ink", 1);
         let picture = |n: u8, level: u64, minor: Value, poi: bool| json!({"type": "image", "nsfwLevel": level, "minor": minor, "poi": poi, "url": format!("https://image.civitai.com/x/original=true/{n}.jpeg")});
-        one["modelVersions"][1]["images"] = json!([picture(1, 16, json!(false), false), picture(2, 1, json!(false), false), picture(3, 16, json!(true), false), picture(4, 16, json!(false), true), picture(5, 16, Value::Null, false), picture(6, 32, json!(false), false)]);
+        one["modelVersions"][1]["images"] = json!([picture(1, 16, json!(false), false), picture(2, 1, json!(false), false), picture(3, 1, json!(true), false), picture(4, 1, json!(false), true), picture(5, 32, json!(false), false)]);
         let shown = |m: &Value| civitai(m, &["SDXL 1.0"]).unwrap().pictures.iter().map(|u| u.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(shown(&one), ["2.jpeg"]);
-        one["nsfwLevel"] = json!(16);
-        assert_eq!(shown(&one), ["1.jpeg", "2.jpeg"]);
     }
 
     fn model(name: &str, level: u64) -> Value {
@@ -525,9 +479,10 @@ mod tests {
     fn what_civitai_calls_safe_is_looked_at_again() {
         let of = |m: &Value| civitai(m, &["SDXL 1.0"]);
         let good = of(&model("Ink", 1)).unwrap();
-        assert_eq!((good.adult, good.pictures.join(" ").as_str(), good.words.as_str(), good.files.clone()), (false, "https://image.civitai.com/b/width=450/2.jpeg", "ink style", vec![("2".to_string(), "v1".to_string(), 2048, "My_ink__v1".to_string())]));
-        assert!(of(&model("Ink", 29)).unwrap().adult && of(&model("NSFW MASTER", 1)).unwrap().adult && of(&model("Ink", 0)).unwrap().adult);
-        assert!(of(&model("Undress Helper", 29)).is_none() && of(&model("Age Slider", 29)).is_none(), "not even for adults");
+        assert_eq!((good.pictures.join(" ").as_str(), good.words.as_str(), good.files.clone()), ("https://image.civitai.com/b/width=450/2.jpeg", "ink style", vec![("2".to_string(), "v1".to_string(), 2048, "My_ink__v1".to_string())]));
+        for (name, level) in [("Ink", 29), ("NSFW MASTER", 1), ("Ink", 0), ("Undress Helper", 1)] {
+            assert!(of(&model(name, level)).is_none(), "{name}");
+        }
         assert!(of(&model("Age Slider", 1)).is_some());
         for bad in ["poi", "minor"] {
             let mut m = model("Somebody", 1);
@@ -540,12 +495,13 @@ mod tests {
     }
 
     #[test]
-    fn hugging_face_marks_those_for_adults() {
+    fn hugging_face_gives_only_those_for_everybody() {
         let repo = |id: &str, tag: &str| json!({"id": id, "downloads": 3, "tags": ["lora", "license:mit", tag], "siblings": [{"rfilename": "a.safetensors"}, {"rfilename": "old/b.safetensors"}, {"rfilename": "README.md"}]});
         let good = hugging_face(&repo("ann/pixel-art", "x")).unwrap();
-        assert_eq!((good.name.as_str(), good.license.as_str(), good.adult, good.files.len()), ("pixel art", "mit", false, 1));
-        assert!(hugging_face(&repo("ann/pixel-art", "not-for-all-audiences")).unwrap().adult && hugging_face(&repo("ann/a-nsfw-lora", "x")).unwrap().adult);
-        assert!(hugging_face(&repo("ann/nudify", "x")).is_none());
+        assert_eq!((good.name.as_str(), good.license.as_str(), good.files.len()), ("pixel art", "mit", 1));
+        for (id, tag) in [("ann/pixel-art", "not-for-all-audiences"), ("ann/a-nsfw-lora", "x"), ("ann/nudify", "x")] {
+            assert!(hugging_face(&repo(id, tag)).is_none(), "{id}");
+        }
         assert_eq!([hugging_name("a/pixel", "pytorch_lora_weights.comfyui.safetensors"), hugging_name("a/pixel", "lora.safetensors"), hugging_name("a/pixel", "v1.safetensors")], ["pixel.comfyui.safetensors", "pixel.safetensors", "v1.safetensors"]);
     }
 
@@ -566,9 +522,9 @@ mod tests {
     }
 
     #[test]
-    fn words_for_adults_make_one_for_adults() {
-        let one = |words: &str| hugging_face(&json!({"id": "a/b", "tags": ["lora"], "siblings": [{"rfilename": "b.safetensors"}], "cardData": {"instance_prompt": words}})).unwrap().adult;
-        assert_eq!((one("photo, nsfw, art"), one("pixel art")), (true, false));
+    fn its_words_count_too() {
+        let one = |words: &str| hugging_face(&json!({"id": "a/b", "tags": ["lora"], "siblings": [{"rfilename": "b.safetensors"}], "cardData": {"instance_prompt": words}})).is_some();
+        assert_eq!((one("photo, nsfw, art"), one("pixel art")), (false, true));
     }
 
     #[test]
@@ -592,34 +548,12 @@ mod tests {
         assert_eq!(next_cursor("nonsense"), None);
     }
 
-    #[test]
-    fn those_for_adults_are_never_of_somebody_real_or_young() {
-        let made = |id: &str, tag: &str| hugging_face(&json!({"id": format!("x/{id}"), "tags": ["lora", tag], "siblings": [{"rfilename": "a.safetensors"}]})).map(|f| f.adult);
-        assert_eq!(made("ink-style", "not-for-all-audiences"), Some(true));
-        assert_eq!(made("ink-celebrity", "art"), Some(false));
-        for (id, tag) in [("celebrity-pack", "not-for-all-audiences"), ("pack-nsfw", "real-person"), ("teen-nsfw", "art")] {
-            assert_eq!(made(id, tag), None, "{id}");
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "asks the real site"]
-    async fn those_for_adults_are_found_next_page() {
-        let client = crate::engine::client();
-        let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
-        for (base, ..) in SHELVES {
-            let page = search(&client, &site, &Wanted { from: "huggingface".into(), base: base.into(), adult: true, ..Default::default() }).await.unwrap();
-            println!("{base} {}", page.found.len());
-            assert!(page.found.iter().all(|f| f.adult) && (base != "sdxl" || page.found.len() > 10));
-        }
-    }
-
     #[tokio::test]
     #[ignore = "asks the real site"]
     async fn hugging_face_goes_on_to_the_next_page() {
         let client = crate::engine::client();
         let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
-        let mut wanted = Wanted { from: "huggingface".into(), base: "sdxl".into(), safe: true, ..Default::default() };
+        let mut wanted = Wanted { from: "huggingface".into(), base: "sdxl".into(), ..Default::default() };
         let first = search(&client, &site, &wanted).await.unwrap();
         wanted.next = first.next.clone();
         let second = search(&client, &site, &wanted).await.unwrap();
@@ -635,18 +569,18 @@ mod tests {
         println!("{:?}", Site { key: Some("wrong".into()), ..site.clone() }.check(&client).await);
         for (base, ..) in SHELVES {
             for from in ["civitai", "huggingface"] {
-                let page = search(&client, &site, &Wanted { from: from.into(), base: base.into(), safe: true, ..Default::default() }).await.unwrap();
+                let page = search(&client, &site, &Wanted { from: from.into(), base: base.into(), ..Default::default() }).await.unwrap();
                 println!("{base} {from} {} {:?}", page.found.len(), page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
             }
         }
-        let page = search(&client, &site, &Wanted { from: "civitai".into(), base: "sdxl".into(), words: "watercolor".into(), tag: "style".into(), safe: true, ..Default::default() }).await.unwrap();
+        let page = search(&client, &site, &Wanted { from: "civitai".into(), base: "sdxl".into(), words: "watercolor".into(), tag: "style".into(), ..Default::default() }).await.unwrap();
         println!("watercolor {:?}", page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
         for f in page.found.iter().take(3) {
-            println!("{:?}", choose(&client, &site, "civitai", "sdxl", &f.files[0].0, false).await.map(|c| (c.pack.files[0].name.clone(), c.pack.files[0].size)));
+            println!("{:?}", choose(&client, &site, "civitai", "sdxl", &f.files[0].0).await.map(|c| (c.pack.files[0].name.clone(), c.pack.files[0].size)));
         }
-        let one = choose(&client, &site, "huggingface", "sdxl", "nerijs/pixel-art-xl/pixel-art-xl.safetensors", false).await.unwrap();
+        let one = choose(&client, &site, "huggingface", "sdxl", "nerijs/pixel-art-xl/pixel-art-xl.safetensors").await.unwrap();
         println!("{:?}", one.pack.files);
-        let small = choose(&client, &site, "civitai", "sdxl", &page.found.iter().find(|f| f.files[0].2 < 20_000_000).unwrap().files[0].0, false).await.unwrap();
+        let small = choose(&client, &site, "civitai", "sdxl", &page.found.iter().find(|f| f.files[0].2 < 20_000_000).unwrap().files[0].0).await.unwrap();
         let dir = std::env::temp_dir().join(format!("hub-lora-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let got = crate::comfy_get::Downloads::default().get(&small.pack, None, &dir).await;

@@ -33,8 +33,9 @@ pub struct Chosen {
     pub about: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub adult: Option<bool>,
+    /// See `Lora::new_only`. Written under its old name.
+    #[serde(rename = "adult", skip_serializing_if = "Option::is_none")]
+    pub new_only: Option<bool>,
 }
 
 /// What its file says.
@@ -43,7 +44,7 @@ struct Told {
     base: &'static str,
     words: String,
     about: String,
-    adult: bool,
+    new_only: bool,
     /// It has a small picture in it.
     pictured: bool,
 }
@@ -67,7 +68,8 @@ pub struct Lora {
     pub triggers: Vec<String>,
     /// GET /v1/hub/loras/picture?id=… has one.
     pub picture: bool,
-    pub adult: bool,
+    /// Never put on a picture that is given: it may show a real person.
+    pub new_only: bool,
     /// Only makes a model faster. The Hub uses these by itself.
     pub helper: bool,
 }
@@ -172,10 +174,48 @@ fn by_parts(parts: &Map<String, Value>) -> &'static str {
     }
 }
 
+/// Such a LoRA is like any other, but it is for new pictures only.
 pub fn is_adult(text: &str) -> bool {
     let name = plain(text);
     name.split('_').any(|w| ["nsfw", "r18", "xxx", "porn", "hentai", "nude", "nudity", "explicit", "sex", "adult", "18+", "naked"].contains(&w))
         || ["nsfw", "hentai", "undress", "nudify", "porn", "uncensored", "sexy", "lewd", "erotic", "boob", "breast", "blowjob", "handjob", "deepthroat", "orgasm", "fuck", "futanari", "bondage", "bdsm", "petplay", "fetish", "cumshot", "creampie", "pussy", "penis", "vagina", "topless", "seductive", "masturbat"].iter().any(|w| name.contains(w))
+}
+
+/// Whether a file can be a LoRA: a safetensors file with parts of one in it. A whole model is not.
+pub fn is_lora(path: &Path) -> bool {
+    header(path).is_some_and(|parts| parts.keys().any(|k| { let k = k.to_lowercase(); ["lora", "lokr", "loha", "hada", "oft", "diff_b", "dora"].iter().any(|w| k.contains(w)) }))
+}
+
+/// Copies them one after another; the first that cannot be taken ends it.
+pub fn copy_in(files: &[PathBuf], folder: &Path) -> Result<Vec<String>, String> {
+    let of = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if let Some(wrong) = files.iter().find(|f| !is_lora(f)) {
+        return Err(format!("{} is not a LoRA. It has to be a .safetensors file with a LoRA in it.", of(wrong)));
+    }
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let mut ids = vec![];
+    for file in files {
+        let name = crate::comfy_lora_shop::safe_name(&of(file));
+        let to = folder.join(&name);
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        if to.exists() {
+            if to.metadata().map_or(0, |m| m.len()) != size {
+                return Err(format!("Another file named {name} is in the folder already. Give yours another name first."));
+            }
+        } else {
+            if crate::machine::free_space(folder).is_some_and(|free| free < size) {
+                return Err(format!("There is no room on the disk for {name}."));
+            }
+            // Under another name until all of it is there, so that nobody reads half a file.
+            let part = folder.join(format!("{name}.part"));
+            if let Err(problem) = std::fs::copy(file, &part).and_then(|_| std::fs::rename(&part, &to)) {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("{name} could not be copied: {problem}"));
+            }
+        }
+        ids.push(id_of(&name));
+    }
+    Ok(ids)
 }
 
 fn is_helper(file: &str) -> bool {
@@ -223,7 +263,7 @@ fn told(file: &str, header: Option<Map<String, Value>>) -> Told {
     let words = note("modelspec.trigger_phrase").trim();
     let tags = ["ss_tag_frequency", "modelspec.tags", "modelspec.title", "modelspec.description"].iter().any(|n| is_adult(&note(n).replace(['"', ',', ':', '{', '}', '(', ')'], " ")));
     let about = [note("modelspec.description").to_string(), note("modelspec.tags").to_string(), most_said(note("ss_tag_frequency"))].iter().map(|t| in_short(t)).find(|t| !t.is_empty()).unwrap_or_default();
-    Told { base, about, words: words.chars().take(300).collect(), adult: is_adult(file) || tags, pictured: note("modelspec.thumbnail").starts_with("data:image/") }
+    Told { base, about, words: words.chars().take(300).collect(), new_only: is_adult(file) || tags, pictured: note("modelspec.thumbnail").starts_with("data:image/") }
 }
 
 /// Read once for each file.
@@ -278,7 +318,7 @@ pub fn all(files: &[(String, Option<PathBuf>)], chosen: &BTreeMap<String, Chosen
         Lora {
             picture: told.pictured || picture_file(kept, &id, path.as_deref()).is_some(), triggers: each(&words), path: path.clone(),
             base: said.base.unwrap_or_else(|| told.base.into()), on: said.on && !helper, strength: if said.strength == 0 { 1.0 } else { f64::from(said.strength) / 100.0 },
-            about: said.about.unwrap_or(told.about), words, adult: said.adult.unwrap_or(told.adult), helper, id, file: file.clone(),
+            about: said.about.unwrap_or(told.about), words, new_only: said.new_only.unwrap_or(told.new_only), helper, id, file: file.clone(),
         }
     }).collect()
 }
@@ -326,10 +366,10 @@ pub fn written_for(model: &str) -> &'static str {
     }
 }
 
-/// Those a chat model may choose by itself. Never one for adults: only the user turns those on.
+/// Those a chat model may choose by itself. The ones for new pictures only are turned on by the user.
 pub fn to_choose<'a>(model: &str, all: &'a [Lora]) -> Vec<&'a Lora> {
     let base = base_of(model);
-    all.iter().filter(|l| !l.helper && !l.adult && l.base == base).take(30).collect()
+    all.iter().filter(|l| !l.helper && !l.new_only && l.base == base).take(30).collect()
 }
 
 /// The list as a chat model reads it.
@@ -366,21 +406,21 @@ pub fn picked(chosen: &[&Lora], prompt: &str) -> Vec<Value> {
 }
 
 /// Which go with this picture: those the program names, else those that are on.
-/// `adults`: the user has said they are 18 and want them. `of_somebody`: a picture was given, it may show a real person.
-pub fn for_picture(model: &str, all: &[Lora], asked: Option<&[Asked]>, adults: bool, of_somebody: bool) -> Result<Vec<Used>, String> {
+/// `given`: a picture was given, it may show a real person.
+pub fn for_picture(model: &str, all: &[Lora], asked: Option<&[Asked]>, given: bool) -> Result<Vec<Used>, String> {
     let base = base_of(model);
     let used = |l: &Lora, strength: Option<f64>, words: Option<&Vec<String>>| Used { file: l.file.clone(), strength: strength.unwrap_or(l.strength), words: words.map_or_else(|| l.words.clone(), |w| w.join(", ")) };
     let Some(asked) = asked else {
-        return Ok(all.iter().filter(|l| l.on && !l.helper && l.base == base && (!l.adult || adults && !of_somebody)).map(|l| used(l, None, None)).collect());
+        return Ok(all.iter().filter(|l| l.on && !l.helper && l.base == base && !(l.new_only && given)).map(|l| used(l, None, None)).collect());
     };
     asked.iter().map(|Asked { name, strength, words }| {
-        let lora = all.iter().find(|l| l.id.eq_ignore_ascii_case(&id_of(name))).filter(|l| !l.adult || adults).ok_or_else(|| format!("There is no LoRA \"{name}\". GET /v1/hub/loras lists them."))?;
+        let lora = all.iter().find(|l| l.id.eq_ignore_ascii_case(&id_of(name))).ok_or_else(|| format!("There is no LoRA \"{name}\". GET /v1/hub/loras lists them."))?;
         if !lora.base.is_empty() && lora.base != base {
             let of = BASES.iter().find(|(id, _)| *id == lora.base).map_or(lora.base.as_str(), |(_, name)| name);
             return Err(format!("The LoRA \"{}\" is for {of}, not for \"{model}\".", lora.id));
         }
-        if lora.adult && of_somebody {
-            return Err(format!("The LoRA \"{}\" is for adults: it is used for new pictures only, not for changing one.", lora.id));
+        if lora.new_only && given {
+            return Err(format!("The LoRA \"{}\" is used for new pictures only, not for changing one.", lora.id));
         }
         Ok(used(lora, *strength, words.as_ref()))
     }).collect()
@@ -461,29 +501,44 @@ mod tests {
         let mut noted = parts(&[("x", 1)]).unwrap();
         noted.insert("__metadata__".into(), json!({"ss_base_model_version": "sdxl_base_v1-0", "modelspec.trigger_phrase": "in the fox style"}));
         let told = told("a", Some(noted));
-        assert_eq!((told.base, told.words.as_str(), told.adult), ("sdxl", "in the fox style", false));
+        assert_eq!((told.base, told.words.as_str(), told.new_only), ("sdxl", "in the fox style", false));
         assert!(is_adult("Some-NSFW_v2.safetensors") && !is_adult("sussex-landscape") && is_helper("Qwen-Image-Lightning-4steps.safetensors"));
         assert_eq!([base_of("z_image_turbo_bf16"), base_of("animagine-xl-4.0"), base_of("anima-preview3-base"), base_of("flux-2-klein-4b-fp8"), base_of("wan2.2_i2v_high_noise_14B_fp8_scaled"), base_of("qwen_image_2.1_turbo")],
             ["z-image", "sdxl", "anima", "flux2-klein", "wan-14b", "qwen-image-2.1"]);
     }
 
-    fn lora(id: &str, base: &str, on: bool, adult: bool) -> Lora {
-        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), about: String::new(), triggers: vec![], picture: false, path: None, adult, helper: false }
+    fn lora(id: &str, base: &str, on: bool, new_only: bool) -> Lora {
+        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), about: String::new(), triggers: vec![], picture: false, path: None, new_only, helper: false }
     }
 
     #[test]
     fn those_that_are_on_go_only_with_their_own_model_and_a_program_may_name_others() {
         let all = [lora("fox", "z-image", true, false), lora("oil", "z-image", false, false), lora("ink", "sdxl", true, false), lora("late", "z-image", true, true)];
-        let names = |asked: Option<&[Asked]>, adults, given| for_picture("z_image_turbo", &all, asked, adults, given).map(|l| l.into_iter().map(|u| u.file.replace(".safetensors", "")).collect::<Vec<_>>());
+        let names = |asked: Option<&[Asked]>, given| for_picture("z_image_turbo", &all, asked, given).map(|l| l.into_iter().map(|u| u.file.replace(".safetensors", "")).collect::<Vec<_>>());
         let ask = |name: &str| Asked { name: name.into(), ..Default::default() };
-        assert_eq!(names(None, false, false).unwrap(), ["fox"]);
-        assert_eq!(names(None, true, false).unwrap(), ["fox", "late"]);
-        assert_eq!(names(None, true, true).unwrap(), ["fox"], "never on a picture somebody gave");
-        assert!(names(Some(&[]), true, false).unwrap().is_empty());
-        assert_eq!(names(Some(&[Asked { name: "OIL".into(), strength: Some(0.5), words: None }]), false, false).unwrap(), ["oil"]);
-        assert!(names(Some(&[ask("ink")]), false, false).unwrap_err().contains("Stable Diffusion XL"));
-        assert!(names(Some(&[ask("late")]), false, false).unwrap_err().contains("no LoRA"));
-        assert!(names(Some(&[ask("late")]), true, true).unwrap_err().contains("new pictures only"));
+        assert_eq!(names(None, false).unwrap(), ["fox", "late"]);
+        assert_eq!(names(None, true).unwrap(), ["fox"], "never on a picture somebody gave");
+        assert!(names(Some(&[]), false).unwrap().is_empty());
+        assert_eq!(names(Some(&[Asked { name: "OIL".into(), strength: Some(0.5), words: None }]), false).unwrap(), ["oil"]);
+        assert!(names(Some(&[ask("ink")]), false).unwrap_err().contains("Stable Diffusion XL"));
+        assert_eq!(names(Some(&[ask("late")]), false).unwrap(), ["late"]);
+        assert!(names(Some(&[ask("late")]), true).unwrap_err().contains("new pictures only"));
+    }
+
+    #[test]
+    fn a_whole_model_is_no_lora() {
+        let dir = std::env::temp_dir().join(format!("omni-is-lora-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, part: &str| {
+            let head = json!({part: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}}).to_string();
+            std::fs::write(dir.join(name), [&(head.len() as u64).to_le_bytes()[..], head.as_bytes(), &[0, 0]].concat()).unwrap();
+            is_lora(&dir.join(name))
+        };
+        assert!(write("a.safetensors", "blocks.0.attn.lora_A.weight"));
+        assert!(!write("b.safetensors", "model.diffusion_model.input_blocks.0.weight"));
+        std::fs::write(dir.join("c.safetensors"), "text").unwrap();
+        assert!(!is_lora(&dir.join("c.safetensors")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -508,7 +563,7 @@ mod tests {
         let prompt = |loras: Value| {
             let body = json!({ "loras": loras });
             let asked = asked(body.as_object().unwrap());
-            with_words("a cat on Paper", &for_picture("z_image", std::slice::from_ref(&ink), asked.as_deref(), false, false).unwrap())
+            with_words("a cat on Paper", &for_picture("z_image", std::slice::from_ref(&ink), asked.as_deref(), false).unwrap())
         };
         assert_eq!(prompt(json!(null)), "ink style, black lines, a cat on Paper", "what is said already is not said twice");
         assert_eq!(prompt(json!([{"id": "ink"}])), "ink style, black lines, a cat on Paper");
@@ -517,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_model_chooses_from_those_that_fit_and_never_one_for_adults() {
+    fn a_chat_model_chooses_from_those_that_fit() {
         let ink = Lora { about: "Ink drawings".into(), triggers: vec!["ink style".into(), "red ink".into()], ..lora("ink", "z-image", false, false) };
         let all = [ink, lora("late", "z-image", true, true), lora("oil", "sdxl", false, false)];
         let fit = to_choose("z_image_turbo", &all);

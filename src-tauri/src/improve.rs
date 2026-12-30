@@ -227,10 +227,9 @@ pub async fn on_the_way(state: &Shared, caller: &Caller, body: &mut Map<String, 
     let chosen = those_named(&better.named, &choices);
     if !chosen.is_empty() {
         let given = matches!(purpose, Purpose::Change | Purpose::VideoFromPicture);
-        let adults = state.store.config().adult_loras && !given;
         // Without a word of the program those that are on go with it too.
         let mut list = body.get("loras").and_then(Value::as_array).cloned().unwrap_or_else(|| {
-            all.iter().filter(|l| l.on && !l.helper && l.base == comfy_loras::base_of(model) && (!l.adult || adults)).map(|l| json!({"id": l.id})).collect()
+            all.iter().filter(|l| l.on && !l.helper && l.base == comfy_loras::base_of(model) && !(l.new_only && given)).map(|l| json!({"id": l.id})).collect()
         });
         let there = |id: &Value| list.iter().any(|l| l == id || l["id"] == *id);
         let new: Vec<Value> = comfy_loras::picked(&chosen, if wanted { &text } else { &words }).into_iter().filter(|p| !there(&p["id"])).collect();

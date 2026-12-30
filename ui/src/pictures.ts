@@ -51,15 +51,18 @@ export const choosing = (tools: Tool[]): Tool[] => tools.map((t) => {
     loras: { type: 'array', items: { type: 'string' }, description: `Names of LoRAs from the list, at most three, only when they clearly fit${t.function.name === 'change_picture' ? ' the change, such as another style. They work on a picture that is there too' : ''}. Write their trigger words into the text${t.function.name === 'change_picture' ? ', also when the user did not say them' : ''}.` } } } } };
 });
 
+/** Those the chat model may name. The ones for new pictures only are turned on by the user, not by it. */
+const open = (l: Lora) => !l.helper && (!l.new_only || l.on);
+
 export interface Here { id: string; film: boolean; for?: string; good_for: string }
-/** What is here for pictures and videos, as the chat model reads it. Those for adults are in `loras` only when the user has turned them on, and each use is asked. */
+/** What is here for pictures and videos, as the chat model reads it. */
 export function whatIsHere(models: Here[], loras: Lora[]): string {
   if (!models.length) return '';
-  const line = (l: Lora) => `  - LoRA ${l.id}${l.on ? ' (always on)' : ''}${l.adult ? ' (adults only, for new pictures and videos from words, only when the user clearly wants that; they are asked first)' : ''}${l.about ? `: ${l.about.slice(0, 160)}` : ''}${l.triggers.length ? ` [trigger words: ${l.triggers.slice(0, 8).map((w) => w.slice(0, 80)).join(', ')}]` : ''}`;
+  const line = (l: Lora) => `  - LoRA ${l.id}${l.on ? ' (always on)' : ''}${l.new_only ? ' (only for new pictures and videos from words)' : ''}${l.about ? `: ${l.about.slice(0, 160)}` : ''}${l.triggers.length ? ` [trigger words: ${l.triggers.slice(0, 8).map((w) => w.slice(0, 80)).join(', ')}]` : ''}`;
   const told = new Set<string>();
   const list = [false, true].flatMap((film) => models.filter((m) => m.film === film).slice(0, 12).flatMap((m, i) => {
-    const mine = m.for && !told.has(m.for) ? loras.filter((l) => l.for === m.for && !l.helper).slice(0, 24) : [];
-    const same = m.for && told.has(m.for) && loras.some((l) => l.for === m.for && !l.helper);
+    const mine = m.for && !told.has(m.for) ? loras.filter((l) => l.for === m.for && open(l)).slice(0, 24) : [];
+    const same = m.for && told.has(m.for) && loras.some((l) => l.for === m.for && open(l));
     if (m.for) told.add(m.for);
     return [`- ${m.id} (${film ? 'videos' : 'pictures'}${i ? '' : ', the usual one'})${m.good_for ? `: ${m.good_for}` : ''}${same ? '. Takes the same LoRAs as the one of its kind above' : ''}`, ...mine.map(line)];
   }));
@@ -69,7 +72,7 @@ export function whatIsHere(models: Here[], loras: Lora[]): string {
 /** What the chat model asked for, by the names that are there. The trigger words it wrote are enough; without any the Hub says all. */
 export function pickedFrom(asked: unknown, prompt: string, loras: Lora[]): Picked[] {
   const names = (Array.isArray(asked) ? asked : typeof asked === 'string' ? asked.split(',') : []).map((n) => String((n as { id?: unknown; name?: unknown } | null)?.id ?? (n as { name?: unknown } | null)?.name ?? n).trim().replace(/^LoRA /i, '').toLowerCase());
-  return loras.filter((l) => !l.helper && names.includes(l.id.toLowerCase())).slice(0, 3).map((l) => {
+  return loras.filter((l) => open(l) && names.includes(l.id.toLowerCase())).slice(0, 3).map((l) => {
     const words = l.triggers.filter((w) => prompt.toLowerCase().includes(w.toLowerCase()));
     return { id: l.id, ...(words.length && { words }) };
   });
@@ -192,15 +195,11 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   // So does one the user has chosen a picture for: they expect to see it changed.
   const base = !film && !changes && known.local && (!(await world.makesNew(model)) || (world.aimed && (await world.takesPicture?.(model)))) ? await world.picture('newest') : [];
   let used = picks.filter((p) => !world.kindOf || world.loras?.find((l) => l.id === p.id)?.for === world.kindOf(model));
-  // One for adults never goes on a picture that is there, turned on or not.
-  const adult = (p: Picked) => !!world.loras?.find((l) => l.id === p.id)?.adult;
-  if (sources.length || base.length) used = used.filter((p) => !adult(p));
-  // One that the user has not turned on is asked for each time.
-  const daring = used.filter((p) => { const l = world.loras?.find((x) => x.id === p.id); return l?.adult && !l.on; });
-  if (daring.length && (!known.local || !(await world.allow(daring.length === 1 ? 'Use a LoRA for adults?' : 'Use LoRAs for adults?', `${daring.map((p) => p.id).join(', ')}. The chat wants it for: “${wish.slice(0, 300)}”. If you say no, it is made without it.`)))) used = used.filter((p) => !daring.includes(p));
+  // One for new pictures only never goes on a picture that is there, turned on or not.
+  if (sources.length || base.length) used = used.filter((p) => !world.loras?.find((l) => l.id === p.id)?.new_only);
   const loras = used.length > 0 && known.local && { loras: used };
   const left = picks.filter((p) => !used.includes(p)).map((p) => p.id);
-  const by = `${left.length ? ` Without ${left.join(', ')}: ${sources.length || base.length ? 'a LoRA works only with its own kind of model, and one for adults never on a picture that is there' : 'it is for another kind of model, or the user said no'}.` : ''} Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
+  const by = `${left.length ? ` Without ${left.join(', ')}: ${sources.length || base.length ? 'it is for another kind of model, or for new pictures only' : 'it is for another kind of model'}.` : ''} Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
     const seconds = Number(input.seconds) ? { seconds: Math.min(10, Math.max(1, Number(input.seconds))) } : {};

@@ -69,8 +69,7 @@ function Card({ model, engine, here, onDone }: { model: FoundModel; engine: stri
         <p className="truncate text-[13px] text-muted" title={model.by}>{model.by} · {many(model.downloads)} downloads</p>
         <p className="flex flex-wrap gap-1">{model.services.map((s) => <span key={s} className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted">{SERVICE_LABELS[s]}</span>)}
           {model.parameters > 0 && <span className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted" title="How big it is: more knows more, and needs more memory">{(model.parameters / 1e9).toFixed(model.parameters < 1e10 ? 1 : 0)}B</span>}
-          {model.context > 0 && <span className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted" title="How much it can read at once, in tokens">reads {many(model.context)}</span>}
-          {model.adult && <span className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-warn">18+</span>}</p>
+          {model.context > 0 && <span className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted" title="How much it can read at once, in tokens">reads {many(model.context)}</span>}</p>
         <p className={cx('mt-1 text-[13px]', tone)}>{fit}</p>
         <p className="flex justify-between gap-2 text-[12px]"><span className="truncate text-muted" title={model.license}>{model.license}</span><span className="shrink-0"><Link url={model.page}>Its page</Link></span></p>
         {now.error && <p role="alert" className="text-[12px] break-words text-bad">{now.error}</p>}

@@ -57,8 +57,9 @@ export const modelOptions = (model: string) => invoke<Takes>('model_options', { 
 /** As base64; null when it has none. */
 export const loraPicture = (id: string) => invoke<string | null>('lora_picture', { id });
 export const loraPictureSet = (id: string, base64: string) => invoke<void>('lora_picture_set', { id, base64 });
-export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base: string; adult: boolean }) => invoke<void>('lora_set', { id, chosen });
-export const lorasAdults = (on: boolean) => invoke<void>('loras_adults', { on });
+export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base: string }) => invoke<void>('lora_set', { id, chosen });
+/** The user chooses files on this computer for one kind of model; nothing is given back when they close the window. */
+export const loraAdd = (base: string) => invoke<{ id: string; for: string }[]>('lora_add', { base });
 export const civitaiView = () => invoke<CivitaiView>('civitai_view');
 export const civitaiSave = (address: string, key: string, remove = false) => invoke<string>('civitai_save', { address, key, remove });
 export const civitaiSignIn = () => invoke<void>('civitai_sign_in');

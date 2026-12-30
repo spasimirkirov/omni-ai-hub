@@ -3,9 +3,9 @@ import test from 'node:test';
 import type { Lora, Takes } from './types.ts';
 import { NOTHING, planOf, planText, readWishes, shapeOf, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
 
-const lora = (id: string, more: Partial<Lora> = {}): Lora => ({ id, for: 'zimage', on: false, strength: 1, words: '', triggers: [], picture: false, adult: false, helper: false, ...more });
+const lora = (id: string, more: Partial<Lora> = {}): Lora => ({ id, for: 'zimage', on: false, strength: 1, words: '', triggers: [], picture: false, new_only: false, helper: false, ...more });
 const takes = (more: Partial<Takes> = {}): Takes => ({ model: 'comfyui/z', service: 'images', sizes: { normal: { square: '1024x1024', wide: '1216x832' }, large: { square: '1536x1536', wide: '1824x1248' } }, n: 10, seed: true, negative_prompt: true, steps: { min: 1, max: 80, usual: 25 }, cfg: { min: 1, max: 15, usual: 4 }, loras: 'zimage', makes_new: true, from_picture: true, pictures: 0, ...more });
-const all = [lora('ink', { on: true, strength: 0.7, triggers: ['ink style', 'black lines'] }), lora('late', { adult: true, on: true }), lora('fast', { helper: true, on: true }), lora('other', { for: 'sdxl', on: true })];
+const all = [lora('ink', { on: true, strength: 0.7, triggers: ['ink style', 'black lines'] }), lora('late', { new_only: true, on: true }), lora('fast', { helper: true, on: true }), lora('other', { for: 'sdxl', on: true })];
 
 test('without a choice only the size is said, and the Hub uses the LoRAs that are on', () => {
   assert.deepEqual(wanted(takes(), NOTHING, all, false), { size: '1024x1024' });
@@ -56,7 +56,7 @@ test('a LoRA goes with its strength and only the words that are on', () => {
   const ink = all[0]!;
   const off = withPick(NOTHING, ink, { off: ['black lines'] });
   assert.deepEqual(wanted(takes(), off, all, false).loras, [{ id: 'ink', strength: 0.7, words: ['ink style'] }, { id: 'late', strength: 1 }]);
-  assert.deepEqual(wanted(takes(), off, all, true).loras, [{ id: 'ink', strength: 0.7, words: ['ink style'] }], 'never one for adults on a given picture');
+  assert.deepEqual(wanted(takes(), off, all, true).loras, [{ id: 'ink', strength: 0.7, words: ['ink style'] }], 'never one for new pictures only on a given picture');
   const none = withPick(withPick(off, ink, { on: false }), all[1]!, { on: false });
   assert.deepEqual(wanted(takes(), none, all, false).loras, []);
   assert.deepEqual(stateOf(ink, none), { on: false, strength: 0.7, off: ['black lines'] }, 'the rest is remembered');

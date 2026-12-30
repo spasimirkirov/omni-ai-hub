@@ -25,7 +25,7 @@ downloaded before you press **Download**.
 
 The list is kept on your computer. It is read again when it is older than a day, or when you press **Refresh catalog**. If a source does not
 answer, what was read from it before stays. **Where from, and what is left out?** says how many each source has, how many you see, and why
-the others are not there. Civitai's workflows for adults are left out.
+the others are not there. From Civitai only those it marks as for everyone are listed.
 
 **Finding one.** Choose what it does: Text to Video, Video Editing, Video Upscale, Frame Interpolation, Motion Transfer, Character
 Replacement, Lip Sync, Video Extension, Audio to Video and more. The other filters are where it runs, the form of its model (GGUF, FP8,
@@ -61,7 +61,7 @@ page; it does not install them, because they are programs of other people. Get t
 
 ## Video packs
 
-**Providers › ComfyUI › Video packs** joins a video model with LoRAs that go with it: camera moves, effects, movement, styles, and for adults those from words. What is inside is
+**Providers › ComfyUI › Video packs** joins a video model with LoRAs that go with it: camera moves, effects, movement and styles. What is inside is
 looked up in Civitai when you open a pack. Take away what you do not want and press **Download**; what you have already is not downloaded again.
 
 ## Delete a model
@@ -73,22 +73,20 @@ model you have can use the same LoRAs, they stay. Text encoders and VAEs stay to
 
 **Providers › ComfyUI › LoRAs** lists the small files that teach a model a style, a character or a thing. The Hub reads from each file
 which model it is for and shows it there; if it cannot tell, say so under **Change**. Turn one on and it is added to every picture made
-with that kind of model, as strong as its slider says. **Open the folder** is where new ones go. Words a LoRA listens to are put before
+with that kind of model, as strong as its slider says. Words a LoRA listens to are put before
 the prompt. They are not added to workflows of your own: a workflow says itself what it uses.
 
-LoRAs for adults (18+) are hidden and not used until you sign in to Civitai (or save a key) and say that you are 18 and want them.
-Sign out, and they are off again. The Hub knows them by their name and
-notes, so it can miss one: mark it under **Change**. In the chat the model may choose one, but asks you each time. They are used for new pictures only, never for changing a picture you give, and
-many models refuse them. Do not make such pictures of real people or of anybody under 18.
+**Your own LoRAs:** press **Add a LoRA** under the model it is for, and choose the `.safetensors` file on your computer. The same button is in the settings on the
+right of the Playground. The Hub copies the file to your ComfyUI and leaves yours where it is. When the file itself says that it is for another model, it goes there. It is off until
+you turn it on; write its trigger words under **Change**. **Open the folder** shows where they are, and files you put there yourself appear too.
+A few LoRAs work only for new pictures, not for changing a picture you give: the settings say so beside them.
 
 **Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and
-put in the folder of your ComfyUI. **SFW** and **NSFW** choose what you see: SFW is on, NSFW is off every time you open the page. The row
-beside them shows only styles, characters, clothing and so on (Civitai only). The Hub remembers what you looked for and the page you were on, also after a restart. Press a card for its words, its tags and all that its maker allows. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
+put in the folder of your ComfyUI. The row
+of buttons shows only styles, characters, clothing and so on (Civitai only). The Hub remembers what you looked for and the page you were on, also after a restart. Press a card for its words, its tags and all that its maker allows. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
 Civitai let only signed in people download: press **Sign in with Civitai** under **Providers › LoRAs**, or paste a free key there. The
 sign-in lets the Hub look at models and download them, nothing else; tick **Stay connected** on the page of Civitai, or it lasts an hour. Both are kept in the safe place of your system and sent only to
-Civitai; a key also to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
-young people with pictures for adults are never shown. The pictures of those for adults are blurred until you press the eye on them (the gear turns
-this off until the Hub is started again); a press
+Civitai; a key also to the address you wrote there. Shown are the ones the two sites mark as for everyone, without those that Civitai says are of real people, and none for undressing somebody. A press
 on any picture shows it bigger, with the others of its maker.
 
 Some makers on Hugging Face give a model only to people who signed in and agreed to their terms. Press **Sign in with Hugging Face** under

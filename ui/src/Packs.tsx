@@ -5,11 +5,10 @@ import { CivitaiCard } from './Civitai.tsx';
 import { Pictures } from './GetLoras.tsx';
 import { gigabytes } from './live.ts';
 import { FITS } from './logic.ts';
-import { AdultsAsk } from './Loras.tsx';
 import type { ComfyView, FoundLora, LorasView } from './types.ts';
 import { Button, cx, Link, Modal, Note, Toast } from './ui.tsx';
 
-interface Kit { id: string; name: string; about: string; /** Its model: a set of Get models. */ set: string; base: string; ask: { words?: string; tag?: string }[]; adult?: boolean }
+interface Kit { id: string; name: string; about: string; /** Its model: a set of Get models. */ set: string; base: string; ask: { words?: string; tag?: string }[] }
 /** Only what to look for: what is in a pack comes from Civitai at the moment of asking. */
 const KITS: Kit[] = [
   { id: 'camera', name: 'Camera moves', about: 'The camera flies, turns, tilts or comes closer. Starts from a picture.', set: 'wan2.2-14b-i2v', base: 'wan-14b', ask: [{ words: 'camera' }, { words: 'drone' }] },
@@ -19,8 +18,6 @@ const KITS: Kit[] = [
   { id: 'sliders', name: 'Sliders, from words', about: 'More or less light, detail and so on, as strong as you set them.', set: 'wan2.2-14b-t2v', base: 'wan-14b-t2v', ask: [{ words: 'slider' }] },
   { id: 'middle', name: 'For a middle card', about: 'Effects and styles for Wan 5B, from words or from a picture.', set: 'wan2.2-5b', base: 'wan-5b', ask: [{ tag: 'style' }, { tag: 'action' }, { tag: 'concept' }] },
   { id: 'small', name: 'For a small card', about: 'Styles for the smallest Wan, from words.', set: 'wan2.1-1.3b', base: 'wan-1.3b', ask: [{ tag: 'style' }] },
-  { id: 'nsfw', name: 'NSFW, from words', about: 'For adults. The most downloaded ones for Wan 14B.', set: 'wan2.2-14b-t2v', base: 'wan-14b-t2v', ask: [{}], adult: true },
-  { id: 'nsfw-middle', name: 'NSFW, for a middle card', about: 'For adults. For Wan 5B, only with videos from words.', set: 'wan2.2-5b', base: 'wan-5b', ask: [{}], adult: true },
 ];
 const SHOWN = 12;
 const TICKED = 5;
@@ -35,7 +32,7 @@ function Inside({ kit, set, view, onClose, onGet }: { kit: Kit; set?: ComfyView[
   const look = useCallback(() => {
     setError('');
     setFound(null);
-    void Promise.all(kit.ask.map((a) => api.loraSearch({ from: 'civitai', base: kit.base, words: a.words ?? '', tag: a.tag ?? '', newest: false, safe: !kit.adult, adult: !!kit.adult, next: '' }))).then((pages) => {
+    void Promise.all(kit.ask.map((a) => api.loraSearch({ from: 'civitai', base: kit.base, words: a.words ?? '', tag: a.tag ?? '', newest: false, next: '' }))).then((pages) => {
       const all = new Map(pages.flatMap((p) => p.found).map((l) => [l.page, l]));
       const best = [...all.values()].sort((a, b) => b.downloads - a.downloads).slice(0, SHOWN);
       setFound(best);
@@ -58,7 +55,7 @@ function Inside({ kit, set, view, onClose, onGet }: { kit: Kit; set?: ComfyView[
           const flip = () => { const next = new Set(ticked); if (on) next.delete(l.page); else next.add(l.page); setTicked(next); };
           return (
             <li key={l.page} className={cx('flex gap-3 rounded-xl border p-2', on && !isHere(l) ? 'border-accent' : 'border-line')}>
-              <span className="w-24 shrink-0 self-start overflow-hidden rounded-lg">{l.pictures.length ? <Pictures lora={l} blur onOpen={flip} /> : <span className="grid aspect-square place-items-center bg-raised text-muted"><Clapperboard size={22} aria-hidden /></span>}</span>
+              <span className="w-24 shrink-0 self-start overflow-hidden rounded-lg">{l.pictures.length ? <Pictures lora={l} onOpen={flip} /> : <span className="grid aspect-square place-items-center bg-raised text-muted"><Clapperboard size={22} aria-hidden /></span>}</span>
               <label className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-[13px]">
                 <span className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-[var(--color-accent)]" checked={on || isHere(l)} disabled={isHere(l)} onChange={flip} /><b className="line-clamp-2 text-[14px]">{l.name}</b></span>
                 <span className="line-clamp-2 text-muted">{l.about || l.words || 'Its maker wrote no description.'}</span>
@@ -66,7 +63,6 @@ function Inside({ kit, set, view, onClose, onGet }: { kit: Kit; set?: ComfyView[
               </label>
             </li>);
         })}</ul>
-        {kit.adult && <p className="text-[13px] text-muted">Used for videos from words only, never with a picture you give. They stay off until you turn them on under LoRAs.</p>}
       </div>
       <div className="sticky -bottom-5 mt-4 flex justify-end gap-2 bg-panel py-3"><Button onClick={onClose}>Cancel</Button>
         <Button look="main" disabled={!found || !chosen.length && !set?.missing || set?.fit === 'too_big'} onClick={() => { onGet(chosen); onClose(); }}>{size ? `Download ${gigabytes(size)}` : 'Download'}{chosen.length > 0 && ` · ${chosen.length} LoRA${chosen.length === 1 ? '' : 's'}`}</Button></div>
@@ -78,7 +74,6 @@ function Inside({ kit, set, view, onClose, onGet }: { kit: Kit; set?: ComfyView[
 export function Packs({ sets, folder, onDone }: { sets: ComfyView['sets']; folder: boolean; onDone: () => void }) {
   const [view, setView] = useState<LorasView | null>(null);
   const [open, setOpen] = useState<Kit | null>(null);
-  const [asking, setAsking] = useState<Kit | null>(null);
   const [account, setAccount] = useState(false);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [, redraw] = useState(0);
@@ -113,15 +108,14 @@ export function Packs({ sets, folder, onDone }: { sets: ComfyView['sets']; folde
         const [fit, tone] = FITS[set?.fit ?? 'fits'];
         return (
           <li key={kit.id} className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-4">
-            <b className="flex items-center gap-2 text-[15px]"><Clapperboard size={16} aria-hidden />{kit.name}{kit.adult && <span className="ml-auto rounded-md bg-raised px-1.5 text-[12px]">18+</span>}</b>
+            <b className="flex items-center gap-2 text-[15px]"><Clapperboard size={16} aria-hidden />{kit.name}</b>
             <p className="min-h-10 text-[13px] leading-5 text-muted">{kit.about}</p>
             <p className="flex justify-between gap-2 text-[12px]"><span className="truncate text-muted" title={set?.name}>{set?.name}</span>
               {set?.missing ? <span className={cx('shrink-0', { good: 'text-good', warn: 'text-warn', bad: 'text-bad' }[tone])}>{fit} · {gigabytes(set.missing)}</span> : <span className="flex shrink-0 items-center gap-1 text-good"><Check size={12} aria-hidden />You have the model</span>}</p>
-            <Button className="mt-auto" busy={going.has(kit.id)} disabled={!folder || !view || going.has(kit.id)} onClick={() => (kit.adult && !view?.adults ? setAsking(kit) : setOpen(kit))}><Eye size={14} aria-hidden />{going.has(kit.id) ? 'Downloading' : 'Look inside'}</Button>
+            <Button className="mt-auto" busy={going.has(kit.id)} disabled={!folder || !view || going.has(kit.id)} onClick={() => setOpen(kit)}><Eye size={14} aria-hidden />{going.has(kit.id) ? 'Downloading' : 'Look inside'}</Button>
           </li>);
       })}</ul>
       {open && view && <Inside kit={open} set={sets.find((s) => s.id === open.set)} view={view} onClose={() => setOpen(null)} onGet={(loras) => void get(open, loras)} />}
-      {asking && <AdultsAsk account={!!view?.account} onClose={() => setAsking(null)} onOn={async () => { await look(); setOpen(asking); }} />}
       {account && <Modal title="Some of these need your Civitai account" onClose={() => setAccount(false)}><CivitaiCard onSaved={() => { setAccount(false); setSaid({ tone: 'good', text: 'Good. Open the pack and press Download again: it goes on from where it stopped.' }); }} /></Modal>}
     </div>
   );

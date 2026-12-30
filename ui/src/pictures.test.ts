@@ -17,14 +17,14 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
   return { w, done };
 }
 
-const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, adult: false, helper: false, ...more });
-const INK = [lora('ink', 'z', { about: 'Ink drawings', triggers: ['ink style', 'red ink'] }), lora('late', 'z', { adult: true, on: true }), lora('walk', 'wan')];
+const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, new_only: false, helper: false, ...more });
+const INK = [lora('ink', 'z', { about: 'Ink drawings', triggers: ['ink style', 'red ink'] }), lora('late', 'z', { new_only: true, on: true }), lora('walk', 'wan')];
 
-test('a chat model reads what is here, and which are only for adults', () => {
+test('a chat model reads what is here, and which are for new pictures only', () => {
   const said = whatIsHere([{ id: 'c/z', film: false, for: 'z', good_for: 'photos' }, { id: 'c/z2', film: false, for: 'z', good_for: '' }, { id: 'c/wan', film: true, for: 'wan', good_for: 'videos' }], INK);
   assert.match(said, /c\/z \(pictures, the usual one\): photos\n {2}- LoRA ink: Ink drawings \[trigger words: ink style, red ink\]\n.*late.*\n- c\/z2 \(pictures\)\. Takes the same/);
   assert.match(said, /c\/wan \(videos, the usual one\): videos\n {2}- LoRA walk/);
-  assert.match(said, /LoRA late \(always on\) \(adults only/);
+  assert.match(said, /LoRA late \(always on\) \(only for new pictures/);
   assert.equal(whatIsHere([], INK), '');
   assert.deepEqual(pickedFrom(['INK', 'nothing'], 'A fox, Ink style', INK), [{ id: 'ink', words: ['ink style'] }]);
   assert.deepEqual(pickedFrom([{ name: 'ink' }], 'A fox', INK), [{ id: 'ink' }]);
@@ -53,17 +53,15 @@ test('a LoRA goes on a change too, with a model that can change pictures', async
   assert.ok(!('loras' in (done[1] as [object])[0]) && /Without late/.test(said.text));
 });
 
-test('a LoRA for adults is used only when the user says yes', async () => {
-  const late = lora('late', 'z', { adult: true });
-  for (const yes of [true, false]) {
-    const asked: string[] = [];
-    const { w, done } = world({ loras: [late], allow: async (title) => { asked.push(title); return yes; } });
+test('a LoRA for new pictures only is used when the user has turned it on, and never on a picture that is there', async () => {
+  for (const on of [true, false]) {
+    const { w, done } = world({ loras: [lora('late', 'z', { new_only: true, on })] });
     await usePictures('make_picture', { prompt: 'words', loras: ['late'] }, w);
-    assert.deepEqual([asked.length, 'loras' in (done[0] as [object])[0]], [1, yes]);
+    assert.deepEqual([done.length, 'loras' in (done[0] as [object])[0]], [1, on], 'and nothing is asked');
   }
-  const { w, done } = world({ loras: [late], aimed: true, takesPicture: async () => true });
+  const { w, done } = world({ loras: [lora('late', 'z', { new_only: true, on: true })], aimed: true, takesPicture: async () => true });
   await usePictures('make_picture', { prompt: 'words', loras: ['late'] }, w);
-  assert.ok(done.length === 1 && !('loras' in (done[0] as [object])[0]), 'not on a given picture, and nothing is asked');
+  assert.ok(done.length === 1 && !('loras' in (done[0] as [object])[0]));
 });
 
 test('the picture the user has chosen is what is worked on', async () => {

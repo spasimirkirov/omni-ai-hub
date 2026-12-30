@@ -214,14 +214,14 @@ async fn find(State(state): State<Shared>, Query(q): Query<HashMap<String, Strin
     }
 }
 
-/// The LoRAs for pictures. Those for adults only when the user has turned them on.
+/// The LoRAs for pictures.
 async fn loras(State(state): State<Shared>) -> Response {
     let config = state.store.config();
     let mut all = match (state.comfy.get(), comfy::mine(&config)) {
         (Some(comfy), Some(provider)) => comfy.loras(provider).await,
         _ => vec![],
     };
-    all.retain(|l| !l.helper && (!l.adult || config.adult_loras));
+    all.retain(|l| !l.helper);
     Json(json!({"object": "list", "data": all})).into_response()
 }
 
@@ -229,7 +229,7 @@ async fn loras(State(state): State<Shared>) -> Response {
 async fn lora_picture(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     let config = state.store.config();
     let raw = match (state.comfy.get(), comfy::mine(&config), q.get("id")) {
-        (Some(comfy), Some(provider), Some(id)) => comfy.lora_picture(provider, id, config.adult_loras).await,
+        (Some(comfy), Some(provider), Some(id)) => comfy.lora_picture(provider, id).await,
         _ => None,
     };
     match raw {

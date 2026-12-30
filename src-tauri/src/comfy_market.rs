@@ -261,7 +261,7 @@ fn from_file(repo: usize, path: &str, sum: &str, flow: &Value) -> Entry {
     }
 }
 
-/// One of Civitai, or why it is left out. Those for adults stay out: they would work on a picture that is given.
+/// One of Civitai, or why it is left out. Only those for everyone are in: they would work on a picture that is given.
 fn from_civitai(model: &Value) -> Result<Entry, &'static str> {
     let tags = texts(&model["tags"]);
     let name = text(&model["name"]);
@@ -271,7 +271,7 @@ fn from_civitai(model: &Value) -> Result<Entry, &'static str> {
         return Err("Never shown: about real people, minors or undressing");
     }
     if model["nsfw"] == true || crate::comfy_loras::is_adult(&name) || tags.iter().any(|t| crate::comfy_loras::is_adult(t)) {
-        return Err("For adults");
+        return Err("Marked in Civitai as not for everyone");
     }
     let version = &model["modelVersions"][0];
     let file = workflow_file(version).ok_or("No file with a workflow in it")?;
@@ -707,10 +707,10 @@ mod tests {
     }
 
     #[test]
-    fn those_for_adults_and_refused_ones_of_civitai_stay_out() {
+    fn those_not_for_everyone_and_refused_ones_of_civitai_stay_out() {
         let model = |name: &str, nsfw: bool| json!({"id": 5, "name": name, "nsfw": nsfw, "tags": ["video"], "modelVersions": [{"baseModel": "Wan Video", "files": [{"id": 1, "name": "x.zip", "sizeKB": 9.0}], "images": [{"type": "video", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/orig"}]}]});
         assert_eq!(from_civitai(&model("Wan GGUF", false)).unwrap().film, "https://image.civitai.com/a/b/transcode=true,width=450/x.mp4");
-        assert_eq!(from_civitai(&model("Wan", true)).unwrap_err(), "For adults");
+        assert_eq!(from_civitai(&model("Wan", true)).unwrap_err(), "Marked in Civitai as not for everyone");
         assert!(from_civitai(&model("Undress anyone", false)).is_err());
     }
 }

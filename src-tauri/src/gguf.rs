@@ -30,7 +30,6 @@ pub struct Model {
     pub context: u64,
     pub parameters: u64,
     pub services: Vec<&'static str>,
-    pub adult: bool,
     /// From the smallest.
     pub sizes: Vec<Size>,
     /// The one of them to take on this computer.
@@ -114,7 +113,7 @@ fn model(said: &Value, embeds: bool, machine: &Machine) -> Option<Model> {
     Some(Model {
         id: format!("hf.co/{id}"), name: short.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: said["downloads"].as_u64().unwrap_or(0),
         license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
-        context: said["gguf"]["context_length"].as_u64().unwrap_or(0), parameters, services, adult: tags.contains(&"not-for-all-audiences"), best: best(&sizes), sizes,
+        context: said["gguf"]["context_length"].as_u64().unwrap_or(0), parameters, services, best: best(&sizes), sizes,
     })
 }
 

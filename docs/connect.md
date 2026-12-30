@@ -261,7 +261,7 @@ load it, unload it and say how much it reads. `404` for `/v1/hub/models` means a
 
 ```json
 { "object": "list", "next": "…", "data": [{ "id": "hf.co/unsloth/Qwen3-4B-GGUF", "name": "Qwen3 4B", "by": "unsloth", "downloads": 120000, "license": "apache-2.0",
-  "context": 40960, "parameters": 4022468096, "services": ["chat"], "adult": false, "best": "Q4_K_M",
+  "context": 40960, "parameters": 4022468096, "services": ["chat"], "best": "Q4_K_M",
   "sizes": [{ "tag": "Q4_K_M", "size": 2514000000, "fit": "fits" }] }] }
 ```
 
@@ -553,12 +553,12 @@ one with the same words and settings and the same picture comes back. Show it, s
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
 - **LoRAs** (ComfyUI): small files that teach a model a style or a character. Without a word from you those the user turned on for the
   model are used. To choose: `"loras": ["ink-style", { "id": "my-hero", "strength": 0.8 }]`; `[]` means none. `GET /v1/hub/loras`
-  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `triggers`, `about` (what it does, may be empty), `picture`, `adult`. One for another kind of model is an error `400`.
-  Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
+  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `triggers`, `about` (what it does, may be empty), `picture`, `new_only`. One for another kind of model is an error `400`.
+  One with `new_only` is used for new pictures and videos from words; naming it for a change to a picture is an error `400`.
   **Trigger words** wake a LoRA. The Hub puts its usual ones (`words`) before the prompt. `triggers` are all that it knows: show them as little buttons and send
   what was chosen, `{ "id": "my-hero", "words": ["red cloak"] }`; `[]` adds none. When `picture` is true, `GET /v1/hub/loras/picture?id=my-hero` gives a small one.
   **Let the chat model choose**, for new pictures, changes and videos: `"loras": "auto"`, or `["auto", "my-hero"]` to add to your own. It reads what each LoRA does, takes at most three that clearly fit
-  the prompt, and writes their trigger words. It never takes one for adults, and when nothing fits none is added. With a chat of your own, give your model the
+  the prompt, and writes their trigger words. It never takes one with `new_only` by itself, and when nothing fits none is added. With a chat of your own, give your model the
   list of `GET /v1/hub/loras` instead, and let it name them in its call.
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with

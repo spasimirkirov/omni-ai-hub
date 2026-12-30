@@ -126,10 +126,10 @@ export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boole
   const itself = given && (!film || (!like && ['', 'clip', 'test', 'best'].includes(wishes.preset))) || plan.quick || (body.quick === true && !wishes.preset);
   const negative = [wishes.negative.trim(), typeof body.negative_prompt === 'string' ? body.negative_prompt.trim() : ''].filter(Boolean).join(', ');
   const there = fitting(loras, takes);
-  // One for adults never changes a picture somebody gave.
+  // One for new pictures only never changes a picture somebody gave.
   // The chat model adds to what is on; it does not bring back what was turned off here.
   const pick = (l: Lora) => (wishes.loras[l.for]?.[l.id]?.on === false ? undefined : body.loras?.find((p) => p.id === l.id));
-  const used = there.map((l) => { const is = stateOf(l, wishes); const by = pick(l); return { l, is, words: by?.words?.filter((w) => !is.off.includes(w)) ?? (is.off.length ? l.triggers.filter((w) => !is.off.includes(w)) : undefined), on: is.on || !!by }; }).filter(({ l, on }) => on && !(given && l.adult));
+  const used = there.map((l) => { const is = stateOf(l, wishes); const by = pick(l); return { l, is, words: by?.words?.filter((w) => !is.off.includes(w)) ?? (is.off.length ? l.triggers.filter((w) => !is.off.includes(w)) : undefined), on: is.on || !!by }; }).filter(({ l, on }) => on && !(given && l.new_only));
   const own = there.some((l) => wishes.loras[l.for]?.[l.id] || pick(l));
   return {
     ...(size && !itself && { size }),

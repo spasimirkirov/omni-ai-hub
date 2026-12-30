@@ -744,8 +744,8 @@ impl Comfy {
         self.dir.join("lora-pictures")
     }
 
-    pub async fn lora_picture(&self, provider: &Provider, id: &str, adults: bool) -> Option<Vec<u8>> {
-        let lora = self.loras(provider).await.into_iter().find(|l| l.id == id && (adults || !l.adult))?;
+    pub async fn lora_picture(&self, provider: &Provider, id: &str) -> Option<Vec<u8>> {
+        let lora = self.loras(provider).await.into_iter().find(|l| l.id == id)?;
         let kept = self.lora_pictures();
         tokio::task::spawn_blocking(move || crate::comfy_loras::picture(&kept, &lora)).await.ok()?
     }
@@ -771,6 +771,12 @@ impl Comfy {
     /// Where the user puts new ones.
     pub fn loras_folder(&self) -> Option<PathBuf> {
         self.models_folder().map(|m| m.join("loras"))
+    }
+
+    /// Copies files of the user in the folder for LoRAs. Gives their ids. What is there already stays as it is.
+    pub async fn add_loras(&self, files: Vec<PathBuf>) -> Result<Vec<String>, String> {
+        let folder = self.loras_folder().ok_or("Choose your ComfyUI under Setup first.")?;
+        tokio::task::spawn_blocking(move || crate::comfy_loras::copy_in(&files, &folder)).await.map_err(|e| e.to_string())?
     }
 
     async fn on_disk(&self) -> Option<Files> {
@@ -990,8 +996,7 @@ impl Comfy {
             }
             None => {
                 let files = files(&self.client, base).await.ok_or_else(|| no("ComfyUI stopped answering.", "comfyui_error"))?;
-                let adults = self.store.config().adult_loras;
-                let mut loras = crate::comfy_loras::for_picture(model, &self.loras(provider).await, wish.loras.as_deref(), adults, !pictures.is_empty()).map_err(wrong)?;
+                let mut loras = crate::comfy_loras::for_picture(model, &self.loras(provider).await, wish.loras.as_deref(), !pictures.is_empty()).map_err(wrong)?;
                 // One that ComfyUI does not see would spoil the whole picture.
                 loras.retain(|l| files.loras.contains(&l.file));
                 wish.prompt = crate::comfy_loras::with_words(&wish.prompt, &loras);

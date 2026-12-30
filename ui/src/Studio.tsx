@@ -200,7 +200,7 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
       </div>
       <SettingsBar kind={kind} place="studio" visible={visible} given={given} like={like}
         better={{ on: better, writer, set: (on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); } }}
-        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-studio', on ? 'yes' : 'no'); }, what: 'LoRAs that fit your words', about: 'Your chat model reads what each LoRA does and adds those that fit, with their trigger words. Those you turned on stay. One for adults is never added by itself.' }} />
+        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-studio', on ? 'yes' : 'no'); }, what: 'LoRAs that fit your words', about: 'Your chat model reads what each LoRA does and adds those that fit, with their trigger words. Those you turned on stay.' }} />
     </div>
   );
 }

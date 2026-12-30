@@ -992,12 +992,6 @@ async fn comfy_open(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
 struct LorasView {
     loras: Vec<crate::comfy_loras::Lora>,
     bases: Vec<(&'static str, &'static str)>,
-    /// The user has said they are 18 and want them.
-    adults: bool,
-    /// Those for adults can be turned on only with an account at Civitai.
-    account: bool,
-    /// How many are not shown because of that.
-    hidden: usize,
     folder: String,
     /// The family of each model that is here, and what it is good for.
     models: Vec<(String, &'static str, &'static str)>,
@@ -1006,12 +1000,9 @@ struct LorasView {
 #[tauri::command]
 async fn loras_view(hub: State<'_, Hub>) -> Answer<LorasView> {
     let provider = hub.comfy_provider();
-    let adults = adult_loras(&hub)?;
-    let mut loras = hub.comfy().loras(&provider).await;
-    let before = loras.len();
-    loras.retain(|l| adults || !l.adult);
+    let loras = hub.comfy().loras(&provider).await;
     let models = provider.models.iter().filter(|m| !m.id.starts_with("workflow/")).map(|m| (m.id.clone(), crate::comfy_loras::base_of(&m.id), crate::comfy_loras::good_for(&m.id))).collect();
-    Ok(LorasView { account: at_civitai(&hub), hidden: before - loras.len(), loras, bases: crate::comfy_loras::BASES.to_vec(), adults, folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
+    Ok(LorasView { loras, bases: crate::comfy_loras::BASES.to_vec(), folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
 }
 
 #[tauri::command(async)]
@@ -1021,39 +1012,10 @@ fn lora_set(hub: State<'_, Hub>, id: String, chosen: crate::comfy_loras::Chosen)
     }
     hub.store.update(|config| {
         let about = chosen.about.clone().or_else(|| config.loras.get(&id)?.about.clone());
-        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), about, ..chosen });
+        let new_only = config.loras.get(&id).and_then(|l| l.new_only);
+        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), about, new_only, ..chosen });
         Ok(())
     })
-}
-
-#[tauri::command(async)]
-fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
-    if on && !at_civitai(&hub) {
-        return Err("Sign in to Civitai first, or save a Civitai key.".into());
-    }
-    hub.store.update(|config| {
-        config.adult_loras = on;
-        Ok(())
-    })
-}
-
-/// Whether the user has an account at Civitai here: signed in, or with a key. One whose sign-in ran out still has it.
-fn at_civitai(hub: &Hub) -> bool {
-    let vault = hub.store.vault();
-    vault.get(crate::comfy_lora_shop::KEY).is_some() || crate::site_login::CIVITAI.who(vault).is_some() || crate::site_login::CIVITAI.has_ended(vault)
-}
-
-/// Those for adults: only for who said they are 18 and has an account at Civitai. Without the account they go off for everything.
-fn adult_loras(hub: &Hub) -> Answer<bool> {
-    let on = hub.store.config().adult_loras;
-    if on && !at_civitai(hub) {
-        hub.store.update(|config| {
-            config.adult_loras = false;
-            Ok(())
-        })?;
-        return Ok(false);
-    }
-    Ok(on)
 }
 
 fn civitai(hub: &Hub) -> crate::comfy_lora_shop::Site {
@@ -1111,13 +1073,11 @@ async fn civitai_save(hub: State<'_, Hub>, address: String, key: String, remove:
         config.civitai_address = if address == CIVITAI { String::new() } else { address };
         Ok(())
     })?;
-    adult_loras(&hub)?;
     Ok(said)
 }
 
 #[tauri::command]
-async fn lora_search(hub: State<'_, Hub>, mut wanted: crate::comfy_lora_shop::Wanted) -> Answer<crate::comfy_lora_shop::Page> {
-    wanted.adult = wanted.adult && adult_loras(&hub)?;
+async fn lora_search(hub: State<'_, Hub>, wanted: crate::comfy_lora_shop::Wanted) -> Answer<crate::comfy_lora_shop::Page> {
     crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &wanted).await
 }
 
@@ -1198,19 +1158,56 @@ async fn sign_in_at(place: &'static crate::site_login::Place, app: AppHandle, hu
 #[tauri::command(async)]
 fn civitai_sign_out(hub: State<'_, Hub>) {
     crate::site_login::CIVITAI.forget(hub.store.vault());
-    let _ = adult_loras(&hub);
+}
+
+/// What the file itself says counts more than the shelf it was on. The two Wan 14B look the same inside.
+fn knows_its_model(all: &[crate::comfy_loras::Lora], id: &str, base: &str) -> bool {
+    all.iter().any(|l| l.id == id && !l.base.is_empty() && !(l.base == "wan-14b" && base == "wan-14b-t2v"))
+}
+
+#[derive(serde::Serialize)]
+struct Added {
+    id: String,
+    /// The kind of model it is for; "" = its file does not say.
+    #[serde(rename = "for")]
+    base: String,
+}
+
+/// The user chooses files of their own on this computer, for models of kind `base` ("" = as the files say). They are copied, and not turned on. Empty: the window was closed.
+#[tauri::command]
+async fn lora_add(app: AppHandle, hub: State<'_, Hub>, base: String) -> Answer<Vec<Added>> {
+    if !crate::comfy_loras::BASES.iter().any(|(id, _)| *id == base) {
+        return Err("Unknown kind of model".into());
+    }
+    let (send, chosen) = oneshot::channel();
+    app.dialog().file().add_filter("LoRA", &["safetensors"]).pick_files(move |files| drop(send.send(files)));
+    let files: Vec<_> = chosen.await.ok().flatten().unwrap_or_default().into_iter().filter_map(|f| f.into_path().ok()).collect();
+    if files.is_empty() {
+        return Ok(vec![]);
+    }
+    let ids = hub.comfy().add_loras(files).await?;
+    let provider = hub.comfy_provider();
+    let all = hub.comfy().loras(&provider).await;
+    let unsaid: Vec<&String> = ids.iter().filter(|id| !base.is_empty() && !knows_its_model(&all, id, &base)).collect();
+    hub.store.update(|config| {
+        for id in &unsaid {
+            config.loras.entry((*id).clone()).or_default().base = Some(base.clone());
+        }
+        Ok(())
+    })?;
+    let of = |id: &String| if unsaid.contains(&id) { base.clone() } else { all.iter().find(|l| l.id == *id).map(|l| l.base.clone()).unwrap_or_default() };
+    Ok(ids.iter().map(|id| Added { id: id.clone(), base: of(id) }).collect())
 }
 
 /// Downloads one. It is not turned on: it would change every picture.
 #[tauri::command]
 async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -> Answer<String> {
-    let adults = adult_loras(&hub)?;
     let client = crate::engine::client();
     let mut site = if from == "civitai" { civitai_signed(&hub).await? } else { civitai(&hub) };
     if from == "huggingface" {
         (site.key, site.signed_in) = (hugging_face_key(&hub).await, false);
     }
-    let chosen = match crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id, adults).await {
+    let chosen = match crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id).await {
         // Taken back on the page of Civitai before its time: the window must know.
         Err(problem) if problem == crate::comfy_lora_shop::NOT_ACCEPTED && site.signed_in => {
             crate::site_login::CIVITAI.end(hub.store.vault());
@@ -1225,13 +1222,11 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
             let _ = hub.comfy().keep_lora_picture(&lora, &raw);
         }
     }
-    // What the file itself says counts more than the shelf it was on. The two Wan 14B look the same inside.
-    let known = hub.comfy().loras(&provider).await.into_iter().find(|l| l.id == lora).is_some_and(|l| !l.base.is_empty() && !(l.base == "wan-14b" && base == "wan-14b-t2v"));
+    let known = knows_its_model(&hub.comfy().loras(&provider).await, &lora, &base);
     hub.store.update(|config| {
         let said = config.loras.entry(lora.clone()).or_default();
         said.words = Some(chosen.words).filter(|w| !w.is_empty()).or(said.words.take());
         said.about = Some(chosen.about).filter(|a| !a.is_empty());
-        said.adult = Some(true).filter(|_| chosen.adult).or(said.adult);
         if !known {
             said.base = Some(base);
         }
@@ -1243,8 +1238,7 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
 /// The small picture of one, as base64.
 #[tauri::command]
 async fn lora_picture(hub: State<'_, Hub>, id: String) -> Answer<Option<String>> {
-    let adults = adult_loras(&hub)?;
-    Ok(hub.comfy().lora_picture(&hub.comfy_provider(), &id, adults).await.map(|raw| base64::engine::general_purpose::STANDARD.encode(raw)))
+    Ok(hub.comfy().lora_picture(&hub.comfy_provider(), &id).await.map(|raw| base64::engine::general_purpose::STANDARD.encode(raw)))
 }
 
 /// The user gives it a picture of their own.
@@ -1270,18 +1264,10 @@ fn loras_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     app.opener().open_path(folder.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
-/// What would go with a model. The names of LoRAs for adults stay hidden while those are off.
+/// What would go with a model.
 #[tauri::command]
 async fn comfy_model_files(hub: State<'_, Hub>, id: String) -> Answer<comfy::ModelFiles> {
-    let provider = hub.comfy_provider();
-    let mut going = hub.comfy().files_of(&provider, &id).await?;
-    if !adult_loras(&hub)? {
-        let hidden: Vec<String> = hub.comfy().loras(&provider).await.into_iter().filter(|l| l.adult).map(|l| l.file).collect();
-        for file in going.files.iter_mut().filter(|f| f.lora && hidden.contains(&f.name)) {
-            file.name = "A hidden one, for adults".into();
-        }
-    }
-    Ok(going)
+    hub.comfy().files_of(&hub.comfy_provider(), &id).await
 }
 
 #[tauri::command]
@@ -2086,7 +2072,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, switch_models,
             context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, lora_picture, lora_picture_set,
             address_look, address_get,
-            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, lora_add, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

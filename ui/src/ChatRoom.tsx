@@ -393,7 +393,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       const model_ = String(body.model);
       const set = await asked(kind, model_, given, { ...body, loras: picks });
       // When the bar says nothing of LoRAs, the Hub takes those that are on.
-      const usual = async () => ((here ?? (await api.lorasView().catch(() => null)))?.loras ?? []).filter((l) => l.on && !l.helper && l.for === kindOf(model_) && !(given && l.adult)).map((l) => l.id);
+      const usual = async () => ((here ?? (await api.lorasView().catch(() => null)))?.loras ?? []).filter((l) => l.on && !l.helper && l.for === kindOf(model_) && !(given && l.new_only)).map((l) => l.id);
       const ids = Array.isArray(set.loras) ? (set.loras as { id: string }[]).map((l) => l.id) : await usual();
       made_with = { film: kind === 'video', model: model_, loras: ids, ai: { model: chooses && (await readyFor(kind))[0]?.id !== model_, loras: picks.map((l) => l.id).filter((id) => ids.includes(id)) } };
       setNowWith({ chat: now.id, with: made_with });
@@ -604,7 +604,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
         used={nowWith?.chat === chat.id && nowWith.with.film === (making === 'video') ? nowWith.with : lastWith(chat.items, making === 'video')}
         top={makes.length > 1 && <Tabs wide label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }}
-        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-chat', on ? 'yes' : 'no'); }, what: 'the model and LoRAs that fit', about: 'The chat model knows what your ComfyUI has and takes what fits what you ask for, with the trigger words. What you choose here yourself stays. Before a LoRA for adults it asks you each time.' }} />}
+        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-chat', on ? 'yes' : 'no'); }, what: 'the model and LoRAs that fit', about: 'The chat model knows what your ComfyUI has and takes what fits what you ask for, with the trigger words. What you choose here yourself stays.' }} />}
     </div>
     </Enlarge>
   );

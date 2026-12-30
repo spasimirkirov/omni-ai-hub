@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, Dices, Eye, EyeOff, ImagePlus, Minus, PanelRightClose, Plus, Repeat, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Dices, ImagePlus, Minus, PanelRightClose, Plus, Repeat, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
@@ -8,7 +8,8 @@ import type { Choice } from './logic.ts';
 import { useHub } from './state.tsx';
 import type { With } from './agent.ts';
 import type { Everything, Lora, LorasView, Range, Takes } from './types.ts';
-import { cx, Input, Mark, ModelSelect, Slider, Toggle } from './ui.tsx';
+import { cx, Input, Mark, ModelSelect, Slider, Toggle, Toast } from './ui.tsx';
+import { addedText } from './addLoras.ts';
 import { FILMS, fitting, NOTHING, planOf, planText, QUALITY, readWishes, SHAPES, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
 import type { Custom, Pick, Picked, Plan, Wishes } from './wishes.ts';
 
@@ -44,15 +45,16 @@ export async function asked(kind: Making, model: string, given: boolean, body: R
 }
 
 /** What the model takes, and the LoRAs there are. What was there before stays until the new is known, so that nothing jumps. */
-export function useTakes(model: string, visible: boolean): { takes: Takes | null; view: LorasView | null } {
+export function useTakes(model: string, visible: boolean): { takes: Takes | null; view: LorasView | null; again: () => void } {
+  const [turn, setTurn] = useState(0);
   const [now, setNow] = useState<{ takes: Takes | null; view: LorasView | null }>({ takes: null, view: null });
   useEffect(() => {
     if (!visible || !model) return;
     let current = true;
     void Promise.all([api.modelOptions(model).catch(() => null), api.lorasView().catch(() => null)]).then(([takes, view]) => { if (current) setNow({ takes, view }); });
     return () => { current = false; };
-  }, [model, visible]);
-  return now;
+  }, [model, visible, turn]);
+  return { ...now, again: () => setTurn((n) => n + 1) };
 }
 
 const Part = ({ title, side, children }: { title: ReactNode; side?: ReactNode; children?: ReactNode }) => (
@@ -183,10 +185,9 @@ async function shrunk(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-/** Its small picture. One for adults is blurred until the eye is pressed; without one, a press gives it one. */
+/** Its small picture. A press gives it another. */
 function Face({ lora, name }: { lora: Lora; name: string }) {
   const [src, setSrc] = useState(faces.get(lora.id) ?? '');
-  const [open, setOpen] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!lora.picture || faces.has(lora.id)) return;
@@ -200,12 +201,11 @@ function Face({ lora, name }: { lora: Lora; name: string }) {
     if (!url) return;
     await api.loraPictureSet(lora.id, url.slice(url.indexOf(',') + 1)).then(() => { faces.set(lora.id, url); setSrc(url); }, () => {});
   };
-  const veiled = lora.adult && !open;
-  const does = src && lora.adult ? (veiled ? `Show the picture of ${name} (18+)` : 'Hide the picture') : `Choose a picture for ${name}`;
+  const does = `Choose a picture for ${name}`;
   return (
-    <button type="button" aria-label={does} title={does} onClick={() => (src && lora.adult ? setOpen(!open) : file.current?.click())} className="group relative size-11 shrink-0 overflow-hidden rounded-lg bg-raised">
-      {src ? <img src={src} alt="" className={cx('h-full w-full object-cover', veiled && 'scale-125 blur-md')} /> : <span className="grid h-full place-items-center"><Mark name={name} /></span>}
-      <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white', !(src && veiled) && 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>{src && lora.adult ? (veiled ? <Eye size={18} aria-hidden /> : <EyeOff size={18} aria-hidden />) : <ImagePlus size={18} aria-hidden />}</span>
+    <button type="button" aria-label={does} title={does} onClick={() => file.current?.click()} className="group relative size-11 shrink-0 overflow-hidden rounded-lg bg-raised">
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center"><Mark name={name} /></span>}
+      <span className="absolute inset-0 grid place-items-center bg-black/45 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"><ImagePlus size={18} aria-hidden /></span>
       <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { void give(e.target.files?.[0]); e.target.value = ''; }} />
     </button>
   );
@@ -221,17 +221,16 @@ const ByAi = () => <span title="The AI chose it for the last one. Turn it on to 
 function LoraLine({ lora, wishes, given, ai, set }: { lora: Lora; wishes: Wishes; given: boolean; ai: boolean; set: (change: Pick) => void }) {
   const is = stateOf(lora, wishes);
   const name = lora.id.replaceAll(/[-_]+/g, ' ');
-  const barred = given && lora.adult;
+  const barred = given && lora.new_only;
   const on = is.on && !barred;
   const [words, setWords] = useState(false);
   return (
-    <li className="flex flex-col gap-2 py-2" title={barred ? 'Those for adults are used for new ones only, never on a given picture.' : undefined}>
+    <li className="flex flex-col gap-2 py-2" title={barred ? 'It is used for new ones only, never on a given picture.' : undefined}>
       <div className="flex items-center gap-2.5">
         <Face lora={lora} name={name} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2"><span className={cx('min-w-0 flex-1 truncate text-[13px]', on ? 'font-semibold' : 'text-muted')} title={lora.id}>{name}</span>
             {ai && !on && <ByAi />}
-            {lora.adult && <span className="rounded border border-line px-1 text-[10px] leading-4 text-muted">18+</span>}
             <Toggle label={`Use ${name}`} on={on} disabled={barred} onChange={(next) => set({ on: next })} /></div>
           <div className="mt-1 flex h-5 items-center gap-2 text-[12px] text-muted">
             {on ? <><Slider aria-label={`How strong ${name} is`} min={0.1} max={1.5} step={0.05} value={is.strength} className="min-w-0 flex-1" onChange={(strength) => set({ strength })} />
@@ -280,7 +279,9 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
   const [open, setOpen] = useState(() => (localStorage.getItem(`bar-${place}`) ?? (place === 'chat' && window.innerWidth < 1400 ? 'no' : 'yes')) === 'yes');
   const options = modelsFor(all, kind);
   const model = options[0]?.id ?? '';
-  const { takes, view } = useTakes(model, visible && open);
+  const { takes, view, again } = useTakes(model, visible && open);
+  const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const addLora = (base: string) => void api.loraAdd(base).then((got) => { if (!got.length) return; again(); setSaid({ tone: 'good', text: addedText(got, base, view?.bases ?? []) }); }, (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
   const fold = (next: boolean) => { setOpen(next); localStorage.setItem(`bar-${place}`, next ? 'yes' : 'no'); };
   const set = (change: Partial<Wishes>) => put(kind, { ...wishes, ...change });
   const by = (which: 'steps' | 'cfg', value: number | undefined) => { const { [model]: _, ...rest } = wishes[which]; set({ [which]: value === undefined ? rest : { ...rest, [model]: value } }); };
@@ -295,13 +296,14 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
   const scales = Object.keys(takes?.sizes ?? {});
   const scale = scales.includes(wishes.scale) ? wishes.scale : 'normal';
   const loras = fitting(view?.loras ?? [], takes);
-  const using = loras.filter((l) => stateOf(l, wishes).on && !(given && l.adult)).length;
+  const using = loras.filter((l) => stateOf(l, wishes).on && !(given && l.new_only)).length;
   const touched = JSON.stringify({ ...wishes, model: undefined }) !== JSON.stringify(NOTHING);
   return (
     <aside aria-label="Settings" className="flex w-[340px] min-h-0 flex-col border-l border-line bg-panel">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4"><h2 className="flex-1 font-semibold">Settings</h2>
         <Small title="Everything as the model likes it; the model stays" disabled={!touched} onClick={() => put(kind, { ...NOTHING, ...(wishes.model && { model: wishes.model }) })}><RotateCcw size={12} aria-hidden />Reset</Small>
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>
+      {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
       <div className="thin min-h-0 flex-1 overflow-y-auto">
         {top && <div className="px-4 py-3">{top}</div>}
         <Part title="Model"><ModelSelect label="Model" value={model} options={options.map((o) => ({ ...o, label: o.label.replace(/^workflow\//, '') }))} onChange={(id) => set({ model: id && id !== inUse(all.uses, kind)[0] ? { id, over: inUse(all.uses, kind)[0] ?? '' } : undefined })} />
@@ -322,9 +324,10 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
             {given && kind === 'images' ? <p className="text-[12px] text-muted">It keeps the size of the picture you change.</p> : <Result takes={takes} plan={plan} n={wishes.n} free={!!free && !wishes.preset} />}
           </Part>}
           {takes.n > 1 && <Part title="How many" side={<Count value={Math.min(wishes.n, takes.n, 10)} most={Math.min(10, takes.n)} onChange={(n) => set({ n })} />} />}
-          {takes.loras && <Part title={<>LoRAs{using > 0 && <span className="ml-1.5 font-normal text-accent">{using} on</span>}</>} side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
+          {takes.loras && <Part title={<>LoRAs{using > 0 && <span className="ml-1.5 font-normal text-accent">{using} on</span>}</>} side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small title="Look for new ones" onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
             {loras.length ? <LoraList key={takes.loras} loras={loras} wishes={wishes} given={given} ai={used?.ai.loras ?? []} set={(l, change) => put(kind, withPick(kept[kind], l, change))} />
               : <p className="text-[13px] text-muted">None for this model yet.</p>}
+            {view?.folder && <button type="button" title="A .safetensors file from this computer. The Hub copies it to your ComfyUI" onClick={() => addLora(takes.loras!)} className="flex h-8 items-center justify-center gap-1 rounded-lg border border-dashed border-line text-[12px] text-muted hover:border-muted hover:text-ink"><Plus size={13} aria-hidden />Add a LoRA</button>}
           </Part>}
           {takes.seed && <Part title="Seed">
             <div><div className="mb-1 flex h-5 items-center gap-3 text-[13px]" title="The same seed with the same words and settings gives the same picture"><span className="flex-1 text-[12px] text-muted">{wishes.seed === null ? 'Another one each time' : 'The same each time'}</span>
