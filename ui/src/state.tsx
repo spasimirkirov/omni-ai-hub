@@ -42,7 +42,7 @@ export function HubProvider({ go, children }: { go: Hub['go']; children: ReactNo
     // Another window or program may have changed something.
     const again = () => void reload();
     window.addEventListener('focus', again);
-    const heard = [listen('asking', again), listen('update', again)];
+    const heard = [listen('asking', again), listen('update', again), listen('changed', again), listen('open', again)];
     return () => { window.removeEventListener('focus', again); heard.forEach((h) => void h.then((stop) => stop())); };
   }, [reload]);
   const value = useMemo(

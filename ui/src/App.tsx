@@ -1,6 +1,7 @@
 import { Blocks, ChartColumn, ChevronDown, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Component, useCallback, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { Component, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
 import logo from '../../src-tauri/icons/128x128.png';
@@ -77,7 +78,7 @@ class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
   }
 }
 
-function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Place) => void }) {
+function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; go: (p: Place) => void; program: { id: string; n: number } | null }) {
   const { all } = useHub();
   if (!all.welcomed) return <main className="h-full overflow-auto"><Safe><Welcome /></Safe></main>;
   return (
@@ -104,7 +105,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
           {place === 'home' && <Home />}
           {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
-          {place === 'connections' && <Connections />}
+          {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}
           {place === 'tools' && <Tools />}
           {place === 'usage' && <Usage />}
           {place === 'status' && <StatusScreen />}
@@ -120,9 +121,20 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
 export default function App() {
   const [place, setPlace] = useState<Place>('home');
   const [wanted, setWanted] = useState<Wanted>(null);
+  const [program, setProgram] = useState<{ id: string; n: number } | null>(null);
   const go = useCallback((to: Place, kind?: Service, preset?: string) => {
     setWanted(kind ? { kind, ...(preset && { preset }) } : null);
+    setProgram(null);
     setPlace(to);
   }, []);
-  return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} /><Asking /></HubProvider>;
+  // A program asked for its own page.
+  useEffect(() => {
+    const heard = listen<string | null>('open', ({ payload }) => {
+      if (!payload) return;
+      setProgram((before) => ({ id: payload, n: (before?.n ?? 0) + 1 }));
+      setPlace('connections');
+    });
+    return () => void heard.then((stop) => stop());
+  }, []);
+  return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} program={program} /><Asking /></HubProvider>;
 }

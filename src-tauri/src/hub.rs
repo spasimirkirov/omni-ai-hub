@@ -1424,6 +1424,21 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                     let _ = window.emit("asking", ());
                 }
             });
+            let (state, window) = (hub.state.clone(), handle.clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    state.window.bell.notified().await;
+                    for news in state.window.take() {
+                        match news {
+                            crate::offering::News::Open(program) => {
+                                show(&window);
+                                let _ = window.emit("open", program);
+                            }
+                            crate::offering::News::Changed => drop(window.emit("changed", ())),
+                        }
+                    }
+                }
+            });
             if let Err(error) = tray(&handle) {
                 // Without a tray icon a hidden window could not be found again.
                 warn!("No tray icon: {error}");

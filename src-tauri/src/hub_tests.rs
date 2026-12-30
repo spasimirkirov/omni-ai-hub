@@ -759,3 +759,63 @@ async fn a_chat_model_that_only_stands_in_is_not_called_usable() {
     assert_eq!(look(false).await, [(true, false), (false, true), (false, true)]);
     assert_eq!(look(true).await[2], (true, false));
 }
+
+#[tokio::test]
+async fn a_program_chooses_for_itself_and_for_nobody_else() {
+    use crate::offering::News;
+    let program = |id: &str, key: &str| AppEntry { program: Some(id.into()), ..app(id, key) };
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok"]);
+        c.apps.push(program("nixri", "omni-nixri"));
+        c.apps.push(program("other", "omni-other"));
+        c.apps.push(AppEntry { models: Some(vec!["a/ok".into()]), services: Some(vec!["chat".into()]), ..program("small", "omni-small") });
+    })
+    .await;
+    let put = |key: &'static str, ability: &'static str, body: Value| {
+        let request = hub.client.put(format!("{}/v1/hub/abilities/{ability}", hub.url)).bearer_auth(key).json(&body);
+        async move {
+            let answer = request.send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap())
+        }
+    };
+    let chat_of = |key: &'static str| {
+        let request = hub.client.get(format!("{}/v1/hub", hub.url)).bearer_auth(key);
+        async move {
+            let all: Value = request.send().await.unwrap().json().await.unwrap();
+            all["abilities"].as_array().unwrap().iter().find(|a| a["id"] == "chat").unwrap().clone()
+        }
+    };
+    assert_eq!((&chat_of("omni-nixri").await["own"], &chat_of("omni-nixri").await["in_use"]), (&Value::Null, &json!("a/ok")));
+    let (status, now) = put("omni-nixri", "chat", json!({"model": "a/ok2"})).await;
+    assert_eq!((status, &now["own"], &now["in_use"]), (200, &json!("a/ok2"), &json!("a/ok2")));
+    assert_eq!(now, chat_of("omni-nixri").await, "the same as in the list");
+    assert_eq!(hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await.0, 200);
+    assert_eq!(hub.seen.models(), ["ok2"]);
+    assert_eq!((&chat_of("omni-other").await["own"], &chat_of("omni-other").await["in_use"]), (&Value::Null, &json!("a/ok")));
+    assert_eq!(hub.state.window.take(), [News::Changed]);
+
+    for (key, ability, body, status, code) in [
+        ("omni-nixri", "chat", json!({"model": "a/none"}), 400, "unknown_model"),
+        ("omni-nixri", "chat", json!({"model": "chat"}), 400, "unknown_model"),
+        ("omni-nixri", "tts", json!({"model": "a/ok"}), 400, "unknown_model"),
+        ("omni-nixri", "chat", json!({}), 400, "invalid_request"),
+        ("omni-nixri", "nothing", json!({"model": null}), 404, "unknown_ability"),
+        ("omni-small", "chat", json!({"model": "a/ok2"}), 403, "not_allowed"),
+        ("omni-small", "tts", json!({"model": null}), 403, "not_allowed"),
+        (KEY, "chat", json!({"model": "a/ok2"}), 403, "not_a_program"),
+    ] {
+        let (got, answer) = put(key, ability, body.clone()).await;
+        assert_eq!((got, answer["error"]["code"].as_str().unwrap()), (status, code), "{key} {ability} {body}");
+    }
+    assert!(hub.state.window.take().is_empty(), "nothing was changed");
+    assert_eq!(put("omni-nixri", "chat", json!({"model": null})).await.1["own"], Value::Null);
+    assert_eq!(chat_of("omni-nixri").await["in_use"], "a/ok");
+    assert!(hub.state.store.config().apps.iter().all(|a| a.uses.is_none()));
+
+    hub.state.window.take();
+    assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "program"})).await.0, 204);
+    assert_eq!(hub.state.window.take(), [News::Open(Some("nixri".into()))]);
+    assert_eq!(hub.client.post(format!("{}/v1/hub/open", hub.url)).bearer_auth("omni-nixri").send().await.unwrap().status(), 204);
+    assert_eq!(hub.state.window.take(), [News::Open(None)]);
+    assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
+}

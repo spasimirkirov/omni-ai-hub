@@ -9,7 +9,7 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -63,6 +63,35 @@ pub struct Want {
     pub problem: String,
     #[serde(skip)]
     at: Option<Instant>,
+}
+
+/// What the window should do now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum News {
+    /// Come up; on the page of this program.
+    Open(Option<String>),
+    /// Something was changed from outside.
+    Changed,
+}
+
+#[derive(Default)]
+pub struct Window {
+    pub bell: tokio::sync::Notify,
+    news: Mutex<Vec<News>>,
+}
+
+impl Window {
+    fn tell(&self, news: News) {
+        let mut list = self.news.lock().unwrap();
+        if !list.contains(&news) {
+            list.push(news);
+        }
+        self.bell.notify_one();
+    }
+
+    pub fn take(&self) -> Vec<News> {
+        std::mem::take(&mut self.news.lock().unwrap())
+    }
 }
 
 #[derive(Default)]
@@ -163,31 +192,66 @@ struct Look {
     check: bool,
 }
 
+/// One ability as this program has it.
+fn does(state: &AppState, caller: &Caller, config: &Config, (ability, name): (&str, &str)) -> Value {
+    let troubles = state.health.list();
+    let model = caller.chosen(config, ability).iter().find(|m| caller.allows_model(m));
+    let provider = model.and_then(|m| config.provider(m.split_once('/')?.0));
+    let allowed = caller.allows_service(ability);
+    // The chat model stands in for seeing and deciding when nothing was chosen, but it may not be made for that.
+    let stand_in = model.is_some_and(|m| {
+        let services = m.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
+        !services.is_some_and(|s| s.iter().any(|s| s == ability))
+    });
+    json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "own": caller.own(ability), "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
+        "problem": model.and_then(|m| troubles.iter().find(|t| t.model == *m)).map(|t| &t.message)})
+}
+
+async fn choose(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let Some(ability) = abilities().find(|(ability, _)| *ability == id) else {
+        return error_answer(&UpstreamError::new(404, format!("There is no ability \"{id}\". GET /v1/hub lists them."), "unknown_ability", "invalid_request_error"));
+    };
+    let chosen = parse_object(&raw).and_then(|body| match body.get("model") {
+        Some(Value::Null) => caller.choose(&state, ability.0, None),
+        Some(Value::String(model)) => caller.choose(&state, ability.0, Some(model)),
+        _ => Err(bad_request("Say {\"model\": \"provider/model\"}, or null for everybody's choice.", "invalid_request")),
+    });
+    match chosen {
+        Ok(caller) => {
+            let config = state.store.config();
+            state.window.tell(News::Changed);
+            if let Some(model) = caller.own(ability.0) {
+                tokio::spawn(crate::room::choose(state.clone(), ability.0.into(), model.clone()));
+            }
+            Json(does(&state, &caller, &config, ability)).into_response()
+        }
+        Err(error) => error_answer(&error),
+    }
+}
+
+async fn open(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
+    let page = if raw.is_empty() { Ok(None) } else { parse_object(&raw).map(|body| body.get("page").filter(|p| !p.is_null()).cloned()) };
+    match page {
+        Ok(None) => state.window.tell(News::Open(None)),
+        Ok(Some(page)) if page == "program" => state.window.tell(News::Open(caller.app().map(|a| a.id.clone()))),
+        Ok(Some(_)) => return error_answer(&bad_request("The page is \"program\", or nothing.", "invalid_request")),
+        Err(error) => return error_answer(&error),
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn hub(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(look): Query<Look>) -> Response {
     if look.check {
         crate::tool_door::Door { state: state.clone(), caller: caller.clone() }.list().await;
     }
     let config = state.store.config();
-    let troubles = state.health.list();
-    let does = |(ability, name): (&str, &str)| {
-        let model = caller.chosen(&config, ability).iter().find(|m| caller.allows_model(m));
-        let provider = model.and_then(|m| config.provider(m.split_once('/')?.0));
-        let allowed = caller.allows_service(ability);
-        // The chat model stands in for seeing and deciding when nothing was chosen, but it may not be made for that.
-        let stand_in = model.is_some_and(|m| {
-            let services = m.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
-            !services.is_some_and(|s| s.iter().any(|s| s == ability))
-        });
-        json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
-            "problem": model.and_then(|m| troubles.iter().find(|t| t.model == *m)).map(|t| &t.message)})
-    };
     let provider = |p: &'static Preset| {
         json!({"id": p.id, "name": p.name, "about": p.description, "services": p.services, "added": config.providers.iter().any(|x| x.preset == p.id),
             "where": if matches!(p.category, "own" | "local") { "local" } else { "online" }, "needs_key": !p.key_optional})
     };
     Json(json!({
         "object": "hub", "app": "Omni AI Hub", "version": env!("CARGO_PKG_VERSION"),
-        "abilities": abilities().map(does).collect::<Vec<_>>(),
+        "abilities": abilities().map(|a| does(&state, &caller, &config, a)).collect::<Vec<_>>(),
         "tools": tools(&state, &caller, &config),
         "providers": listed().map(provider).collect::<Vec<_>>(),
     }))
@@ -269,5 +333,5 @@ async fn take_back(State(state): State<Shared>, Extension(caller): Extension<Cal
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub", get(hub)).route("/v1/hub/requests", post(ask)).route("/v1/hub/requests/{id}", get(outcome).delete(take_back))
+    Router::new().route("/v1/hub", get(hub)).route("/v1/hub/abilities/{id}", put(choose)).route("/v1/hub/open", post(open)).route("/v1/hub/requests", post(ask)).route("/v1/hub/requests/{id}", get(outcome).delete(take_back))
 }
