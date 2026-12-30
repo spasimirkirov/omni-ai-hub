@@ -585,6 +585,7 @@ impl Hub {
 
 #[tauri::command]
 async fn comfy_view(hub: State<'_, Hub>) -> Answer<comfy::View> {
+    hub.comfy().notice_new().await;
     Ok(hub.comfy().view(&hub.comfy_provider()).await)
 }
 
@@ -1220,6 +1221,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(60)).await;
+                    comfy.notice_new().await;
                     comfy.rest_when_idle(COMFY_RESTS).await;
                 }
             });

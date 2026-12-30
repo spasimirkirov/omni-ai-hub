@@ -476,13 +476,15 @@ pub struct Config {
     pub tools: Vec<ToolServer>,
     /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
     pub comfy_folder: String,
+    /// Models ComfyUI had when it was looked at; a new one is turned on by itself, one turned off stays off.
+    pub comfy_seen: Vec<String>,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
     /// Fields a newer version added: kept as they are.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 10] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "pending_keys"];
+const KNOWN_FIELDS: [&str; 11] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_seen", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -505,6 +507,7 @@ impl Config {
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
             comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
+            comfy_seen: list(data, "comfy_seen"),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
@@ -530,10 +533,30 @@ impl Config {
         if !self.comfy_folder.is_empty() {
             map.insert("comfy_folder".into(), self.comfy_folder.clone().into());
         }
+        if !self.comfy_seen.is_empty() {
+            map.insert("comfy_seen".into(), serde_json::to_value(&self.comfy_seen).unwrap_or_default());
+        }
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());
         }
         Value::Object(map)
+    }
+
+    /// Turns on what ComfyUI has got since the last look. True when there was something new.
+    pub fn comfy_has(&mut self, models: &[(String, Vec<String>)]) -> bool {
+        let first = self.comfy_seen.is_empty();
+        let new: Vec<_> = models.iter().filter(|(id, _)| !self.comfy_seen.contains(id)).cloned().collect();
+        let Some(provider) = self.providers.iter_mut().find(|p| p.preset == crate::comfy::PRESET).filter(|_| !new.is_empty()) else { return false };
+        for (id, services) in new {
+            // At the first look nobody knows what the user has turned off.
+            if !first && !provider.models.iter().any(|m| m.id == id) {
+                provider.models.push(ModelEntry { id: id.clone(), services, ..Default::default() });
+            }
+            self.comfy_seen.push(id);
+        }
+        let id = provider.id.clone();
+        self.fill_uses(Some(&id));
+        true
     }
 
     pub fn provider(&self, id: &str) -> Option<&Provider> {
@@ -662,6 +685,19 @@ mod tests {
             preset: "custom".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_new_model_of_comfyui_is_turned_on_and_one_turned_off_stays_off() {
+        let mut config = Config { providers: vec![Provider { id: "comfyui".into(), name: "ComfyUI".into(), kind: "llm".into(), base_url: "http://127.0.0.1:8188".into(), preset: "comfyui".into(), ..Default::default() }], ..Default::default() };
+        let has = |ids: &[&str]| ids.iter().map(|id| (id.to_string(), vec!["images".to_string()])).collect::<Vec<_>>();
+        let on = |config: &Config| config.providers[0].models.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert!(config.comfy_has(&has(&["a", "b"])) && on(&config).is_empty(), "the first look only remembers");
+        let mut config = Config::parse(&config.to_json());
+        assert!(config.comfy_has(&has(&["a", "b", "c"])) && !config.comfy_has(&has(&["a", "c"])));
+        assert_eq!(on(&config), ["c"]);
+        config.providers.clear();
+        assert!(!config.comfy_has(&has(&["d"])));
     }
 
     #[test]

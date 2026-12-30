@@ -4,6 +4,7 @@ import * as api from '../api.ts';
 import { chatReader } from '../chat.ts';
 import ChatRoom from '../ChatRoom.tsx';
 import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from '../logic.ts';
+import { filmSize } from '../pictures.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
 import { Microphone, VoiceSelect } from '../Voice.tsx';
@@ -370,9 +371,31 @@ function VideoJob({ id }: { id: string }) {
 }
 
 function Video() {
+  const { all } = useHub();
   const [prompt, setPrompt] = useState('');
-  return <Single kind="video" path="/videos" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
-    fields={() => <><TextArea label="Prompt" placeholder="What should happen in the video?" value={prompt} onChange={setPrompt} /><p className="text-[13px] text-warn">! A video from an online provider can cost a few dollars. One made on this computer is free.</p></>}
+  const [first, setFirst] = useState<{ url: string; width: number; height: number } | null>(null);
+  const [error, setError] = useState('');
+  const here = (model: string) => !!all.providers.find((p) => model.startsWith(`${p.id}/`))?.local;
+  const take = async (file: File) => {
+    try {
+      const url = await readFile(file);
+      const picture = new Image();
+      picture.src = url;
+      await picture.decode();
+      setFirst({ url, width: picture.naturalWidth, height: picture.naturalHeight });
+      setError('');
+    } catch (e) { setError(e instanceof DOMException ? 'This picture could not be read' : api.errorText(e)); }
+  };
+  return <Single kind="video" path="/videos" ready={!!prompt.trim()} body={(model) => ({ model, prompt, ...(first && here(model) && { image: first.url, size: filmSize(model, first.width, first.height) }) })}
+    fields={(model) => <>
+      <TextArea label="Prompt" placeholder="What should happen in the video?" value={prompt} onChange={setPrompt} />
+      {here(model) ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Pick label={first ? 'Another picture' : 'Start from a picture of mine'} accept="image/png,image/jpeg,image/webp" onFile={(f) => void take(f)} />
+          {first && <button type="button" aria-label="Remove the picture" title="Remove" onClick={() => setFirst(null)}><img src={first.url} alt="" className="h-12 rounded" /></button>}
+          {error && <span className="text-bad">{error}</span>}
+        </div>
+      ) : <p className="text-[13px] text-warn">! A video from an online provider can cost a few dollars.</p>}</>}
     show={(a) => <VideoJob id={parsed<{ id: string }>(a).id} />} />;
 }
 

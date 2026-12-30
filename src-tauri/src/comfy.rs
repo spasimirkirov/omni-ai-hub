@@ -400,6 +400,19 @@ impl Comfy {
     }
 
     /// After so many idle minutes our copy ends.
+    /// Looks at one that runs already; it is not started for this, and its rest is not put off.
+    pub async fn notice_new(&self) {
+        let Some(provider) = self.store.config().providers.iter().find(|p| p.preset == PRESET).cloned() else { return };
+        let Ok(models) = list_models(&self.client, &provider).await else { return };
+        let models: Vec<_> = models.into_iter().map(|m| (m.id, m.services)).collect();
+        if (*self.store.config()).clone().comfy_has(&models) {
+            let _ = self.store.update(|config| {
+                config.comfy_has(&models);
+                Ok(())
+            });
+        }
+    }
+
     pub async fn rest_when_idle(&self, minutes: u64) {
         let idle = !self.is_working();
         let mut up = self.up.lock().await;

@@ -34,6 +34,13 @@ export const PICTURE_TOOLS: Tool[] = [
   }, ['prompt']),
 ];
 
+/** The shape of a video that starts from a picture of this size. */
+export function filmSize(model: string, width: number, height: number): string {
+  const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
+  const ratio = width / height;
+  return shapes[ratio > 1.2 ? 'wide' : ratio < 0.83 ? 'tall' : 'square']!;
+}
+
 export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so, nor a video unless make_video said so.';
 
 export interface Ready { id: string; local: boolean }

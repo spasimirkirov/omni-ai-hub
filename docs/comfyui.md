@@ -5,7 +5,7 @@ program that asks for one.
 
 1. The Hub looks for the copies on this computer: **Comfy Desktop** (new and old), the **portable** one, or one installed by hand (with a
    `venv`). Press **Use this one**, or type the folder of another.
-2. The models it can use are turned on. Under **Get a model** there are more: each says how big it is and whether it fits this
+2. The models it can use are turned on. What you add to ComfyUI later is turned on by itself while it runs. Under **Get a model** there are more: each says how big it is and whether it fits this
    computer. The files are checked and put in ComfyUI's own models folder; nothing that is there is replaced.
 3. Choose the one in use under **Pictures**, or let programs ask for it by its name.
 
