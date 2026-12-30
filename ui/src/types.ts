@@ -48,7 +48,7 @@ export interface Everything {
   wishes: { id: number; app: string; server: string; tool: string; input: string; changed: boolean }[];
   wants: Want[];
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;
-  update_prices: boolean; look_for_updates: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;
+  update_prices: boolean; look_for_updates: boolean; make_room: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;
 }
 /** Does it fit in the memory now: beside the rest, after another model leaves, partly outside the card, if other programs close. */
 export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';

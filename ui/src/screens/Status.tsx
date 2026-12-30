@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
 import type { Loaded, Status } from '../types.ts';
-import { Button, Card, Note, Screen } from '../ui.tsx';
+import { useHub } from '../state.tsx';
+import { Button, Card, Note, Screen, Toggle } from '../ui.tsx';
 
 const keyOf = (m: Loaded) => `${m.engine}/${m.id}`;
 
 /** What is loaded on this computer now, and what fills its graphics card. */
 export default function StatusScreen() {
+  const { all, reload } = useHub();
   const [now, setNow] = useState<Status | null>(null);
   // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
   const seen = useRef(new Map<string, Loaded>());
@@ -60,6 +62,10 @@ export default function StatusScreen() {
             );
           })}
         </ul>
+        <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
+          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. Those for decisions, pictures and voices stay.</span></p>
+          <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
+        </div>
         {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}
       </Card>
       {card && now.programs.length > 0 && (

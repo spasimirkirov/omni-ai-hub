@@ -29,6 +29,7 @@ mod presets;
 mod prices;
 mod programs;
 mod relay;
+mod room;
 mod routing;
 mod server;
 mod short;

@@ -477,3 +477,44 @@ async fn a_running_basalt_answers_in_every_format() {
     let codex = gw.post("/v1/responses", json!({"model": id, "max_output_tokens": 400, "input": "What is 2+3? Answer with the number only."})).send().await.unwrap();
     println!("responses: {} {}", codex.status(), codex.text().await.unwrap().chars().take(700).collect::<String>());
 }
+
+#[tokio::test]
+async fn another_chat_model_takes_the_place_of_the_one_before_it() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let note = |State(seen): State<Arc<Mutex<Vec<String>>>>, uri: Uri, Json(body): Json<Value>| async move {
+        let what = if uri.path() == "/api/generate" { format!("unload {} {}", body["model"], body["keep_alive"]) } else { format!("ask {}", body["model"]) };
+        seen.lock().unwrap().push(what.replace('"', ""));
+        Json(json!({"ok": true}))
+    };
+    let app = Router::new()
+        .route("/api/ps", get(|| async { Json(json!({"models": []})) }))
+        .route("/api/tags", get(|| async { Json(json!({"models": [{"name": "a", "size": 1}, {"name": "b", "size": 1}]})) }))
+        .route("/api/generate", post(note))
+        .route("/v1/{*rest}", post(note))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    for on in [true, false] {
+        let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
+        let mut config = Config { providers: vec![ollama], ..Config::default() };
+        config.settings.make_room = on;
+        let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
+        save_config(&config, &path).unwrap();
+        let state = AppState::new(Arc::new(Store::new(Arc::new(MemoryVault::default()), path, vec![])), None, TOKEN.into(), false).unwrap();
+        let gateway = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+            tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+            Gateway { url, client: reqwest::Client::new() }
+        };
+        seen.lock().unwrap().clear();
+        for (path, model) in [("/v1/chat/completions", "o/a"), ("/v1/systemone", "o/small"), ("/v1/chat/completions", "o/b"), ("/v1/chat/completions", "o/b")] {
+            let answer = gateway.post(path, json!({"model": model, "messages": []})).send().await.unwrap();
+            assert_eq!(answer.status(), 200, "{path} {}", answer.text().await.unwrap());
+        }
+        let list = seen.lock().unwrap().join(", ");
+        assert_eq!(list, if on { "ask a, ask small, unload a 0, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
+    }
+}

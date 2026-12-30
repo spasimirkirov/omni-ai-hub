@@ -223,6 +223,17 @@ pub async fn in_ollama(client: &reqwest::Client, root: &str) -> Vec<Loaded> {
     said["models"].as_array().into_iter().flatten().filter_map(one).collect()
 }
 
+/// The size of its file: what it will take when it is loaded.
+pub async fn size_in_ollama(client: &reqwest::Client, root: &str, id: &str) -> Option<u64> {
+    let said = read(client.get(format!("{root}/api/tags"))).await?;
+    said["models"].as_array()?.iter().find(|m| m["name"] == id)?["size"].as_u64()
+}
+
+pub async fn size_in_lmstudio(client: &reqwest::Client, root: &str, key: &str, id: &str) -> Option<u64> {
+    let said = read(with_key(client.get(format!("{root}/api/v1/models")), key)).await?;
+    said["models"].as_array()?.iter().find(|m| m["key"] == id)?["size_bytes"].as_u64()
+}
+
 pub async fn in_lmstudio(client: &reqwest::Client, root: &str, key: &str) -> Vec<Loaded> {
     let said = read(with_key(client.get(format!("{root}/api/v1/models")), key)).await.unwrap_or_default();
     let mut found = vec![];
