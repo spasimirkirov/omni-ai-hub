@@ -268,10 +268,10 @@ fn from_civitai(model: &Value) -> Result<Entry, &'static str> {
     let about = crate::comfy_lora_shop::plain(model["description"].as_str().unwrap_or_default(), &name);
     let any = |is: fn(&str) -> bool| is(&name) || is(&about) || tags.iter().any(|t| is(t));
     if model["poi"] == true || model["minor"] == true || any(crate::comfy_lora_shop::is_refused) {
-        return Err("Never shown: about real people, minors or undressing");
+        return Err("Not listed in the Hub");
     }
     if model["nsfw"] == true || crate::comfy_loras::is_adult(&name) || tags.iter().any(|t| crate::comfy_loras::is_adult(t)) {
-        return Err("Marked in Civitai as not for everyone");
+        return Err("Not listed in the Hub");
     }
     let version = &model["modelVersions"][0];
     let file = workflow_file(version).ok_or("No file with a workflow in it")?;
@@ -710,7 +710,7 @@ mod tests {
     fn those_not_for_everyone_and_refused_ones_of_civitai_stay_out() {
         let model = |name: &str, nsfw: bool| json!({"id": 5, "name": name, "nsfw": nsfw, "tags": ["video"], "modelVersions": [{"baseModel": "Wan Video", "files": [{"id": 1, "name": "x.zip", "sizeKB": 9.0}], "images": [{"type": "video", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/orig"}]}]});
         assert_eq!(from_civitai(&model("Wan GGUF", false)).unwrap().film, "https://image.civitai.com/a/b/transcode=true,width=450/x.mp4");
-        assert_eq!(from_civitai(&model("Wan", true)).unwrap_err(), "Marked in Civitai as not for everyone");
+        assert_eq!(from_civitai(&model("Wan", true)).unwrap_err(), "Not listed in the Hub");
         assert!(from_civitai(&model("Undress anyone", false)).is_err());
     }
 }
