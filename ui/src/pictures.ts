@@ -58,6 +58,18 @@ export function pictureOf(items: Item[], which: Which): { urls: string[] } | { p
   return (which === 'newest' ? all.at(-1) : all.findLast((p) => 'urls' in p) ?? all[0]) ?? null;
 }
 
+/** Words in the names of models that say nothing of which one. */
+const COMMON = new Set(['image', 'picture', 'video', 'edit', 'turbo', 'base', 'fast', 'preview', 'comfyui', 'model', 'high', 'noise']);
+
+/** Does the newest message of the user name this model, or were the models looked at to answer it? */
+export function isMeant(items: Item[], model: string): boolean {
+  const at = items.findLastIndex((i) => i.role === 'user');
+  if (items.slice(at + 1).some((i) => i.role === 'assistant' && i.calls?.some((c) => ['picture_models', 'download_picture_model', 'download_from_address'].includes(c.name)))) return true;
+  const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  const asked = new Set(words(items[at]?.text ?? ''));
+  return words(model.slice(model.lastIndexOf('/') + 1)).some((w) => w.length > 3 && /\p{L}/u.test(w) && !COMMON.has(w) && asked.has(w));
+}
+
 export interface Ready { id: string; local: boolean }
 export interface World {
   view: () => Promise<ComfyView>;
@@ -75,8 +87,8 @@ export interface World {
   film: (body: Record<string, unknown>) => Promise<string[]>;
   /** The pictures that are meant, as data: addresses. */
   picture: (which: Which) => Promise<string[]>;
-  /** The model that was the chosen one when this chat last made something of this kind; '' when it did not yet. */
-  usual: (film: boolean) => string;
+  /** The user means this model by what they wrote now; if not, the one chosen in the program is used. */
+  meant: (model: string) => boolean;
   /** What was made, for a model that can look at it; empty for another. */
   see: (paths: string[]) => Promise<string[]>;
 }
@@ -118,8 +130,10 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   const wish = text(changes ? 'change' : 'prompt');
   const ready = await (film ? world.readyFilms() : world.ready());
   const usual = ready[0]?.id;
-  // A chat repeats the name it used before; when the user has chosen another model since, that one counts.
-  const model = (text('model') === world.usual(film) ? '' : text('model')) || usual;
+  // A model writes names it saw before, often without the part of the provider.
+  const said = text('model').toLowerCase();
+  const named = ready.find((m) => m.id.toLowerCase() === said) ?? ready.find((m) => m.id.toLowerCase().endsWith(`/${said}`));
+  const model = said && world.meant(named?.id ?? said) ? named?.id ?? text('model') : usual;
   if (!model) return { failed: true, text: `No model for ${film ? 'videos' : 'pictures'} is ready. Look at picture_models and get one.` };
   const known = ready.find((m) => m.id === model);
   if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
@@ -133,13 +147,13 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     const seconds = Math.min(10, Math.max(1, Number(input.seconds) || 3));
     const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
     const made = await world.film({ model, prompt: wish, ...(known.local && { size: shapes[text('shape')] ?? shapes.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
-    return { made, usual, text: 'Done. The user sees the video now.' };
+    return { made, text: 'Done. The user sees the video now.' };
   }
   const made = await world.make(changes
     ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, images: sources.map((image_url) => ({ image_url })) }
     : { model, prompt: wish, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes);
   const look = await world.see(made);
-  const said = 'Done. The user sees the picture now.';
-  if (!look.length) return { made, usual, text: `${said} You cannot see it, so do not describe how it looks.` };
-  return { made, usual, shown: look.length, look, text: `${said} It comes next: look at it, and tell the user in a sentence or two what is really there. If something they asked for is missing, say so and offer to try again.` };
+  const done = 'Done. The user sees the picture now.';
+  if (!look.length) return { made, text: `${done} You cannot see it, so do not describe how it looks.` };
+  return { made, shown: look.length, look, text: `${done} It comes next: look at it, and tell the user in a sentence or two what is really there. If something they asked for is missing, say so and offer to try again.` };
 }

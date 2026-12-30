@@ -10,7 +10,7 @@ import type { Message } from './context.ts';
 import { gigabytes } from './live.ts';
 import { choices, count, inUse, moment, money, seconds } from './logic.ts';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
-import { PICTURE_ADVICE, PICTURE_TOOLS, pictureOf, usePictures } from './pictures.ts';
+import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
 import { Words } from './Words.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
@@ -275,7 +275,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: (body, change) => make(now.id, body, change), film: (body) => film(now.id, body),
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
       picture: async (which) => { const p = pictureOf(now.items, which); return !p ? [] : 'urls' in p ? p.urls : [dataUrl(await api.readMade(p.path))]; },
-      usual: (film) => now.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).filter((c) => (c.name === 'make_video') === film && c.result?.usual).at(-1)?.result?.usual ?? '',
+      meant: (model) => isMeant(now.items, model),
       see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
     });
     try {

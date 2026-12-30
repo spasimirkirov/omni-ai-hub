@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filmSize, pictureOf, usePictures } from './pictures.ts';
+import { filmSize, isMeant, pictureOf, usePictures } from './pictures.ts';
 import type { World } from './pictures.ts';
 import type { ComfyView } from './types.ts';
 
@@ -12,7 +12,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
-    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], usual: () => '', see: async (paths) => paths.map((p) => `data:${p}`), ...more,
+    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
   };
   return { w, done };
 }
@@ -78,16 +78,30 @@ test('the newest picture is meant, whoever it came from', () => {
   assert.equal(pictureOf([{ role: 'user', text: 'x' }], 'newest'), null);
 });
 
-test('another model chosen under Pictures is used at once, also when the chat repeats the old name', async () => {
-  const now = world({ ready: async () => [{ id: 'comfyui/new', local: true }, { id: 'comfyui/old', local: true }, { id: 'comfyui/third', local: true }], usual: () => 'comfyui/old' });
-  const used = async (input: object) => { now.done.length = 0; const r = await usePictures('change_picture', { change: 'x', ...input }, now.w); return [(now.done[0] as [{ model: string }])[0].model, r.usual, r.text.includes('comfyui/')]; };
-  assert.deepEqual(await used({}), ['comfyui/new', 'comfyui/new', false]);
-  assert.deepEqual(await used({ model: 'comfyui/old' }), ['comfyui/new', 'comfyui/new', false]);
-  assert.deepEqual(await used({ model: 'comfyui/third' }), ['comfyui/third', 'comfyui/new', false]);
-  // Nothing was chosen since: the user may well have asked for it by name.
-  const same = world({ usual: () => 'comfyui/here-file' });
-  await usePictures('make_picture', { prompt: 'x', model: 'comfyui/here-file' }, same.w);
-  assert.equal((same.done[0] as [{ model: string }])[0].model, 'comfyui/here-file');
+test('the model chosen under Pictures is used, whatever name the chat repeats', async () => {
+  const ready = async () => [{ id: 'comfyui/new', local: true }, { id: 'comfyui/old', local: true }];
+  const used = async (model: string, meant: boolean) => {
+    const { w, done } = world({ ready, meant: () => meant });
+    await usePictures('change_picture', { change: 'x', model }, w);
+    return (done[0] as [{ model: string }])[0].model;
+  };
+  for (const name of ['', 'comfyui/old', 'old', 'gone']) assert.equal(await used(name, false), 'comfyui/new');
+  assert.equal(await used('comfyui/old', true), 'comfyui/old');
+  assert.equal(await used('OLD', true), 'comfyui/old');
+  const { w } = world({ ready });
+  assert.match((await usePictures('make_picture', { prompt: 'x', model: 'gone' }, w)).text, /not ready/);
+});
+
+test('another model is meant when the user names it, or the models were looked at for this message', () => {
+  const user = (text: string) => ({ role: 'user' as const, text });
+  const looked = { role: 'assistant' as const, text: '', calls: [{ id: '1', name: 'picture_models', args: '' }] };
+  const id = 'comfyui/flux3-image-klein-bf16';
+  assert.equal(isMeant([user('Use Flux3 for this one')], id), true);
+  assert.equal(isMeant([user('try klein')], id), true);
+  assert.equal(isMeant([user('make the image brighter')], id), false);
+  assert.equal(isMeant([user('use flux3'), user('make the jacket green')], id), false);
+  assert.equal(isMeant([user('in the style of a comic'), looked], id), true);
+  assert.equal(isMeant([looked, user('make the jacket green')], id), false);
 });
 
 test('a new picture never fails because it names one to change', async () => {
