@@ -105,7 +105,10 @@ impl Drop for Call {
             return;
         }
         if let Some(step) = self.step.take() {
-            step.end(self.row.error.is_empty());
+            match self.row.error.as_str() {
+                "stopped" => step.stopped(),
+                error => step.end(error.is_empty()),
+            }
         }
         let (cost, from) = self.cost();
         self.row.cost_nano = cost;

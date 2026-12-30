@@ -18,7 +18,7 @@ export interface Used extends Call { result?: Result }
 export interface Question { role: 'user'; text: string; images?: string[]; unseen?: string[] }
 export interface Answer { role: 'assistant'; text: string; thinking?: string; calls?: Used[]; error?: string; facts?: string;
   /** What the Hub did for it, for the user only. */
-  steps?: { text: string; state: 'now' | 'done' | 'failed'; took_ms: number }[];
+  steps?: { text: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number }[];
 }
 export type Item = Question | Answer;
 /** So many of the first messages are told by `text`. */

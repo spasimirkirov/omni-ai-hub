@@ -7,12 +7,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
-use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::engine::{self, Package};
 use crate::helper::Helper;
+use crate::sound::Sound;
 use crate::store::Store;
 use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
@@ -211,7 +211,7 @@ pub struct View {
 
 struct One {
     id: &'static str,
-    helper: Helper,
+    helper: Arc<Helper>,
     progress: Mutex<Progress>,
     /// One download of its files at a time.
     getting: tokio::sync::Mutex<()>,
@@ -226,7 +226,7 @@ pub struct Speech {
 
 impl Speech {
     pub fn new(tools: Arc<Tools>, store: Arc<Store>, dir: PathBuf) -> Speech {
-        let one = |id: &'static str, title| One { id, helper: Helper::new(tools.clone(), id, title), progress: Default::default(), getting: Default::default() };
+        let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default() };
         Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
     }
 
@@ -265,12 +265,17 @@ impl Speech {
 
     async fn ask(&self, engine: &str, voice: &str, what: Value) -> Result<Value, UpstreamError> {
         let (one, device) = (self.one(engine), self.runs_on(engine));
-        let done = self.ask_on(one, &device, voice, what).await;
+        let done = async {
+            let args = self.starts(one, &device, voice).await?;
+            one.helper.ask(&args.iter().map(String::as_str).collect::<Vec<_>>(), &what).await
+        };
+        let done = done.await;
         *one.progress.lock().unwrap() = Progress::default();
         done.map_err(failed)
     }
 
-    async fn ask_on(&self, one: &One, device: &str, voice: &str, what: Value) -> Result<Value, String> {
+    /// Its files are there, and this starts it.
+    async fn starts(&self, one: &One, device: &str, voice: &str) -> Result<Vec<String>, String> {
         let folder = self.get(one, device, voice).await?;
         let script = self.dir.join(format!("{}-{device}.py", one.id));
         let text = format!("{}{SCRIPT}", header(one.id, device));
@@ -279,14 +284,14 @@ impl Speech {
         }
         *one.progress.lock().unwrap() = Progress { note: "Starting. The first time what it runs on is downloaded too".into(), ..Default::default() };
         let path = |p: &Path| p.to_string_lossy().into_owned();
-        one.helper.ask(&["run", "--script", &path(&script), one.id, device, &path(&folder)], &what).await
+        Ok(vec!["run".into(), "--script".into(), path(&script), one.id.into(), device.into(), path(&folder)])
     }
 
     /// Downloads what is missing and tries it.
     pub async fn check(&self, engine: &str) -> Result<(), UpstreamError> {
         match engine {
             "parakeet" | "whisper" => self.ask(engine, "", json!({"check": true})).await.map(drop),
-            _ => self.speech(engine, "Hello!", "", None, "mp3").await.map(drop),
+            _ => self.speech(engine, "Hello!", "", None, "mp3").await?.all().await.map(drop).map_err(failed),
         }
     }
 
@@ -323,7 +328,7 @@ impl Speech {
         Ok(())
     }
 
-    pub async fn speech(&self, engine: &str, text: &str, voice: &str, speed: Option<f64>, format: &str) -> Result<Bytes, UpstreamError> {
+    pub async fn speech(&self, engine: &str, text: &str, voice: &str, speed: Option<f64>, format: &str) -> Result<Sound, UpstreamError> {
         if format == "aac" {
             return Err(UpstreamError::new(400, "These voices come as mp3, wav, opus, flac or pcm.", "invalid_format", "invalid_request_error"));
         }
@@ -336,9 +341,14 @@ impl Speech {
             return Err(wrong(format!("There is no voice \"{voice}\" here. GET /v1/audio/voices lists them.")));
         }
         let speed = speed.unwrap_or(1.0).clamp(0.5, 2.0);
-        let answer = self.ask(engine, voice, json!({"text": text, "voice": voice, "speed": speed, "format": format})).await?;
-        let audio = answer["audio"].as_str().and_then(|a| base64::engine::general_purpose::STANDARD.decode(a).ok()).unwrap_or_default();
-        if audio.is_empty() { Err(failed("No sound was made.".into())) } else { Ok(audio.into()) }
+        let (one, device) = (self.one(engine), self.runs_on(engine));
+        let begun = async {
+            let args = self.starts(one, &device, voice).await?;
+            Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format}))).await
+        };
+        let begun = begun.await;
+        *one.progress.lock().unwrap() = Progress::default();
+        begun.map_err(failed)
     }
 
     /// `language`: what the program says; else what is set here.
@@ -425,8 +435,9 @@ mod tests {
             for format in ["mp3", "wav", "opus", "flac", "pcm"] {
                 let began = std::time::Instant::now();
                 let audio = speech.speech(engine, text, voice, Some(1.1), format).await.unwrap_or_else(|e| panic!("{}", e.message));
-                let made = began.elapsed();
-                println!("{engine} {format}: {} bytes in {made:.2?}", audio.len());
+                let first = began.elapsed();
+                let audio = audio.all().await.unwrap();
+                println!("{engine} {format}: {} bytes, the first after {first:.2?}, all after {:.2?}", audio.len(), began.elapsed());
                 assert!(audio.len() > 1000);
                 // Raw sound does not say what it is.
                 for ears in ["parakeet", "whisper"].iter().filter(|_| format != "pcm") {
@@ -438,7 +449,29 @@ mod tests {
                 }
             }
         }
-        println!("{}", speech.speech("kokoro", "x", "alloy", None, "mp3").await.unwrap_err().message);
+        let long = "The weather is nice today, so we go for a walk. The dog comes with us. Later we drink coffee by the river. In the evening we read a good book.";
+        for engine in ["kokoro", "piper"] {
+            for format in ["mp3", "pcm"] {
+                let began = std::time::Instant::now();
+                let sound = speech.speech(engine, long, "", None, format).await.unwrap_or_else(|e| panic!("{}", e.message));
+                let first = began.elapsed();
+                let audio = sound.all().await.unwrap();
+                println!("{engine} long {format}: the first after {first:.2?}, all {} bytes after {:.2?}", audio.len(), began.elapsed());
+                assert!(first < began.elapsed() / 2, "it begins long before the end");
+                if format == "mp3" {
+                    let heard = speech.hear("parakeet", &audio, None).await.unwrap_or_else(|e| panic!("{}", e.message));
+                    println!("  {heard}");
+                    failures += (!heard.contains("walk") || !heard.contains("river") || !heard.contains("book")) as u32;
+                }
+            }
+            // Interrupted: the voice stops soon and stays in memory.
+            drop(speech.speech(engine, &long.repeat(20), "", None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)));
+            let began = std::time::Instant::now();
+            speech.speech(engine, "Yes?", "", None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)).all().await.unwrap();
+            println!("{engine} speaks again {:.2?} after it was interrupted", began.elapsed());
+            assert!(speech.one(engine).helper.is_up() && began.elapsed().as_secs() < 8);
+        }
+        println!("{}", speech.speech("kokoro", "x", "alloy", None, "mp3").await.err().unwrap().message);
         println!("{}", speech.hear("parakeet", b"not a recording", None).await.unwrap_err().message);
         assert_eq!(failures, 0);
     }

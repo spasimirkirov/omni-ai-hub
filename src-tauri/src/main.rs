@@ -35,6 +35,7 @@ mod routing;
 mod server;
 mod short;
 mod signin;
+mod sound;
 mod speech;
 mod store;
 mod tiktok;

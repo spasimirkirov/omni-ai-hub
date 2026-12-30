@@ -16,7 +16,7 @@ pub struct Doing {
     pub text: String,
     /// The program that asked; "" when it is the Hub's own work.
     pub app: String,
-    /// "now", "done", "failed"
+    /// "now", "done", "failed", "stopped" (by who asked)
     pub state: &'static str,
     pub took_ms: u64,
     #[serde(skip)]
@@ -70,6 +70,12 @@ impl Step {
     }
 }
 
+impl Step {
+    pub fn stopped(self) {
+        self.0.end(self.1, "stopped");
+    }
+}
+
 impl Drop for Step {
     fn drop(&mut self) {
         self.0.end(self.1, "failed");
@@ -89,9 +95,11 @@ mod tests {
         let seen: Vec<_> = doings.list().iter().map(|d| (d.id, d.state, d.app.clone())).collect();
         assert_eq!(seen, [(1, "done", "".into()), (2, "failed", "nixri".to_string()), (3, "now", "".into())]);
         c.end(false);
+        doings.begin("", "d".into()).stopped();
+        assert_eq!(doings.list()[3].state, "stopped");
         for n in 0..100 {
             doings.begin("", n.to_string()).end(true);
         }
-        assert_eq!((doings.list().len(), doings.list()[0].id), (KEPT, 44));
+        assert_eq!((doings.list().len(), doings.list()[0].id), (KEPT, 45));
     }
 }

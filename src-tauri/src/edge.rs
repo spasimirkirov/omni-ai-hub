@@ -3,11 +3,10 @@
 
 use std::sync::Arc;
 
-use base64::Engine;
-use bytes::Bytes;
 use serde_json::{json, Value};
 
 use crate::helper::Helper;
+use crate::sound::Sound;
 use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
@@ -18,8 +17,14 @@ const AS_OF: &str = "2026-12-28T00:00:00Z";
 const SCRIPT: &str = include_str!("edge_voices.py");
 const DEFAULT_VOICE: &str = "en-US-AvaMultilingualNeural";
 
+const RUN: [&str; 10] = ["run", "--no-project", "--python", "3.12", "--exclude-newer", AS_OF, "--with", LIBRARY, "python", "-c"];
+
+fn args() -> Vec<String> {
+    RUN.iter().chain([&SCRIPT]).map(|a| a.to_string()).collect()
+}
+
 pub struct Edge {
-    helper: Helper,
+    helper: Arc<Helper>,
     voices: tokio::sync::OnceCell<Vec<Value>>,
 }
 
@@ -47,25 +52,20 @@ fn voice(theirs: &Value) -> Option<Value> {
 
 impl Edge {
     pub fn new(tools: Arc<Tools>) -> Edge {
-        Edge { helper: Helper::new(tools, "edge", "The Edge voices"), voices: Default::default() }
-    }
-
-    async fn ask(&self, what: Value) -> Result<Value, UpstreamError> {
-        let args = ["run", "--no-project", "--python", "3.12", "--exclude-newer", AS_OF, "--with", LIBRARY, "python", "-c", SCRIPT];
-        self.helper.ask(&args, &what).await.map_err(failed)
+        Edge { helper: Arc::new(Helper::new(tools, "edge", "The Edge voices")), voices: Default::default() }
     }
 
     /// mp3 of the whole text; the library cuts a long one itself.
-    pub async fn speech(&self, text: &str, voice: &str, speed: Option<f64>) -> Result<Bytes, UpstreamError> {
+    pub async fn speech(&self, text: &str, voice: &str, speed: Option<f64>) -> Result<Sound, UpstreamError> {
         let voice = if voice.is_empty() { DEFAULT_VOICE } else { voice };
-        let answer = self.ask(json!({"text": text, "voice": voice, "rate": rate(speed)})).await?;
-        let audio = answer["audio"].as_str().and_then(|a| base64::engine::general_purpose::STANDARD.decode(a).ok()).unwrap_or_default();
-        if audio.is_empty() { Err(failed("Microsoft's service sent no sound.")) } else { Ok(audio.into()) }
+        Sound::begin(self.helper.parts(args(), json!({"text": text, "voice": voice, "rate": rate(speed)}))).await.map_err(failed)
     }
 
     pub async fn voices(&self) -> Result<Vec<Value>, UpstreamError> {
         let list = self.voices.get_or_try_init(|| async {
-            let answer = self.ask(json!({"voices": true})).await?;
+            let args = args();
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let answer = self.helper.ask(&args, &json!({"voices": true})).await.map_err(failed)?;
             Ok::<_, UpstreamError>(answer["voices"].as_array().into_iter().flatten().filter_map(voice).collect())
         });
         list.await.cloned()
@@ -99,12 +99,14 @@ mod tests {
         for n in 0..3 {
             let began = std::time::Instant::now();
             let audio = edge.speech("Здравей! Аз съм гласът на Хъба.", "bg-BG-KalinaNeural", None).await.unwrap_or_else(|e| panic!("{}", e.message));
-            println!("{n}: {} bytes after {:?}", audio.len(), began.elapsed());
+            let first = began.elapsed();
+            let audio = audio.all().await.unwrap();
+            println!("{n}: {} bytes, the first after {first:?}, all after {:?}", audio.len(), began.elapsed());
             std::fs::write(home.join("hello.mp3"), &audio).unwrap();
         }
         let voices = edge.voices().await.unwrap_or_else(|e| panic!("{}", e.message));
         println!("{} voices, Bulgarian: {:?}", voices.len(), voices.iter().filter(|v| v["language"] == "bg-BG").collect::<Vec<_>>());
-        println!("a wrong voice: {}", edge.speech("x", "alloy", None).await.unwrap_err().message);
+        println!("a wrong voice: {}", edge.speech("x", "alloy", None).await.err().unwrap().message);
         assert!(edge.speech("again", "", Some(1.5)).await.is_ok(), "it goes on after a mistake");
     }
 }

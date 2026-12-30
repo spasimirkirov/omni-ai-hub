@@ -261,7 +261,7 @@ impl Hub {
         // Downloads what it needs the first time; adding it means that it speaks.
         if provider.preset == crate::edge::PRESET {
             let edge = self.state.edge.get().ok_or("The Edge voices are not ready yet")?;
-            edge.speech("Hello", "", None).await.map_err(|e| e.message)?;
+            edge.speech("Hello", "", None).await.map_err(|e| e.message)?.all().await?;
         }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)

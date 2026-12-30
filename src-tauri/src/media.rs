@@ -17,6 +17,7 @@ use crate::config::Provider;
 use crate::elevenlabs;
 use crate::tiktok;
 use crate::relay::mark;
+use crate::sound::Sound;
 use crate::routing::{find, split_model, try_targets, Need, Target};
 use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
 use crate::upstream::{
@@ -327,8 +328,8 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
         // OpenRouter makes no wav.
         let (format, content_type) = if *asked == "wav" && provider.preset == "openrouter" { ("mp3", "audio/mpeg") } else { (*asked, *asked_type) };
         if provider.adapter() == "elevenlabs" {
-            if !["mp3", "wav"].contains(&format) {
-                return Err(bad_request("ElevenLabs voices come as mp3 or wav here.", "invalid_format"));
+            if !["mp3", "wav", "pcm"].contains(&format) {
+                return Err(bad_request("ElevenLabs voices come as mp3, wav or pcm here.", "invalid_format"));
             }
             if voice.is_empty() {
                 return Err(bad_request("ElevenLabs needs a voice id.", "invalid_voice"));
@@ -351,7 +352,7 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             if voice.is_empty() {
                 return Err(bad_request("TikTok voices need the id of a voice, such as en_us_001.", "invalid_voice"));
             }
-            return Ok((tiktok::speech(&state_ref.client, provider, text, voice).await?, "audio/mpeg"));
+            return Ok((Sound::whole(tiktok::speech(&state_ref.client, provider, text, voice).await?), "audio/mpeg"));
         }
         let mut upstream = json!({"model": target.model, "input": text, "response_format": format});
         if !voice.is_empty() {
@@ -370,21 +371,32 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.to_ascii_lowercase().contains("json"));
-        let raw = read_ok(state_ref, provider, response, MAX_AUDIO_BYTES).await?;
-        let audio = if is_json { audio_from_json(provider, &raw)? } else { raw };
-        if audio.is_empty() {
-            return Err(UpstreamError::bad_answer(format!("{} did not send audio.", provider.name)));
+        let none = || UpstreamError::bad_answer(format!("{} did not send audio.", provider.name));
+        if response.status() == 200 && !is_json {
+            return Ok((Sound::begin(Sound::of_response(response, MAX_AUDIO_BYTES)).await.map_err(|_| none())?, content_type));
         }
-        Ok((audio, content_type))
+        let audio = audio_from_json(provider, &read_ok(state_ref, provider, response, MAX_AUDIO_BYTES).await?)?;
+        if audio.is_empty() { Err(none()) } else { Ok((Sound::whole(audio), content_type)) }
     })
     .await;
     match result {
-        Ok((audio, content_type)) => {
+        Ok((mut sound, content_type)) => {
+            // Pal Engine gets it whole, with its length, as always.
+            if state.pal() {
+                sound = match sound.all().await {
+                    Ok(all) => Sound::whole(all),
+                    Err(why) => {
+                        let error = UpstreamError::bad_answer(why);
+                        call.failed(&error);
+                        return error_answer(&error);
+                    }
+                };
+            }
             call.units(text.chars().count() as u64, "characters");
             let mut headers = HeaderMap::new();
             mark(&mut headers, &call);
             headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(content_type));
-            (headers, audio).into_response()
+            (headers, sound.body(call)).into_response()
         }
         Err(error) => error_answer(&error),
     }

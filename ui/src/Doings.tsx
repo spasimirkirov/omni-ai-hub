@@ -17,13 +17,13 @@ export function useDoings(every: number, on = true): Doing[] {
   return list;
 }
 
-const SIGNS = { now: ['●', 'text-accent animate-pulse'], done: ['✓', 'text-good'], failed: ['✗', 'text-warn'] } as const;
+const SIGNS = { now: ['●', 'text-accent animate-pulse'], done: ['✓', 'text-good'], failed: ['✗', 'text-warn'], stopped: ['■', 'text-muted'] } as const;
 
 export function Step({ step, side }: { step: Pick<Doing, 'text' | 'state' | 'took_ms'>; side?: string }) {
   const [sign, look] = SIGNS[step.state];
   return (
     <li className="flex items-center gap-2 text-[13px] leading-6 text-muted">
-      <span className={cx('w-3 shrink-0 text-center', look)} aria-label={step.state === 'now' ? 'Going on' : step.state === 'done' ? 'Done' : 'Did not work'}>{sign}</span>
+      <span className={cx('w-3 shrink-0 text-center', look)} aria-label={step.state === 'now' ? 'Going on' : step.state === 'done' ? 'Done' : step.state === 'stopped' ? 'Stopped' : 'Did not work'}>{sign}</span>
       <span className="min-w-0 truncate" title={step.text}>{step.text}{step.state === 'now' && '…'}</span>
       <span className="shrink-0 tabular-nums">{seconds(step.took_ms)}</span>
       {side && <span className="ml-auto shrink-0">{side}</span>}
