@@ -6,7 +6,7 @@ import { Progress } from './Progress.tsx';
 import type { ComfyView, Provider } from './types.ts';
 import { Button, Card, Confirm, cx, Input, Link, Note } from './ui.tsx';
 
-const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', folder: 'Installed by hand' };
+const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', old_desktop: 'Comfy Desktop, the first one', folder: 'Installed by hand' };
 
 /** The user's own ComfyUI: which copy, what it can make, and what else it could. `onUsed` hears that it is connected. */
 export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void }) {

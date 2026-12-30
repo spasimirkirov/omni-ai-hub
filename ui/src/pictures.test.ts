@@ -8,6 +8,7 @@ function world(more: Partial<World> = {}) {
   const done: unknown[] = [];
   const w: World = {
     view: async () => ({ folder: 'D:\\ComfyUI', sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as Source,
+    readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
     make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], ...more,
@@ -42,4 +43,25 @@ test('a picture is made here without asking, online only after a yes', async () 
   assert.deepEqual((change.done[0] as [{ images: unknown }, boolean])[0].images, [{ image_url: 'data:last' }]);
   assert.match((await usePictures('make_picture', { prompt: 'blue', change: 'attached' }, world().w)).text, /not sent a picture/);
   assert.match((await usePictures('make_picture', { prompt: 'x', model: 'made-up' }, world().w)).text, /not ready/);
+});
+
+test('a video is made here from a picture, online only from words and after a yes', async () => {
+  const here = world();
+  assert.deepEqual((await usePictures('make_video', { prompt: 'it runs', start: 'last', seconds: 60, shape: 'tall' }, here.w)).made, ['v.mp4']);
+  assert.deepEqual(here.done, [{ model: 'comfyui/wan', prompt: 'it runs', size: '704x1280', seconds: 10, image: 'data:last' }]);
+  const online = world();
+  await usePictures('make_video', { prompt: 'it runs', model: 'far/film' }, online.w);
+  assert.match(String((online.done[0] as string[])[1]), /a few dollars/);
+  assert.deepEqual(online.done[1], { model: 'far/film', prompt: 'it runs' });
+  assert.equal((await usePictures('make_video', { prompt: 'it runs', model: 'far/film', start: 'last' }, world().w)).failed, true);
+  assert.match((await usePictures('make_video', { prompt: 'x' }, world({ readyFilms: async () => [] }).w)).text, /No model for videos/);
+});
+
+test('a model by its address is always asked for, and said to be unchecked', async () => {
+  const yes = world();
+  assert.match((await usePictures('download_from_address', { address: 'https://a' }, yes.w)).text, /comfyui\/x/);
+  assert.match(String((yes.done[0] as string[])[1]), /from me\/x .*mit.*has not checked/s);
+  const no = world({ allow: async () => false });
+  assert.equal((await usePictures('download_from_address', { address: 'https://a' }, no.w)).failed, true);
+  assert.deepEqual(no.done, []);
 });

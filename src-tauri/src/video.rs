@@ -1,6 +1,9 @@
 //! Videos take minutes: a request starts a job, and the program asks for it until it is done.
 //! usage.db remembers which provider has the job and which app started it, also after a restart.
 
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap};
@@ -8,19 +11,114 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
 use reqwest::Url;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::calls::Call;
+use crate::comfy_recipes::{Wish, FPS};
 use crate::relay::mark;
 use crate::routing::{find, try_targets, Need};
 use crate::server::{error_answer, parse_object, Caller, Shared};
 use crate::upstream::{
-    auth_headers, connection_error, map_status, read_limited, send_retry, upstream_url, UpstreamError, MAX_ERROR_BODY, TOTAL_TIMEOUT,
+    auth_headers, connection_error, map_status, read_limited, send_retry, upstream_url, Failover, UpstreamError, MAX_ERROR_BODY, TOTAL_TIMEOUT,
 };
 use crate::usage::{Job, Usage};
 use crate::config::Provider;
 
 const MAX_ANSWER: usize = 1024 * 1024;
+
+/// Videos made on this computer. They stay in the memory until ten newer ones are there.
+#[derive(Default)]
+pub struct Films(Mutex<Vec<Film>>);
+
+struct Film {
+    id: String,
+    task: tokio::task::AbortHandle,
+    state: Arc<Mutex<FilmState>>,
+}
+
+enum FilmState {
+    Working,
+    Ready(Vec<u8>),
+    Failed(String),
+}
+
+const KEPT: usize = 10;
+
+fn is_here(provider: &Provider) -> bool {
+    matches!(provider.adapter(), "paint" | "comfyui")
+}
+
+impl Films {
+    fn start<F: Future<Output = Result<String, UpstreamError>> + Send + 'static>(&self, work: F) -> Result<String, UpstreamError> {
+        let mut films = self.0.lock().unwrap();
+        while films.len() >= KEPT {
+            let Some(old) = films.iter().position(|f| !matches!(*f.state.lock().unwrap(), FilmState::Working)) else {
+                return Err(UpstreamError::new(429, "Ten videos are already waiting on this computer.", "rate_limited", "rate_limit_error").failover(Failover::Safe));
+            };
+            films.remove(old);
+        }
+        let id = format!("{:032x}", rand::random::<u128>());
+        let state = Arc::new(Mutex::new(FilmState::Working));
+        let shared = state.clone();
+        let task = tokio::spawn(async move {
+            let made = work.await.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| UpstreamError::bad_answer("The video could not be read.".into())));
+            *shared.lock().unwrap() = made.map_or_else(|e| FilmState::Failed(e.message), FilmState::Ready);
+        });
+        films.push(Film { id: id.clone(), task: task.abort_handle(), state });
+        Ok(id)
+    }
+
+    fn view(&self, id: &str) -> Value {
+        let films = self.0.lock().unwrap();
+        let Some(film) = films.iter().find(|f| f.id == id) else { return json!({"status": "expired", "error": "The video is not in the memory any more. Make it again."}) };
+        let state = film.state.lock().unwrap();
+        match &*state {
+            FilmState::Working => json!({"status": "in_progress"}),
+            FilmState::Ready(_) => json!({"status": "completed", "usage": {"cost": 0}}),
+            FilmState::Failed(why) => json!({"status": "failed", "error": why}),
+        }
+    }
+
+    fn content(&self, id: &str) -> Option<Vec<u8>> {
+        let films = self.0.lock().unwrap();
+        let state = films.iter().find(|f| f.id == id)?.state.lock().unwrap();
+        if let FilmState::Ready(raw) = &*state { Some(raw.clone()) } else { None }
+    }
+
+    /// Ending the task takes the work back from the engine too.
+    fn cancel(&self, id: &str) {
+        if let Some(film) = self.0.lock().unwrap().iter().find(|f| f.id == id) {
+            let mut state = film.state.lock().unwrap();
+            if matches!(*state, FilmState::Working) {
+                film.task.abort();
+                *state = FilmState::Failed("It was stopped.".into());
+            }
+        }
+    }
+}
+
+/// `size` as "1280x704", `seconds` (or `duration`), `image` = the first picture as a data: address; seed, steps, cfg, negative_prompt.
+fn wish_of(body: &Map<String, Value>) -> Result<(Wish, Vec<Vec<u8>>), UpstreamError> {
+    let wrong = |message: &str| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");
+    let prompt = body.get("prompt").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| wrong("'prompt' is missing"))?;
+    let number = |name: &str| body.get(name).and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()));
+    let seconds = number("seconds").or_else(|| number("duration")).unwrap_or(3.0).clamp(1.0, 10.0);
+    let size = body.get("size").and_then(Value::as_str).unwrap_or("1280x704");
+    let mut wish = crate::media::wishes(prompt, 1, Some(size), body).remove(0);
+    let side = |n: u32| (n.clamp(256, 1280) + 16) / 32 * 32;
+    (wish.width, wish.height) = (side(wish.width), side(wish.height));
+    // The model works in steps of four pictures.
+    wish.frames = (seconds * f64::from(FPS) / 4.0).round() as u32 * 4 + 1;
+    let first = match body.get("image").filter(|i| !i.is_null()) {
+        None => vec![],
+        Some(image) => {
+            let text = image.as_str().or_else(|| image["image_url"].as_str()).unwrap_or("");
+            let raw = text.split_once(";base64,").map_or(text, |(_, raw)| raw);
+            vec![base64::engine::general_purpose::STANDARD.decode(raw).ok().filter(|r| !r.is_empty()).ok_or_else(|| wrong("'image' must be a picture as a data: address"))?]
+        }
+    };
+    Ok((wish, first))
+}
 
 fn no_store(detail: Option<String>) -> UpstreamError {
     if let Some(detail) = detail {
@@ -67,6 +165,13 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
     let (state_ref, body) = (&state, &body);
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
+        if is_here(provider) {
+            let (wish, first) = wish_of(body)?;
+            let (state, target) = (state_ref.clone(), target.clone());
+            let (name, model) = (provider.id.clone(), target.id());
+            let id = state_ref.films.start(async move { crate::media::film(&state, &target, wish, &first).await })?;
+            return Ok((name, model, id, String::new(), json!({"status": "queued"})));
+        }
         let mut body = body.clone();
         body.insert("model".into(), json!(target.model));
         let request = state_ref.client.post(upstream_url(provider, "videos")).headers(auth_headers(provider, &target.key)).json(&body);
@@ -122,6 +227,9 @@ pub async fn status(State(state): State<Shared>, Extension(caller): Extension<Ca
         Err(error) => return error_answer(&error),
     };
     let answer = async {
+        if is_here(&provider) {
+            return Ok(state.films.view(&job.upstream_id));
+        }
         let request = state.client.get(&job.poll_url).headers(auth_headers(&provider, &key));
         let response = send_retry(request.timeout(std::time::Duration::from_secs(30))).await.map_err(|e| connection_error(&provider, &e))?;
         let status = response.status().as_u16();
@@ -145,11 +253,30 @@ pub async fn status(State(state): State<Shared>, Extension(caller): Extension<Ca
     }
 }
 
+/// Only what is made on this computer can be stopped: a provider goes on, and is paid.
+pub async fn cancel(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
+    match job_of(&state, &caller, &id) {
+        Ok((job, provider, _)) if is_here(&provider) => {
+            state.films.cancel(&job.upstream_id);
+            Json(view(&job, &state.films.view(&job.upstream_id))).into_response()
+        }
+        Ok(_) => error_answer(&UpstreamError::new(400, "A video at an online provider cannot be stopped.", "unsupported_parameter", "invalid_request_error")),
+        Err(error) => error_answer(&error),
+    }
+}
+
 pub async fn content(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
     let (job, provider, key) = match job_of(&state, &caller, &id) {
         Ok(found) => found,
         Err(error) => return error_answer(&error),
     };
+    if is_here(&provider) {
+        let Some(raw) = state.films.content(&job.upstream_id) else {
+            return error_answer(&UpstreamError::new(404, "This video is not ready, or not in the memory any more.", "video_not_found", "invalid_request_error"));
+        };
+        let kind = if raw.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { "video/webm" } else { "video/mp4" };
+        return ([(header::CONTENT_TYPE, kind)], raw).into_response();
+    }
     let request = state.client.get(format!("{}/content", job.poll_url)).headers(auth_headers(&provider, &key));
     let response = match send_retry(request).await {
         Ok(response) => response,
@@ -172,6 +299,33 @@ pub async fn content(State(state): State<Shared>, Extension(caller): Extension<C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wish_for_a_video_is_read_in_the_ways_programs_write_it() {
+        let of = |v: Value| wish_of(v.as_object().unwrap());
+        let (wish, first) = of(json!({"prompt": "a cat", "seconds": "4", "size": "1000x700", "image": "data:image/png;base64,aGk="})).ok().unwrap();
+        assert_eq!((wish.frames, wish.width, wish.height, first), (97, 992, 704, vec![b"hi".to_vec()]));
+        assert_eq!(of(json!({"prompt": "a cat", "duration": 500})).ok().unwrap().0.frames, 241);
+        assert!(of(json!({"prompt": " "})).is_err() && of(json!({"prompt": "a", "image": "https://a.b/c.png"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_video_made_here_is_kept_failed_or_stopped() {
+        let films = Films::default();
+        let good = films.start(async { Ok("aGk=".into()) }).ok().unwrap();
+        let bad = films.start(async { Err(UpstreamError::bad_answer("no room".into())) }).ok().unwrap();
+        let long = films.start(std::future::pending()).ok().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert_eq!((films.view(&good)["status"].as_str(), films.content(&good)), (Some("completed"), Some(b"hi".to_vec())));
+        assert_eq!((films.view(&bad)["status"].as_str(), films.view(&bad)["error"].as_str()), (Some("failed"), Some("no room")));
+        assert_eq!(films.view(&long)["status"], "in_progress");
+        films.cancel(&long);
+        assert_eq!(films.view(&long)["error"], "It was stopped.");
+        let waiting: Vec<_> = (0..KEPT).map(|_| films.start(std::future::pending()).ok().unwrap()).collect();
+        assert_eq!(films.view(&good)["status"], "expired");
+        assert!(films.start(std::future::pending()).is_err(), "only so many wait");
+        waiting.iter().for_each(|w| films.cancel(w));
+    }
 
     #[test]
     fn the_key_goes_only_to_the_providers_own_address() {

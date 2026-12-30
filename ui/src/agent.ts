@@ -36,6 +36,8 @@ export interface Turn {
   sumUp: (messages: Message[]) => Promise<string>;
   use: (call: Call, input: Record<string, unknown>) => Promise<Result>;
   onChange: (items: Item[], summary: Summary) => void;
+  /** How much of what the model can read is taken, about, in tokens. */
+  onSize?: (used: number, limit: number) => void;
   stopped: () => boolean;
 }
 
@@ -83,6 +85,7 @@ export async function turn(o: Turn): Promise<Item[]> {
     const tools = noTools ? [] : o.tools();
     const fixed = Math.ceil((o.system.length + summary.text.length + JSON.stringify(tools).length) / 3.5);
     const fits = plan(all.slice(summary.count), { limit, reserve: Math.min(o.sizes.reserve, Math.floor(limit / 3)), fixed, scale: 1.1 });
+    o.onSize?.(fits.used, limit);
     items = [...items, { role: 'assistant', text: '' }];
     show();
     if (fits.summarize) {

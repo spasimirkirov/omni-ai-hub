@@ -23,6 +23,7 @@ mod machine;
 mod made;
 mod media;
 mod pal;
+mod address;
 mod paint;
 mod presets;
 mod prices;

@@ -68,6 +68,21 @@ fn a_copy_of_comfy_desktop_gets_its_own_models_and_folders() {
 }
 
 #[test]
+fn the_first_comfy_desktop_keeps_its_files_apart() {
+    let place = place();
+    let (program, data, files) = (place.0.join("Programs/ComfyUI"), place.0.join("data"), place.0.join("My ComfyUI"));
+    comfy_in(&program);
+    put(files.join(".venv/Scripts/python.exe"));
+    put(data.join("extra_models_config.yaml"));
+    std::fs::write(data.join("config.json"), json!({"basePath": files}).to_string()).unwrap();
+    assert_eq!(find_old(&program, &data), None, "it was never set up");
+    std::fs::create_dir_all(files.join("models")).unwrap();
+    let copy = find_old(&program, &data).unwrap();
+    assert_eq!((copy.kind, copy.models(), copy.main.clone()), ("old_desktop", files.join("models"), program.join("main.py")));
+    assert_eq!((copy.args.len(), copy.args[0].as_str(), copy.args[2].as_str()), (4, "--base-directory", "--extra-model-paths-config"));
+}
+
+#[test]
 fn a_copy_made_by_hand_needs_its_python() {
     let place = place();
     comfy_in(&place.0);

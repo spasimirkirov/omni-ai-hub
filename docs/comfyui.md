@@ -3,7 +3,7 @@
 **Providers › Add a provider › ComfyUI.** The Hub makes pictures with your own [ComfyUI](https://www.comfy.org/), for every
 program that asks for one.
 
-1. The Hub looks for the copies on this computer: **Comfy Desktop**, the **portable** one, or one installed by hand (with a
+1. The Hub looks for the copies on this computer: **Comfy Desktop** (new and old), the **portable** one, or one installed by hand (with a
    `venv`). Press **Use this one**, or type the folder of another.
 2. The models it can use are turned on. Under **Get a model** there are more: each says how big it is and whether it fits this
    computer. The files are checked and put in ComfyUI's own models folder; nothing that is there is replaced.
@@ -25,7 +25,7 @@ In the Playground say what you want to see, such as "draw my dog as an anime her
 when something better is needed it proposes a model from the list. You see its size and licence, and nothing is downloaded
 before you press **Yes**. The chat model must be able to use tools; most of the newer ones are.
 
-The pictures are kept in a folder for each chat: **Open Generated Images**.
+The pictures are kept in a folder for each chat: **Open Generated Images**. [Videos](videos.md) work the same way.
 
 ## Your own workflow
 

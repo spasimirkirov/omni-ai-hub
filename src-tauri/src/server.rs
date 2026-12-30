@@ -80,6 +80,7 @@ pub struct AppState {
     /// The user's ComfyUI. Not under Pal Engine.
     pub comfy: OnceLock<Arc<crate::comfy::Comfy>>,
     pub paint: OnceLock<Arc<crate::paint::Paint>>,
+    pub films: video::Films,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -105,6 +106,7 @@ impl AppState {
             local: OnceLock::new(),
             comfy: OnceLock::new(),
             paint: OnceLock::new(),
+            films: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),
             cache: Mutex::default(),
@@ -431,6 +433,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/videos", post(video::create))
         .route("/v1/videos/{id}", get(video::status))
         .route("/v1/videos/{id}/content", get(video::content))
+        .route("/v1/videos/{id}/cancel", post(video::cancel))
         .fallback(nothing_here)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))

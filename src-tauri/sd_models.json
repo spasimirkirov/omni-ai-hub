@@ -130,5 +130,38 @@
     "sha256": "6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac"
    }
   ]
+ },
+ {
+  "id": "wan2.2-5b",
+  "name": "Wan 2.2 5B",
+  "good_for": "Short videos of a few seconds, from words or from a picture. It takes minutes.",
+  "changes": false,
+  "video": true,
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+  "recipe": "wan22-ti2v-5b",
+  "files": [
+   {
+    "folder": "diffusion_models",
+    "name": "Wan2.2-TI2V-5B-Q8_0.gguf",
+    "url": "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/Wan2.2-TI2V-5B-Q8_0.gguf",
+    "size": 5400179040,
+    "sha256": "57bece983817ab2f957546683bb670f13be7d99022d45674840cd999a050ea8f"
+   },
+   {
+    "folder": "text_encoders",
+    "name": "umt5-xxl-encoder-Q8_0.gguf",
+    "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q8_0.gguf",
+    "size": 6043068256,
+    "sha256": "2521d4de0bf9e1cc6549866463ceae85e4ec3239bc6063f7488810be39033bbc"
+   },
+   {
+    "folder": "vae",
+    "name": "wan2.2_vae.safetensors",
+    "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors",
+    "size": 1409400960,
+    "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+   }
+  ]
  }
 ]

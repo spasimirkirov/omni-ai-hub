@@ -25,7 +25,14 @@ pub struct Wish {
     pub cfg: Option<f64>,
     /// Pictures to change, as ComfyUI named them after the upload.
     pub pictures: Vec<String>,
+    /// A video of so many pictures; 0 = one picture.
+    pub frames: u32,
 }
+
+/// Pictures a second, as Wan 2.2 5B was taught.
+pub const FPS: u32 = 24;
+/// What a video should not look like, when nothing is said.
+pub const NOT_IN_FILMS: &str = "blurry, low quality, still picture, distorted, deformed, extra limbs, watermark, subtitles, jpeg artifacts";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Family {
@@ -100,6 +107,11 @@ fn parts(family: Family, file: &str, files: &Files) -> Result<Parts, &'static st
     })
 }
 
+/// Would a checkpoint with this name be offered for pictures?
+pub fn makes_pictures(checkpoint: &str) -> bool {
+    family("checkpoints", checkpoint).is_some()
+}
+
 /// "folder/file" of everything that can make pictures here, and what is missing for the rest.
 pub fn offered(files: &Files) -> (Vec<String>, Vec<(String, &'static str)>) {
     let (mut ready, mut missing) = (Vec::new(), Vec::new());
@@ -113,6 +125,41 @@ pub fn offered(files: &Files) -> (Vec<String>, Vec<(String, &'static str)>) {
         }
     }
     (ready, missing)
+}
+
+/// The encoder and the VAE of a video model, when it is one the Hub knows.
+fn film_parts(file: &str, files: &Files) -> Option<(String, String)> {
+    let find = |list: &[String], word: &str| list.iter().find(|f| bare(f).contains(word)).cloned();
+    bare(file).contains("wan2_2_ti2v_5b").then(|| Some((find(&files.encoders, "umt5")?, find(&files.vaes, "wan2_2_vae")?)))?
+}
+
+/// Everything that can make videos here.
+pub fn films(files: &Files) -> Vec<String> {
+    files.diffusion.iter().filter(|f| film_parts(f, files).is_some()).map(|f| id_of(f)).collect()
+}
+
+fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
+    let (file, (encoder, vae)) = files.diffusion.iter().filter(|f| id_of(f) == id).find_map(|f| Some((f, film_parts(f, files)?)))
+        .ok_or_else(|| format!("ComfyUI has no model \"{id}\" that makes videos, or its files are not all there"))?;
+    let mut g = Graph::default();
+    let model = if file.ends_with(".gguf") { g.add("UnetLoaderGGUF", json!({"unet_name": file})) } else { g.add("UNETLoader", json!({"unet_name": file, "weight_dtype": "default"})) };
+    let clip = g.add("CLIPLoader", json!({"clip_name": encoder, "type": "wan", "device": "default"}));
+    let vae = g.add("VAELoader", json!({"vae_name": vae}));
+    let shifted = g.add("ModelSamplingSD3", json!({"model": [model, 0], "shift": 8.0}));
+    let yes = g.add("CLIPTextEncode", json!({"clip": [clip, 0], "text": wish.prompt}));
+    let no = g.add("CLIPTextEncode", json!({"clip": [clip, 0], "text": wish.negative.as_deref().unwrap_or(NOT_IN_FILMS)}));
+    let mut latent = json!({"vae": [vae, 0], "width": wish.width, "height": wish.height, "length": wish.frames, "batch_size": 1});
+    if let Some(first) = wish.pictures.first() {
+        latent["start_image"] = json!([g.add("LoadImage", json!({"image": first})), 0]);
+    }
+    let latent = g.add("Wan22ImageToVideoLatent", latent);
+    let sampled = g.add("KSampler", json!({"model": [shifted, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [latent, 0], "seed": wish.seed,
+        "steps": steps_of(wish, 20), "cfg": wish.cfg.unwrap_or(5.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
+    let decoded = g.add("VAEDecode", json!({"samples": [sampled, 0], "vae": [vae, 0]}));
+    let film = g.add("CreateVideo", json!({"images": [decoded, 0], "fps": FPS}));
+    // ComfyUI has no way to only show a video: it also stays in its output folder.
+    g.add("SaveVideo", json!({"video": [film, 0], "filename_prefix": "omni-ai-hub/video", "format": "mp4", "format.codec": "h264"}));
+    Ok(Value::Object(g.0))
 }
 
 /// The name of a model for programs: its file without the ending.
@@ -139,6 +186,9 @@ fn steps_of(wish: &Wish, usual: u64) -> u64 {
 
 /// The workflow for a model, ready to be sent.
 pub fn workflow(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
+    if wish.frames > 0 {
+        return film(id, files, wish);
+    }
     let found = [("checkpoints", &files.checkpoints), ("diffusion_models", &files.diffusion)].into_iter().find_map(|(folder, list)| {
         let file = list.iter().find(|f| id_of(f) == id)?;
         Some((family(folder, file)?, file))
@@ -426,6 +476,18 @@ mod tests {
     }
     fn node<'a>(graph: &'a Value, class: &str) -> &'a Value {
         &graph.as_object().unwrap().values().find(|n| n["class_type"] == class).unwrap_or_else(|| panic!("no {class}"))["inputs"]
+    }
+
+    #[test]
+    fn a_video_starts_from_a_picture_when_there_is_one() {
+        let files = Files { diffusion: vec!["wan2.2_ti2v_5B_fp16.safetensors".into()], encoders: vec!["umt5_xxl_fp8.safetensors".into()], vaes: vec!["wan_2.1_vae.safetensors".into(), "wan2.2_vae.safetensors".into()], ..Default::default() };
+        assert_eq!(films(&files), ["wan2.2_ti2v_5B_fp16"]);
+        assert!(films(&Files { vaes: vec!["wan_2.1_vae.safetensors".into()], ..files.clone() }).is_empty());
+        let wish = Wish { prompt: "a cat".into(), width: 1280, height: 704, frames: 73, pictures: vec!["a.png".into()], ..Default::default() };
+        let graph = workflow("wan2.2_ti2v_5B_fp16", &files, &wish).unwrap();
+        let latent = graph.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
+        assert_eq!((latent["inputs"]["length"].as_u64(), latent["inputs"]["start_image"].is_array()), (Some(73), true));
+        assert!(workflow("wan2.2_ti2v_5B_fp16", &files, &Wish { frames: 0, ..wish }).is_err(), "it makes no single pictures");
     }
 
     #[test]

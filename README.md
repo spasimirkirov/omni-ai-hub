@@ -62,7 +62,7 @@ leaves it running in the tray.
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
-- **Pictures without another program**, with Stable Diffusion run by the Hub: [how it works](docs/stable-diffusion.md).
+- **Pictures and short videos without another program**, with Stable Diffusion and Wan run by the Hub: [how it works](docs/stable-diffusion.md).
 - **Pictures with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
@@ -86,7 +86,7 @@ Later: voices and hearing on this computer, web search and MCP. The full plan is
 | `POST /v1/embeddings`, `/v1/rerank`, `/v1/decisions` | |
 | `POST /v1/images/generations`, `/v1/images/edits` | new pictures, and changing pictures |
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `GET /v1/audio/voices` | |
-| `POST /v1/videos`, `GET /v1/videos/{id}`, `/v1/videos/{id}/content` | |
+| `POST /v1/videos`, `GET /v1/videos/{id}`, `/v1/videos/{id}/content` | [Videos](docs/videos.md) |
 
 The three lists take `?search=` (words in the name of the model or its provider) and `?service=` (`chat`, `vision`,
 `image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video`): `/v1/models?search=qwen&service=vision`.

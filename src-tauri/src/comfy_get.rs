@@ -22,6 +22,9 @@ pub struct Pack {
     pub good_for: String,
     /// Changes pictures too.
     pub changes: bool,
+    /// Makes videos, not pictures.
+    #[serde(default)]
+    pub video: bool,
     pub license: String,
     pub page: String,
     /// What stable-diffusion.cpp calls this kind (paint.rs); not for ComfyUI.
@@ -50,6 +53,7 @@ pub struct Offer {
     pub name: String,
     pub good_for: String,
     pub changes: bool,
+    pub video: bool,
     pub license: String,
     pub page: String,
     pub size: u64,
@@ -86,7 +90,7 @@ fn is_there(file: &File, seen: Option<&Files>, models: Option<&Path>) -> bool {
 
 pub fn offers(packs: &[Pack], seen: Option<&Files>, models: Option<&Path>, machine: &Machine) -> Vec<Offer> {
     packs.iter().map(|p| Offer {
-        id: p.id.clone(), model: id_of(&p.files[0].name), name: p.name.clone(), good_for: p.good_for.clone(), changes: p.changes, license: p.license.clone(), page: p.page.clone(),
+        id: p.id.clone(), model: id_of(&p.files[0].name), name: p.name.clone(), good_for: p.good_for.clone(), changes: p.changes, video: p.video, license: p.license.clone(), page: p.page.clone(),
         size: p.files.iter().map(|f| f.size).sum(), missing: p.files.iter().filter(|f| !is_there(f, seen, models)).map(|f| f.size).sum(), fit: fit(p, machine),
     }).collect()
 }
@@ -128,6 +132,10 @@ impl Downloads {
     /// Downloads what is missing of a set into the models folder, and ends when it is there.
     pub async fn get(&self, pack: &Pack, seen: Option<&Files>, models: &Path) -> Result<(), String> {
         let files: Vec<&File> = pack.files.iter().filter(|f| !is_there(f, seen, Some(models))).collect();
+        // Never over another file of the user.
+        if let Some(other) = files.iter().find(|f| models.join(&f.folder).join(&f.name).exists()) {
+            return Err(format!("Another file named {} is in the folder {} already.", other.name, other.folder));
+        }
         let size = files.iter().map(|f| f.size).sum();
         // What an earlier try left does not need room again.
         let begun: u64 = files.iter().filter_map(|f| std::fs::metadata(part_of(models, f)).ok()).map(|m| m.len()).sum();
@@ -206,7 +214,8 @@ mod tests {
             let names = |folder: &str| pack.files.iter().filter(|f| f.folder == folder).map(|f| f.name.clone()).collect::<Vec<_>>();
             let files = Files { checkpoints: names("checkpoints"), diffusion: names("diffusion_models"), encoders: names("text_encoders"), vaes: names("vae"), loras: names("loras") };
             let id = id_of(&pack.files[0].name);
-            assert_eq!(offered(&files), (vec![id.clone()], vec![]), "{}", pack.id);
+            assert_eq!(offered(&files), (if pack.video { vec![] } else { vec![id.clone()] }, vec![]), "{}", pack.id);
+            assert_eq!(crate::comfy_recipes::films(&files), if pack.video { vec![id.clone()] } else { vec![] });
             let wish = Wish { prompt: "x".into(), width: 1024, height: 1024, pictures: vec!["a.png".into()], ..Default::default() };
             assert_eq!(workflow(&id, &files, &wish).is_ok(), pack.changes, "{}", pack.id);
             for file in &pack.files {

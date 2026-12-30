@@ -368,7 +368,7 @@ function VideoJob({ id }: { id: string }) {
 function Video() {
   const [prompt, setPrompt] = useState('');
   return <Single kind="video" path="/videos" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
-    fields={() => <><TextArea label="Prompt" placeholder="What should happen in the video?" value={prompt} onChange={setPrompt} /><p className="text-[13px] text-warn">! One video can cost a few dollars.</p></>}
+    fields={() => <><TextArea label="Prompt" placeholder="What should happen in the video?" value={prompt} onChange={setPrompt} /><p className="text-[13px] text-warn">! A video from an online provider can cost a few dollars. One made on this computer is free.</p></>}
     show={(a) => <VideoJob id={parsed<{ id: string }>(a).id} />} />;
 }
 

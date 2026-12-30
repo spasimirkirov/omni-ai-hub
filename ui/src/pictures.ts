@@ -1,17 +1,21 @@
-// The Hub's own tools for a chat: what can make pictures here, getting more of it, and making them.
+// The Hub's own tools for a chat: what can make pictures and videos here, getting more of it, and making them.
 import type { Result, Tool } from './agent.ts';
 import { gigabytes } from './live.ts';
-import type { ComfyView } from './types.ts';
+import type { AtAddress, ComfyView } from './types.ts';
 
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): Tool =>
   ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 
 export const SHAPES: Record<string, string> = { square: '1024x1024', wide: '1216x832', tall: '832x1216', very_wide: '1344x768', very_tall: '768x1344' };
 
+const FILM_SHAPES: Record<string, string> = { wide: '1280x704', tall: '704x1280', square: '960x960' };
+
 export const PICTURE_TOOLS: Tool[] = [
-  tool('picture_models', 'Lists the models that can make or change pictures: those that are ready, and those that can be downloaded, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
+  tool('picture_models', 'Lists the models that can make or change pictures, and those that make videos: those that are ready, and those that can be downloaded, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
   tool('download_picture_model', 'Downloads all the files of one model to this computer. The program itself asks the user for permission and shows the size, so do not ask in words first. Ends when the model is ready.',
     { id: { type: 'string', description: 'The id from the list of downloads in picture_models' } }, ['id']),
+  tool('download_from_address', 'Downloads one Stable Diffusion 1.5 or XL checkpoint (.safetensors) by its address on huggingface.co. Only for a model that is not in picture_models, when the user names one or gives an address. Never invent an address. The program itself asks the user.',
+    { address: { type: 'string', description: 'https://huggingface.co/owner/model/blob/main/file.safetensors' } }, ['address']),
   tool('make_picture', 'Makes a new picture or changes one. The user sees it at once. Describe the picture in detail, in English.', {
     prompt: { type: 'string', description: 'What is in the picture, or what to change' },
     model: { type: 'string', description: 'A ready model from picture_models. Leave it out for the usual one.' },
@@ -19,9 +23,16 @@ export const PICTURE_TOOLS: Tool[] = [
     change: { type: 'string', enum: ['none', 'attached', 'last'], description: 'none = a new picture; attached = change the pictures the user sent last; last = change the picture that was made last' },
     negative_prompt: { type: 'string', description: 'What must not be in it' },
   }, ['prompt']),
+  tool('make_video', 'Makes a short video, from words alone or starting from a picture. It takes minutes. The user sees it when it is ready. Describe what happens and how the camera moves, in English.', {
+    prompt: { type: 'string', description: 'What happens in the video' },
+    model: { type: 'string', description: 'A ready model that makes videos, from picture_models. Leave it out for the usual one.' },
+    shape: { type: 'string', enum: Object.keys(FILM_SHAPES) },
+    seconds: { type: 'number', description: 'From 1 to 10; 3 when left out. Longer takes much longer.' },
+    start: { type: 'string', enum: ['none', 'attached', 'last'], description: 'The first picture of the video: none, the one the user sent, or the one made last' },
+  }, ['prompt']),
 ];
 
-export const PICTURE_ADVICE = 'You can make and change pictures with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so.';
+export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so, nor a video unless make_video said so.';
 
 /** Where downloads go: the user's ComfyUI, or else the Hub's own Stable Diffusion. */
 export interface Source extends Pick<ComfyView, 'folder' | 'sets'> { engine?: number }
@@ -30,11 +41,16 @@ export interface World {
   view: () => Promise<Source>;
   /** The models for pictures that are on, the one in use first. */
   ready: () => Promise<Ready[]>;
+  /** The same for videos. */
+  readyFilms: () => Promise<Ready[]>;
   /** The user says yes or no. */
   allow: (title: string, text: string) => Promise<boolean>;
   /** Gives the id of the new model, as programs write it. */
   get: (id: string) => Promise<string>;
+  look: (address: string) => Promise<AtAddress>;
+  getAddress: (address: string) => Promise<string>;
   make: (body: Record<string, unknown>, change: boolean) => Promise<string[]>;
+  film: (body: Record<string, unknown>) => Promise<string[]>;
   /** The pictures the user sent last, and those made last, as data: addresses. */
   attached: () => string[];
   last: () => Promise<string[]>;
@@ -45,10 +61,11 @@ const NO: Result = { failed: true, text: 'The user said no. Do not try again unl
 export async function usePictures(name: string, input: Record<string, unknown>, world: World): Promise<Result> {
   const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string).trim() : '');
   if (name === 'picture_models') {
-    const [view, ready] = await Promise.all([world.view(), world.ready()]);
+    const [view, ready, films] = await Promise.all([world.view(), world.ready(), world.readyFilms()]);
+    const tell = (m: Ready) => { const set = view.sets.find((s) => m.id.endsWith(`/${s.model}`)); return { model: m.id, runs: m.local ? 'on this computer' : 'online, may cost money', ...(set && { good_for: set.good_for }) }; };
     return { text: JSON.stringify({
-      ready: ready.map((m) => { const set = view.sets.find((s) => m.id.endsWith(`/${s.model}`)); return { model: m.id, runs: m.local ? 'on this computer' : 'online, may cost money', ...(set && { good_for: set.good_for }) }; }),
-      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, changes_pictures: s.changes, download: gigabytes(s.missing + (view.engine ?? 0)), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
+      ready: ready.map(tell), ready_for_videos: films.map(tell),
+      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, makes: s.video ? 'videos' : 'pictures', changes_pictures: s.changes, download: gigabytes(s.missing + (view.engine ?? 0)), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
     }) };
   }
   if (name === 'download_picture_model') {
@@ -57,18 +74,32 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     if (!set) return { failed: true, text: `There is no download "${text('id')}". Look at picture_models.` };
     if (set.fit === 'too_big') return { failed: true, text: `${set.name} is too big for this computer. Choose another one.` };
     if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing + (view.engine ?? 0))} from Hugging Face${view.engine ? ' and GitHub' : ''}, into ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
-    return { text: `It is ready. Use it in make_picture as model "${await world.get(set.id)}".` };
+    return { text: `It is ready. Use it in ${set.video ? 'make_video' : 'make_picture'} as model "${await world.get(set.id)}".` };
   }
-  const ready = await world.ready();
+  if (name === 'download_from_address') {
+    const [view, found] = await Promise.all([world.view(), world.look(text('address'))]);
+    if (found.fit === 'too_big') return { failed: true, text: `${found.name} is too big for this computer.` };
+    const about = `${gigabytes(found.size + (view.engine ?? 0))}, from ${found.repo} on Hugging Face, into ${view.folder}. ${found.kind}. Licence: ${found.license}.\n\nOmni AI Hub has not checked this model: anybody can put one there. Say yes only if you know it.`;
+    if (!(await world.allow(`Download ${found.name}?`, about))) return NO;
+    return { text: `It is ready. Use it in make_picture as model "${await world.getAddress(text('address'))}".` };
+  }
+  const film = name === 'make_video';
+  const ready = await (film ? world.readyFilms() : world.ready());
   const model = text('model') || ready[0]?.id;
-  if (!model) return { failed: true, text: 'No model for pictures is ready. Look at picture_models and get one.' };
+  if (!model) return { failed: true, text: `No model for ${film ? 'videos' : 'pictures'} is ready. Look at picture_models and get one.` };
   const known = ready.find((m) => m.id === model);
   if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
   if (!text('prompt')) return { failed: true, text: 'The prompt is empty.' };
-  const from = text('change');
+  const from = text(film ? 'start' : 'change');
   const sources = from === 'attached' ? world.attached() : from === 'last' ? await world.last() : [];
   if ((from === 'attached' || from === 'last') && !sources.length) return { failed: true, text: from === 'last' ? 'No picture was made in this chat yet.' : 'The user has not sent a picture.' };
-  if (!known.local && !(await world.allow('Make a picture online?', `With ${model}. It may cost money. “${text('prompt').slice(0, 300)}”`))) return NO;
+  if (!known.local && !(await world.allow(film ? 'Make a video online?' : 'Make a picture online?', `With ${model}. It may cost ${film ? 'a few dollars' : 'money'}. “${text('prompt').slice(0, 300)}”`))) return NO;
+  if (film) {
+    if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
+    const seconds = Math.min(10, Math.max(1, Number(input.seconds) || 3));
+    const made = await world.film({ model, prompt: text('prompt'), ...(known.local && { size: FILM_SHAPES[text('shape')] ?? FILM_SHAPES.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
+    return { made, text: `Done with ${model}. The user sees the video now.` };
+  }
   const made = await world.make({
     model, prompt: text('prompt'), size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }),
     ...(sources.length && { images: sources.map((image_url) => ({ image_url })) }),

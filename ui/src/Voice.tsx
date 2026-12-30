@@ -47,7 +47,8 @@ export function Microphone({ label = 'Record', disabled, onDone, onError }: { la
   return recorder ? <Button look="danger" onClick={() => recorder.stop()}>Stop ({since} s)</Button> : <Button disabled={disabled} onClick={() => void start()}>{label}</Button>;
 }
 
-export function VoiceSelect({ model, value, onChange }: { model: string; value: string; onChange: (v: string) => void }) {
+/** `inline`: without a label above it, for a row of buttons. */
+export function VoiceSelect({ model, value, onChange, inline }: { inline?: boolean; model: string; value: string; onChange: (v: string) => void }) {
   const [voices, setVoices] = useState<{ id: string; name: string }[]>([]);
   const now = useRef(value);
   now.current = value;
@@ -62,9 +63,10 @@ export function VoiceSelect({ model, value, onChange }: { model: string; value: 
     }, () => {});
     return () => { current = false; };
   }, [model, onChange]);
-  return <Field label="Voice">{(id) => voices.length
-    ? <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>{voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select>
-    : <Input id={id} value={value} placeholder="Name of a voice" onChange={(e) => onChange(e.target.value)} />}</Field>;
+  const control = (id?: string) => (voices.length
+    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select>
+    : <Input id={id} aria-label="Name of a voice" value={value} placeholder="Name of a voice" onChange={(e) => onChange(e.target.value)} />);
+  return inline ? <span className="w-44">{control()}</span> : <Field label="Voice">{control}</Field>;
 }
 
 /** What was said in a recording. */

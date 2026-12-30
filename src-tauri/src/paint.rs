@@ -12,12 +12,12 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::comfy_get::{self, Downloads, JobView, Offer, Pack};
-use crate::comfy_recipes::{id_of, Wish};
+use crate::comfy_recipes::{id_of, Wish, FPS, NOT_IN_FILMS};
 use crate::config::new_app_key;
 use crate::engine::{self, Package, Running};
 use crate::machine::{self, Machine};
 use crate::store::Store;
-use crate::upstream::{Failover, UpstreamError};
+use crate::upstream::{Failover, OfferedModel, UpstreamError};
 use crate::{info, warn};
 
 pub const PRESET: &str = "stable-diffusion";
@@ -81,10 +81,11 @@ fn suits(machine: &Machine) -> &'static str {
 
 pub static PACKS: LazyLock<Vec<Pack>> = LazyLock::new(|| serde_json::from_str(include_str!("../sd_models.json")).expect("sd_models.json is valid"));
 
-/// A model that is there: its name for programs, the engine's recipe for it, and its files by their part.
+/// A model that is there: its name for programs, whether it makes videos, the engine's recipe for it, and its files by their part.
 #[derive(Debug, Clone, PartialEq)]
 struct Model {
     id: String,
+    video: bool,
     recipe: String,
     files: Vec<(&'static str, String)>,
 }
@@ -98,21 +99,17 @@ fn checkpoint_recipe(path: &Path) -> Option<&'static str> {
     let size = u64::from_le_bytes(size).min(16 * 1024 * 1024);
     let mut head = Vec::new();
     file.take(size).read_to_end(&mut head).ok()?;
-    let head = String::from_utf8_lossy(&head);
-    match () {
-        _ if head.contains("\"conditioner.embedders.1.") => Some("sdxl-checkpoint"),
-        _ if head.contains("\"cond_stage_model.transformer.") => Some("sd1-checkpoint"),
-        _ => None,
-    }
+    crate::address::recipe(&head)
 }
 
 /// The sets that are whole, and checkpoints (.safetensors) the user put there.
 fn scan(models: &Path) -> Vec<Model> {
     let there = |f: &comfy_get::File| std::fs::metadata(models.join(&f.folder).join(&f.name)).is_ok_and(|m| m.len() == f.size);
     let mut found: Vec<Model> = PACKS.iter().filter(|p| p.files.iter().all(there)).map(|p| Model {
-        id: id_of(&p.files[0].name), recipe: p.recipe.clone(),
+        id: id_of(&p.files[0].name), video: p.video, recipe: p.recipe.clone(),
         files: p.files.iter().map(|f| (match f.folder.as_str() {
             "diffusion_models" => "diffusion_model",
+            "text_encoders" if p.recipe.starts_with("wan") => "t5xxl",
             "text_encoders" => "llm",
             "vae" => "vae",
             _ => "model",
@@ -124,7 +121,7 @@ fn scan(models: &Path) -> Vec<Model> {
             continue;
         }
         if let Some(recipe) = checkpoint_recipe(&entry.path()) {
-            found.push(Model { id: id_of(&name), recipe: recipe.into(), files: vec![("model", format!("checkpoints/{name}"))] });
+            found.push(Model { id: id_of(&name), video: false, recipe: recipe.into(), files: vec![("model", format!("checkpoints/{name}"))] });
         }
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
@@ -139,7 +136,7 @@ fn clean(prompt: &str) -> String {
 
 fn request(model: &Model, wish: &Wish, pictures: &[Vec<u8>]) -> Value {
     let files: serde_json::Map<String, Value> = model.files.iter().map(|(part, file)| (part.to_string(), json!(file))).collect();
-    // Every recipe takes sides that are multiples of 64.
+    // Every recipe for pictures takes sides that are multiples of 64, and Wan too.
     let side = |n: u32| (n.clamp(256, 2048) + 32) / 64 * 64;
     let mut body = json!({
         "prompt": clean(&wish.prompt), "width": side(wish.width), "height": side(wish.height), "seed": wish.seed & 0x7fff_ffff, "output_format": "png",
@@ -154,7 +151,15 @@ fn request(model: &Model, wish: &Wish, pictures: &[Vec<u8>]) -> Value {
     if let Some(cfg) = wish.cfg {
         body["sample_params"]["guidance"]["txt_cfg"] = json!(cfg);
     }
-    if !pictures.is_empty() {
+    if wish.frames > 0 {
+        body["video_frames"] = json!(wish.frames);
+        body["fps"] = json!(FPS);
+        body["output_format"] = json!("webm");
+        body["negative_prompt"] = json!(clean(wish.negative.as_deref().unwrap_or(NOT_IN_FILMS)));
+        if let Some(first) = pictures.first() {
+            body["init_image"] = json!(base64::engine::general_purpose::STANDARD.encode(first));
+        }
+    } else if !pictures.is_empty() {
         body["ref_images"] = pictures.iter().map(|p| json!(base64::engine::general_purpose::STANDARD.encode(p))).collect();
     }
     body
@@ -251,9 +256,13 @@ impl Paint {
         Build::here().find_map(|b| Some((b.id, engine::find_program(&self.engine_dir(b.id), PROGRAM)?)))
     }
 
-    /// The names of the models that can be used now.
+    /// The models that can be used now.
+    pub fn offers(&self) -> Vec<OfferedModel> {
+        if self.installed().is_none() { vec![] } else { scan(&self.folder()).into_iter().map(|m| crate::comfy::offer(m.id, m.video)).collect() }
+    }
+
     pub fn models(&self) -> Vec<String> {
-        if self.installed().is_none() { vec![] } else { scan(&self.folder()).into_iter().map(|m| m.id).collect() }
+        self.offers().into_iter().map(|m| m.id).collect()
     }
 
     pub async fn view(&self) -> View {
@@ -287,7 +296,10 @@ impl Paint {
 
     /// Downloads a set, with the engine when it is not there yet. Gives the name of the model.
     pub async fn get(&self, id: &str) -> Result<String, String> {
-        let pack = PACKS.iter().find(|p| p.id == id).ok_or("Unknown set")?;
+        self.get_pack(PACKS.iter().find(|p| p.id == id).ok_or("Unknown set")?).await
+    }
+
+    pub async fn get_pack(&self, pack: &Pack) -> Result<String, String> {
         if self.installed().is_none() {
             let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
             self.install(suits(&machine)).await?;
@@ -382,7 +394,7 @@ impl Paint {
         Err(no(format!("Stable Diffusion did not start in time.\n{}", crate::comfy::tail(log)), "local_not_running"))
     }
 
-    /// Makes one picture and gives it back as base64.
+    /// Makes one picture, or a video when `frames` are wished, and gives it back as base64.
     pub async fn make(&self, model: &str, wish: &Wish, pictures: &[Vec<u8>]) -> Result<Vec<String>, UpstreamError> {
         let settings = self.store.config().local.clone();
         if settings.paused {
@@ -390,7 +402,11 @@ impl Paint {
         }
         let found = scan(&self.folder()).into_iter().find(|m| m.id == model).ok_or_else(|| no(format!("The files of \"{model}\" are not on this computer any more."), "model_not_found"))?;
         let pack = PACKS.iter().find(|p| id_of(&p.files[0].name) == model);
-        if !pictures.is_empty() && !pack.is_some_and(|p| p.changes) {
+        if found.video != (wish.frames > 0) {
+            let message = format!("\"{model}\" makes {}.", if found.video { "videos, not pictures" } else { "pictures, not videos" });
+            return Err(UpstreamError::new(400, message, "unsupported_service", "invalid_request_error").failover(Failover::Safe));
+        }
+        if !pictures.is_empty() && !found.video && !pack.is_some_and(|p| p.changes) {
             return Err(UpstreamError::new(400, format!("\"{model}\" only makes new pictures. FLUX.2 Klein changes them too."), "unsupported_service", "invalid_request_error").failover(Failover::Safe));
         }
         if settings.care != "off" {
@@ -402,12 +418,12 @@ impl Paint {
         self.working.fetch_add(1, Ordering::Relaxed);
         let _working = Working(&self.working);
         let at = self.ready().await?;
-        self.ask(at, request(&found, wish, pictures), Duration::from_millis(400)).await
+        self.ask(at, if found.video { "vid_gen" } else { "img_gen" }, request(&found, wish, pictures), Duration::from_millis(400)).await
     }
 
-    async fn ask(&self, at: Address, body: Value, pause: Duration) -> Result<Vec<String>, UpstreamError> {
+    async fn ask(&self, at: Address, what: &str, body: Value, pause: Duration) -> Result<Vec<String>, UpstreamError> {
         let lost = || no(format!("Stable Diffusion ended while it was working.\n{}", crate::comfy::tail(&self.dir.join("engine.log"))), "local_failed");
-        let answer = self.client.post(format!("{}/sdcpp/v1/img_gen", at.base)).bearer_auth(&at.key).json(&body).timeout(Duration::from_secs(60)).send().await.map_err(|_| lost())?;
+        let answer = self.client.post(format!("{}/sdcpp/v1/{what}", at.base)).bearer_auth(&at.key).json(&body).timeout(Duration::from_secs(60)).send().await.map_err(|_| lost())?;
         let status = answer.status().as_u16();
         let said: Value = answer.json().await.unwrap_or_default();
         let reason = |v: &Value| [&v["error"]["message"], &v["error"], &v["message"]].iter().find_map(|v| v.as_str()).unwrap_or("it gave no reason").to_string();
@@ -434,18 +450,19 @@ impl Paint {
             match job["status"].as_str() {
                 Some("completed") => {
                     making.done = true;
-                    let made: Vec<String> = job["result"]["images"].as_array().into_iter().flatten().filter_map(|i| i["b64_json"].as_str().map(String::from)).collect();
-                    return if made.is_empty() { Err(no("Stable Diffusion gave no picture.", "local_failed")) } else { Ok(made) };
+                    let result = &job["result"];
+                    let made: Vec<String> = result["images"].as_array().into_iter().flatten().chain([result]).filter_map(|i| i["b64_json"].as_str().map(String::from)).collect();
+                    return if made.is_empty() { Err(no("Stable Diffusion gave nothing back.", "local_failed")) } else { Ok(made) };
                 }
                 Some("failed" | "cancelled") => {
                     making.done = true;
                     let problem = reason(&job);
-                    return Err(no(format!("The picture was not made: {problem}"), "local_failed"));
+                    return Err(no(format!("It was not made: {problem}"), "local_failed"));
                 }
                 _ => {}
             }
         }
-        Err(no("The picture took more than an hour, so it was stopped.", "local_failed"))
+        Err(no("It took more than an hour, so it was stopped.", "local_failed"))
     }
 }
 

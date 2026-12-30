@@ -60,6 +60,8 @@ export interface Local {
   jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
   disk_free: number | null; others: [string, string][];
 }
+/** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
+export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
 /** The Hub's own Stable Diffusion (src-tauri/src/paint.rs). `engine`: bytes that come with the first model. */
 export interface PaintView {
   installed: string; builds: { id: string; size: number; suits: boolean }[]; engine: number; running: boolean; folder: string; models: string[];
@@ -86,7 +88,7 @@ export interface ChatEntry { id: string; name: string; changed: number }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; missing: [string, string][]; workflows: string[];
-  sets: { id: string; model: string; name: string; good_for: string; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
+  sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Local['jobs'];
 }
 export interface Found { preset: string; name: string; models: number }

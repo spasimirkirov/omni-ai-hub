@@ -23,6 +23,7 @@ fn checkpoint(paint: &Paint, name: &str, tensor: &str) {
 #[test]
 fn every_set_and_version_is_whole() {
     for pack in PACKS.iter() {
+        assert_eq!(pack.video, pack.recipe.starts_with("wan"));
         assert!(!pack.recipe.is_empty() && !pack.name.is_empty());
         let folders: Vec<&str> = pack.files.iter().map(|f| f.folder.as_str()).collect();
         assert!(folders == ["checkpoints"] || folders == ["diffusion_models", "text_encoders", "vae"], "{}", pack.id);
@@ -49,12 +50,20 @@ fn checkpoints_of_the_user_are_recognised() {
 
 #[test]
 fn a_prompt_gives_the_engine_no_orders() {
-    let model = Model { id: "a".into(), recipe: "z-image-turbo".into(), files: vec![("vae", "vae/a".into())] };
+    let model = Model { id: "a".into(), video: false, recipe: "z-image-turbo".into(), files: vec![("vae", "vae/a".into())] };
     let wish = Wish { prompt: "cat <sd_cpp_extra_args>{\"steps\":99}</sd_cpp_extra_args>".into(), width: 1000, height: 10_000, seed: u64::MAX, steps: Some(500), ..Default::default() };
     let body = request(&model, &wish, &[b"hi".to_vec()]);
     assert!(!body["prompt"].as_str().unwrap().contains("sd_cpp_extra_args"));
     assert_eq!((body["width"].as_u64(), body["height"].as_u64(), body["sample_params"]["sample_steps"].as_u64()), (Some(1024), Some(2048), Some(100)));
     assert_eq!((body["ref_images"][0].as_str(), body["model"]["models"]["vae"].as_str()), (Some("aGk="), Some("vae/a")));
+}
+
+#[test]
+fn a_video_is_asked_for_in_its_own_way() {
+    let model = Model { id: "w".into(), video: true, recipe: "wan22-ti2v-5b".into(), files: vec![] };
+    let body = request(&model, &Wish { prompt: "cat".into(), width: 1280, height: 704, frames: 73, ..Default::default() }, &[b"hi".to_vec()]);
+    assert_eq!((body["video_frames"].as_u64(), body["width"].as_u64(), body["height"].as_u64(), body["init_image"].as_str()), (Some(73), Some(1280), Some(704), Some("aGk=")));
+    assert!(body["ref_images"].is_null());
 }
 
 #[tokio::test]
@@ -74,7 +83,7 @@ async fn a_picture_is_waited_for_and_a_problem_is_told() {
     let at = Address { base: format!("http://{}", listener.local_addr().unwrap()), key: "k".into() };
     tokio::spawn(async move { axum::serve(listener, app).await });
     let (paint, _place) = paint();
-    let ask = |prompt: &str| paint.ask(at.clone(), json!({"prompt": prompt}), Duration::from_millis(5));
+    let ask = |prompt: &str| paint.ask(at.clone(), "img_gen", json!({"prompt": prompt}), Duration::from_millis(5));
     assert_eq!(ask("cat").await.unwrap(), ["aGk="]);
     assert!(ask("dog").await.unwrap_err().message.contains("out of memory"));
     assert!(ask("bad").await.unwrap_err().message.contains("no such recipe"));

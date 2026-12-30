@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ChatEntry, ComfyView, PaintView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, PaintView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -36,6 +36,9 @@ export const localDelete = (model: string) => invoke<void>('local_delete', { mod
 export const localUnload = (model: string | null) => invoke<void>('local_unload', { model });
 export const localSave = (settings: LocalSettings) => invoke<void>('local_save', { settings });
 export const localOpenFolder = () => invoke<void>('local_open_folder');
+export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
+/** The download is called "address" in the view of ComfyUI, or of the Hub's own Stable Diffusion. */
+export const addressGet = (address: string, own: boolean) => invoke<string>('address_get', { address, own });
 export const paintView = () => invoke<PaintView>('paint_view');
 export const paintInstall = (build: string) => invoke<void>('paint_install', { build });
 /** Ends when the model is there, with the engine if it was missing. Gives the name of the model. */

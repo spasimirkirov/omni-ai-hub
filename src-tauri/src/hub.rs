@@ -253,7 +253,7 @@ impl Hub {
             return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
         }
         if provider.preset == paint::PRESET {
-            return Ok(self.paint().models().into_iter().map(comfy::offer).collect());
+            return Ok(self.paint().offers());
         }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
@@ -636,16 +636,17 @@ impl Hub {
 
     /// The models that are there are on; the ones that are gone are not.
     fn paint_changed(&self, new: Option<&str>) -> Answer<()> {
-        let there = self.paint().models();
+        let offers = self.paint().offers();
+        let there: Vec<String> = offers.iter().map(|m| m.id.clone()).collect();
         let old = self.store.config().providers.iter().find(|p| p.preset == paint::PRESET).cloned();
         let mut provider = old.clone().unwrap_or_else(|| Provider {
             id: self.free_id(paint::PRESET), name: "Stable Diffusion".into(), base_url: "http://127.0.0.1/v1".into(), kind: "llm".into(), preset: paint::PRESET.into(), ..Default::default()
         });
         provider.models.retain(|m| there.contains(&m.id));
         // The first time all; later only the one just downloaded, the others may have been turned off.
-        for id in there.iter().filter(|id| old.is_none() || new == Some(id)) {
-            if !provider.models.iter().any(|m| m.id == *id) {
-                provider.models.push(ModelEntry { id: id.clone(), services: vec!["images".into()], ..Default::default() });
+        for one in offers.iter().filter(|m| old.is_none() || new == Some(&m.id)) {
+            if !provider.models.iter().any(|m| m.id == one.id) {
+                provider.models.push(ModelEntry { id: one.id.clone(), services: one.services.clone(), ..Default::default() });
             }
         }
         if old.as_ref() != Some(&provider) && !(old.is_none() && there.is_empty()) {
@@ -853,6 +854,35 @@ fn comfy_delete_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
 #[tauri::command]
 async fn comfy_get(hub: State<'_, Hub>, id: String) -> Answer<String> {
     let model = hub.comfy().get_set(&hub.comfy_provider(), &id).await?;
+    let mut provider = hub.comfy_provider();
+    let video = crate::comfy_get::PACKS.iter().any(|p| p.id == id && p.video);
+    if !provider.models.iter().any(|m| m.id == model) {
+        provider.models.push(ModelEntry { id: model.clone(), services: comfy::offer(model.clone(), video).services, ..Default::default() });
+        hub.save_provider(provider, &KeyChange::Keep, "")?;
+    }
+    Ok(model)
+}
+
+/// What is at an address on Hugging Face, before the user is asked.
+#[tauri::command]
+async fn address_look(address: String) -> Answer<crate::address::Found> {
+    let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
+    crate::address::look(&crate::engine::client(), &address, &machine).await
+}
+
+/// Downloads it, for the Hub's own Stable Diffusion (`own`) or for ComfyUI. Looked at again: the page is not believed.
+#[tauri::command]
+async fn address_get(hub: State<'_, Hub>, address: String, own: bool) -> Answer<String> {
+    let found = address_look(address).await?;
+    if found.fit == "too_big" {
+        return Err("It is too big for this computer.".into());
+    }
+    if own {
+        let model = hub.paint().get_pack(&found.pack).await?;
+        hub.paint_changed(Some(&model))?;
+        return Ok(model);
+    }
+    let model = hub.comfy().get_pack(&hub.comfy_provider(), &found.pack).await?;
     let mut provider = hub.comfy_provider();
     if !provider.models.iter().any(|m| m.id == model) {
         provider.models.push(ModelEntry { id: model.clone(), services: vec!["images".into()], ..Default::default() });
@@ -1348,7 +1378,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
-            paint_view, paint_install, paint_get, paint_cancel, paint_delete,
+            address_look, address_get, paint_view, paint_install, paint_get, paint_cancel, paint_delete,
             comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             tools_view, tools_read, tools_add, tools_install, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,

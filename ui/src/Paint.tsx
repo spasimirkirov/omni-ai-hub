@@ -34,8 +34,8 @@ export default function Paint({ onChange }: { onChange: () => void }) {
   };
   const name = (id: string) => (id === 'engine' ? 'Stable Diffusion, the engine' : view.sets.find((s) => s.id === id)?.name ?? id);
   return (
-    <Card title="Pictures, with Stable Diffusion" side={view.running && <span className="text-[13px] text-good">● Running</span>}>
-      <p className="mb-2 text-muted">The Hub makes pictures by itself, no other program needed. Do you have ComfyUI? Then add it under Providers: it can do more.</p>
+    <Card title="Pictures and videos, with Stable Diffusion" side={view.running && <span className="text-[13px] text-good">● Running</span>}>
+      <p className="mb-2 text-muted">The Hub makes pictures and short videos by itself, no other program needed. Do you have ComfyUI? Then add it under Providers: it can do more.</p>
       {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
       {view.jobs.length > 0 && <div className="my-2 flex flex-col gap-2">{view.jobs.map((j) => <Progress key={j.id} job={{ ...j, id: name(j.id) }} onCancel={() => void api.paintCancel(j.id).then(look)} />)}</div>}
       <ul>

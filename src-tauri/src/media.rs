@@ -191,6 +191,25 @@ fn edit_form(model: &str, prompt: &str, n: u64, size: Option<&str>, asked: &Map<
 
 /// With the user's ComfyUI. Its own words beside OpenAI's: seed, steps, cfg, negative_prompt.
 async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
+    let comfy = comfy_with_room(state, target).await?;
+    let mut made = Vec::new();
+    for wish in wishes(prompt, n, size, asked) {
+        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
+    }
+    Ok(made)
+}
+
+/// A video made on this computer, as base64.
+pub async fn film(state: &AppState, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
+    let made = if target.provider.adapter() == "paint" {
+        paint_with_room(state).await?.make(&target.model, &wish, first).await?
+    } else {
+        comfy_with_room(state, target).await?.make(&target.provider, &target.model, wish, first).await?
+    };
+    made.into_iter().next().ok_or_else(|| UpstreamError::bad_answer("No video was made.".into()))
+}
+
+async fn comfy_with_room<'a>(state: &'a AppState, target: &Target) -> Result<&'a crate::comfy::Comfy, UpstreamError> {
     let comfy = state.comfy.get().ok_or_else(|| {
         UpstreamError::new(503, "ComfyUI is used only while Omni AI Hub is open.", "comfyui_not_running", "api_error").failover(crate::upstream::Failover::Safe)
     })?;
@@ -202,28 +221,33 @@ async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, siz
     if let Some(paint) = state.paint.get().filter(|p| !p.is_working()) {
         paint.rest().await;
     }
-    let mut made = Vec::new();
-    for wish in wishes(prompt, n, size, asked) {
-        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
-    }
-    Ok(made)
+    Ok(comfy)
 }
 
 /// One for each picture, with another seed.
-fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>) -> Vec<crate::comfy_recipes::Wish> {
+pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>) -> Vec<crate::comfy_recipes::Wish> {
     let (width, height) = parse_size(size.unwrap_or("1024x1024"));
     let whole = |side: u32| side.clamp(256, 4096) / 16 * 16;
     let first = asked.get("seed").and_then(Value::as_u64).unwrap_or_else(|| rand::random::<u32>().into());
     (0..n).map(|i| crate::comfy_recipes::Wish {
             prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
-            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![],
+            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0,
     }).collect()
 }
 
 /// With the Hub's own Stable Diffusion.
 async fn with_paint(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
+    let paint = paint_with_room(state).await?;
+    let mut made = Vec::new();
+    for wish in wishes(prompt, n, size, asked) {
+        made.extend(paint.make(&target.model, &wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
+    }
+    Ok(made)
+}
+
+async fn paint_with_room(state: &AppState) -> Result<&crate::paint::Paint, UpstreamError> {
     let paint = state.paint.get().ok_or_else(|| {
-        UpstreamError::new(503, "Pictures are made on this computer only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
+        UpstreamError::new(503, "Pictures and videos are made on this computer only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
     })?;
     if !paint.is_working() {
         let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
@@ -238,11 +262,7 @@ async fn with_paint(state: &AppState, target: &Target, prompt: &str, n: u64, siz
             }
         }
     }
-    let mut made = Vec::new();
-    for wish in wishes(prompt, n, size, asked) {
-        made.extend(paint.make(&target.model, &wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
-    }
-    Ok(made)
+    Ok(paint)
 }
 
 async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {

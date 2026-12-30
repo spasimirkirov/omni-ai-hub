@@ -30,7 +30,7 @@ const OWN: &str = "workflow/";
 /// One copy of ComfyUI on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Copy {
-    /// "portable", "desktop" or "folder" (made by hand).
+    /// "portable", "desktop", "old_desktop" (before 2026) or "folder" (made by hand).
     pub kind: &'static str,
     /// The folder the user would name.
     pub folder: PathBuf,
@@ -45,6 +45,9 @@ pub struct Copy {
 impl Copy {
     /// Where new models go: with Comfy Desktop the place all its copies share.
     pub fn models(&self) -> PathBuf {
+        if self.kind == "old_desktop" {
+            return self.folder.join("models");
+        }
         let shared = self.folder.parent().and_then(Path::parent).map(|p| p.join("ComfyUI-Shared/models")).filter(|p| self.kind == "desktop" && p.is_dir());
         shared.unwrap_or_else(|| self.main.with_file_name("models"))
     }
@@ -52,6 +55,32 @@ impl Copy {
 
 fn python_in(dir: &Path) -> Option<PathBuf> {
     ["Scripts/python.exe", "bin/python3", "bin/python", "python.exe"].iter().map(|p| dir.join(p)).find(|p| p.is_file())
+}
+
+/// The first Comfy Desktop: the program in one place, the user's files in another (`folder`).
+/// https://github.com/Comfy-Org/desktop
+fn old_desktop(folder: &Path, program: &Path, data: &Path) -> Option<Copy> {
+    let main = program.join("main.py");
+    let python = python_in(&folder.join(".venv")).filter(|_| main.is_file() && folder.join("models").is_dir())?;
+    let text = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut args = vec!["--base-directory".into(), text(folder.into())];
+    for (name, path) in [("--front-end-root", program.join("web_custom_versions/desktop_app")), ("--extra-model-paths-config", data.join("extra_models_config.yaml"))] {
+        if path.exists() {
+            args.extend([name.into(), text(path)]);
+        }
+    }
+    Some(Copy { kind: "old_desktop", folder: folder.into(), python, main, args })
+}
+
+/// Where the first Comfy Desktop keeps its program and its settings.
+fn old_places() -> Option<(PathBuf, PathBuf)> {
+    let program = if cfg!(windows) { PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/ComfyUI/resources/ComfyUI") } else { "/Applications/ComfyUI.app/Contents/Resources/ComfyUI".into() };
+    Some((program, desktop_data()?.with_file_name("ComfyUI")))
+}
+
+fn find_old(program: &Path, data: &Path) -> Option<Copy> {
+    let settings: Value = serde_json::from_slice(&std::fs::read(data.join("config.json")).ok()?).ok()?;
+    old_desktop(Path::new(settings["basePath"].as_str()?), program, data)
 }
 
 /// Is there a ComfyUI in this folder? Its inner folder may be named too.
@@ -83,7 +112,7 @@ pub fn recognise(folder: &Path) -> Option<Copy> {
         let python = ["venv", ".venv", "env"].iter().find_map(|v| python_in(&folder.join(v)))?;
         return Some(Copy { kind: "folder", folder: folder.into(), python, main: folder.join("main.py"), args: vec![] });
     }
-    None
+    old_places().and_then(|(program, data)| old_desktop(folder, &program, &data))
 }
 
 /// Comfy Desktop's own list of its copies, with the file that tells each where the models are.
@@ -108,6 +137,11 @@ fn desktop_data() -> Option<PathBuf> {
 /// The places where people keep it. Only names are looked at, nothing is read in depth.
 pub fn find_copies() -> Vec<Copy> {
     let mut found: Vec<Copy> = desktop_data().map(|d| of_desktop(&d)).unwrap_or_default();
+    // Its newer version on Linux.
+    if let (true, Some(home)) = (cfg!(target_os = "linux"), std::env::var_os("HOME")) {
+        found.extend(of_desktop(&PathBuf::from(home).join(".local/share/comfyui-desktop-2")));
+    }
+    found.extend(old_places().and_then(|(program, data)| find_old(&program, &data)));
     let mut places: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from) {
         places.extend(["", "Desktop", "Downloads", "Documents"].map(|d| home.join(d)));
@@ -188,11 +222,11 @@ async fn files(client: &reqwest::Client, base: &str) -> Option<Files> {
 /// What a running ComfyUI can make pictures with.
 pub async fn list_models(client: &reqwest::Client, provider: &Provider) -> Result<Vec<OfferedModel>, UpstreamError> {
     let files = files(client, base(provider)).await.ok_or_else(|| no("ComfyUI does not answer. Start it, or show the Hub its folder.", "provider_unreachable"))?;
-    Ok(recipes::offered(&files).0.into_iter().map(offer).collect())
+    Ok(recipes::offered(&files).0.into_iter().map(|id| offer(id, false)).chain(recipes::films(&files).into_iter().map(|id| offer(id, true))).collect())
 }
 
-pub fn offer(id: String) -> OfferedModel {
-    OfferedModel { id, free: false, services: vec!["images".into()], price: None, recommended: true, released: String::new() }
+pub fn offer(id: String, video: bool) -> OfferedModel {
+    OfferedModel { id, free: false, services: vec![if video { "video" } else { "images" }.into()], price: None, recommended: true, released: String::new() }
 }
 
 /// Takes a job back when nobody waits for it any more.
@@ -240,7 +274,7 @@ impl Comfy {
 
     /// The user's own workflows, as models.
     pub fn own_models(&self) -> Vec<OfferedModel> {
-        self.workflows().into_iter().map(|w| offer(format!("{OWN}{w}"))).collect()
+        self.workflows().into_iter().map(|w| offer(format!("{OWN}{w}"), false)).collect()
     }
 
     pub fn save_workflow(&self, name: &str, text: &str) -> Result<String, String> {
@@ -274,7 +308,10 @@ impl Comfy {
 
     /// Downloads a set, and gives the name of the model that is there now.
     pub async fn get_set(&self, provider: &Provider, id: &str) -> Result<String, String> {
-        let pack = comfy_get::PACKS.iter().find(|p| p.id == id).ok_or("Unknown set")?;
+        self.get_pack(provider, comfy_get::PACKS.iter().find(|p| p.id == id).ok_or("Unknown set")?).await
+    }
+
+    pub async fn get_pack(&self, provider: &Provider, pack: &comfy_get::Pack) -> Result<String, String> {
         let models = self.models_folder().ok_or("Choose the folder of your ComfyUI first, so the Hub knows where the files go.")?;
         let seen = files(&self.client, base(provider)).await;
         self.downloads.get(pack, seen.as_ref(), &models).await?;
@@ -404,7 +441,7 @@ impl Comfy {
         })
     }
 
-    /// Makes one picture and gives it back as base64.
+    /// Makes one picture, or a video when `frames` are wished, and gives it back as base64.
     pub async fn make(&self, provider: &Provider, model: &str, mut wish: Wish, pictures: &[Vec<u8>]) -> Result<Vec<String>, UpstreamError> {
         *self.working.lock().unwrap() += 1;
         let _working = Working(self);
@@ -415,6 +452,7 @@ impl Comfy {
         }
         let wrong = |message: String| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");
         let graph = match model.strip_prefix(OWN) {
+            Some(_) if wish.frames > 0 => return Err(wrong("Your own workflows make pictures here, not videos".into())),
             Some(name) => {
                 let name = self.workflows().into_iter().find(|w| w == name).ok_or_else(|| wrong(format!("There is no workflow \"{name}\" any more")))?;
                 let text = std::fs::read_to_string(self.dir.join("workflows").join(format!("{name}.json"))).map_err(|e| wrong(e.to_string()))?;
