@@ -173,7 +173,12 @@ async fn hub(State(state): State<Shared>, Extension(caller): Extension<Caller>, 
         let model = caller.chosen(&config, ability).iter().find(|m| caller.allows_model(m));
         let provider = model.and_then(|m| config.provider(m.split_once('/')?.0));
         let allowed = caller.allows_service(ability);
-        json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some(), "in_use": model, "local": provider.map(|p| p.is_local()),
+        // The chat model stands in for seeing and deciding when nothing was chosen, but it may not be made for that.
+        let stand_in = model.is_some_and(|m| {
+            let services = m.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
+            !services.is_some_and(|s| s.iter().any(|s| s == ability))
+        });
+        json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
             "problem": model.and_then(|m| troubles.iter().find(|t| t.model == *m)).map(|t| &t.message)})
     };
     let provider = |p: &'static Preset| {

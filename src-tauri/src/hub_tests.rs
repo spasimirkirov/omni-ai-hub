@@ -734,3 +734,22 @@ async fn one_program_can_have_another_choice() {
     assert_eq!(hub.ask_as("omni-own", "/v1/chat/completions", words(picture())).await.0, 200, "its own chat model sees");
     assert_eq!(hub.seen.models(), ["ok", "eye", "ok", "eye"]);
 }
+
+#[tokio::test]
+async fn a_chat_model_that_only_stands_in_is_not_called_usable() {
+    let look = |decider: bool| async move {
+        let hub = start(|c, base| {
+            c.providers.push(provider("x", "custom", base, &[("ok", "chat"), ("jev", "decision")]));
+            uses(c, "chat", &["x/ok"]);
+            if decider {
+                uses(c, "decision", &["x/jev"]);
+            }
+        })
+        .await;
+        let all: Value = hub.client.get(format!("{}/v1/hub", hub.url)).bearer_auth(KEY).send().await.unwrap().json().await.unwrap();
+        let one = |id: &str| all["abilities"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap().clone();
+        ["chat", "vision", "decision"].map(|id| (one(id)["usable"] == true, one(id)["stand_in"] == true))
+    };
+    assert_eq!(look(false).await, [(true, false), (false, true), (false, true)]);
+    assert_eq!(look(true).await[2], (true, false));
+}

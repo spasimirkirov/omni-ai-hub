@@ -90,7 +90,7 @@ your program may use:
 ```json
 {
   "object": "hub", "version": "0.9.0",
-  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "local": true, "problem": null }],
+  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "stand_in": false, "local": true, "problem": null }],
   "tools": [
     { "id": "web-search", "name": "Web search", "installed": true, "given": true, "status": "ready", "usable": true, "problem": "",
       "tools": [{ "name": "web-search__web_search_exa", "title": "", "about": "…", "input": {}, "asks_user": true }] },
@@ -102,7 +102,9 @@ your program may use:
 
 - **`usable` is the answer to "can I use it now?"** Show or hide things in your program by it.
 - `abilities`: ask for `model` and the one the user has chosen answers. `problem` is the last error of that model,
-  until it works again.
+  until it works again. When it is `usable`, `in_use` is the `id` of a model in `GET /v1/models`, never a name the user made up.
+- `stand_in` is true when nothing was chosen for `vision` or `decision` and the chat model, which is not made for it,
+  would answer: `usable` is false then. In 0.9.0 the field was missing and `usable` was true.
 - `tools`: `status` is `ready`, `not_started` (it starts by itself with the first use), `starting`, `downloading`, `set_up` or
   `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
 - `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
