@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import type { CivitaiView } from './types.ts';
-import { Button, Card, Field, Input, Link, Toast } from './ui.tsx';
+import { Button, Card, Field, Input, Link, Note, Toast } from './ui.tsx';
 
 /** Where the LoRAs are looked up, and the user's own key for it. */
 export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
@@ -40,9 +40,10 @@ export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
     <Card title="Civitai">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
       <p className="mb-4 max-w-[100ch] text-muted">The biggest place for LoRAs. Looking around needs no key, but about half of the makers let only signed in people download. The Hub may then only look at models and download them; tick <b>Stay connected</b> there, or it lasts an hour. You find the LoRAs under ComfyUI › Get LoRAs.</p>
-      <div className="mb-5 flex items-center gap-2">
+      {view?.ended && <Note tone="warn">Your sign-in to Civitai has ended. Sign in again to download those that need an account{view.key_hint && '; until then your key is used'}.</Note>}
+      <div className="my-4 flex items-center gap-2">
         {view && view.who !== null ? <><span className="font-semibold text-good">✓ Signed in{view.who && ` as ${view.who}`}</span><Button look="quiet" onClick={() => void api.civitaiSignOut().then(look)}>Sign out</Button></>
-          : <><Button look="main" busy={waiting} onClick={() => void signIn()}>{waiting ? 'Waiting for your browser…' : 'Sign in with Civitai'}</Button>{waiting && <Button look="quiet" onClick={() => void api.cancelSignIn()}>Cancel</Button>}</>}
+          : <><Button look="main" busy={waiting} onClick={() => void signIn()}>{waiting ? 'Waiting for your browser…' : view?.ended ? 'Sign in again' : 'Sign in with Civitai'}</Button>{waiting && <Button look="quiet" onClick={() => void api.cancelSignIn()}>Cancel</Button>}</>}
       </div>
       <details open={!!view?.key_hint || (!!view && view.address !== view.own_address)}>
       <summary className="mb-3 cursor-pointer text-muted">Or use a key, or another address</summary>

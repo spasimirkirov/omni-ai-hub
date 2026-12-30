@@ -158,6 +158,24 @@ async fn a_picture_is_made_and_brought_back() {
 }
 
 #[tokio::test]
+async fn one_on_another_computer_is_asked_but_never_started_or_looked_up_here() {
+    let place = place();
+    let comfy = comfy(&place);
+    let (_, ours) = fake("").await;
+    let (sent, far) = fake("").await;
+    let far = Provider { id: "comfyui-2".into(), name: "ComfyUI 2".into(), ..far };
+    comfy.store.update(|c| { c.providers = [&ours, &far].map(|p| Provider { kind: "llm".into(), ..p.clone() }).into(); Ok(()) }).unwrap();
+    assert!(comfy.is_mine(&ours) && !comfy.is_mine(&far));
+    comfy.make(&far, "z_image_turbo_bf16", wish(), &[]).await.unwrap();
+    assert_eq!(sent.prompts.lock().unwrap().len(), 1);
+    // Gone: the files and the copy of this computer do not stand in for it.
+    let gone = Provider { base_url: "http://127.0.0.1:9".into(), ..far };
+    assert!(comfy.models(&gone).await.is_none());
+    let error = comfy.make(&gone, "z_image_turbo_bf16", wish(), &[]).await.unwrap_err();
+    assert!(error.message.starts_with("ComfyUI 2 does not answer"), "{}", error.message);
+}
+
+#[tokio::test]
 async fn a_failure_is_told_in_plain_words() {
     let place = place();
     let comfy = comfy(&place);

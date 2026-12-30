@@ -76,6 +76,8 @@ struct ProviderView {
     #[serde(flatten)]
     provider: Provider,
     local: bool,
+    /// A ComfyUI the Hub starts and whose folders it knows.
+    managed: bool,
     has_key: bool,
     key_hint: String,
     /// Its key is still waiting to be copied from the older version.
@@ -164,6 +166,7 @@ impl Hub {
         let key = self.store.key(&provider.id);
         ProviderView {
             local: provider.is_local(),
+            managed: provider.preset == comfy::PRESET && comfy::is_mine(&self.store.config(), provider),
             has_key: !key.is_empty(),
             key_hint: key_hint(&key),
             key_missing: key.is_empty() && pending.contains(&provider.id),
@@ -267,7 +270,7 @@ impl Hub {
         if provider.preset == comfy::PRESET {
             self.comfy().ready(provider).await.map_err(|e| e.message)?;
             let models = list_models(&self.state.client, provider, key).await.map_err(|e| e.message)?;
-            return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
+            return Ok(models.into_iter().chain(self.comfy().own_models_for(provider)).collect());
         }
         if provider.adapter() == "speech" {
             self.speech()?.check(&provider.preset).await.map_err(|e| e.message)?;
@@ -560,7 +563,7 @@ async fn basalt_here(hub: State<'_, Hub>) -> Answer<crate::basalt::Here> {
 #[tauri::command]
 async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
     let config = hub.store.config();
-    let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
+    let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id && c.is_here())).map(|preset| {
         let client = hub.state.client.clone();
         async move {
             let mut provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
@@ -730,7 +733,7 @@ impl Hub {
     /// The connection to ComfyUI, or what it would be.
     fn comfy_provider(&self) -> Provider {
         let preset = preset_for(comfy::PRESET).expect("it is in the list");
-        let found = self.store.config().providers.iter().find(|p| p.preset == preset.id).cloned();
+        let found = comfy::mine(&self.store.config()).cloned();
         found.unwrap_or_else(|| Provider { id: self.free_id(preset.id), name: preset.name.into(), base_url: preset.base_url.into(), kind: "llm".into(), preset: preset.id.into(), ..Default::default() })
     }
 }
@@ -843,13 +846,6 @@ async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
     Ok(())
 }
 
-/// The address of an engine of this computer without "/v1", and its key.
-fn engine_at(hub: &Hub, preset: &str) -> Option<(String, String)> {
-    let provider = hub.store.config().providers.iter().find(|p| p.preset == preset).cloned()?;
-    let key = hub.store.key(&provider.id);
-    Some((provider.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string(), key))
-}
-
 /// What is loaded on this computer now, and who fills the graphics card.
 #[tauri::command]
 async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
@@ -862,13 +858,13 @@ async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
     let client = crate::engine::client();
     let gone = || "It is not among your providers any more.".to_string();
     match engine.as_str() {
-        "ollama" => crate::graphics::unload_ollama(&client, &engine_at(&hub, "ollama-local").ok_or_else(gone)?.0, &id).await,
+        "ollama" => crate::graphics::unload_ollama(&client, &crate::room::address(&hub.state, "ollama").ok_or_else(gone)?.0, &id).await,
         "lmstudio" => {
-            let (root, key) = engine_at(&hub, "lmstudio-local").ok_or_else(gone)?;
+            let (root, key) = crate::room::address(&hub.state, "lmstudio").ok_or_else(gone)?;
             crate::graphics::unload_lmstudio(&client, &root, &key, &id).await
         }
         "basalt" => {
-            let (root, key) = engine_at(&hub, crate::basalt::PRESET).ok_or_else(gone)?;
+            let (root, key) = crate::room::address(&hub.state, "basalt").ok_or_else(gone)?;
             crate::basalt::unload(&client, &root, &key, &id).await
         }
         "comfyui" if hub.comfy().is_working() => Err("ComfyUI is making a picture or a video now. Unload it when that is ready.".into()),
@@ -1086,12 +1082,17 @@ struct CivitaiView {
     key_hint: String,
     /// Who is signed in; "" when only the name is not known.
     who: Option<String>,
+    /// The sign-in was good until it ended, and has to be made again.
+    ended: bool,
 }
 
-#[tauri::command(async)]
-fn civitai_view(hub: State<'_, Hub>) -> CivitaiView {
+#[tauri::command]
+async fn civitai_view(hub: State<'_, Hub>) -> Answer<CivitaiView> {
+    // Renews one that has run out, so that the window tells the truth. Without internet it says what it knew.
+    let _ = crate::civitai_login::token(&crate::engine::client(), hub.store.vault()).await;
     let site = civitai(&hub);
-    CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default(), who: crate::civitai_login::who(hub.store.vault()) }
+    let vault = hub.store.vault();
+    Ok(CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default(), who: crate::civitai_login::who(vault), ended: crate::civitai_login::has_ended(vault) })
 }
 
 /// `key`: "" keeps the one there is. Saved only when the site takes it; says what the site said.
@@ -1156,7 +1157,14 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
             _ => {}
         }
     }
-    let chosen = crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id, adults).await?;
+    let chosen = match crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id, adults).await {
+        // Taken back on the page of Civitai before its time: the window must know.
+        Err(problem) if problem == crate::comfy_lora_shop::NOT_ACCEPTED && site.signed_in => {
+            crate::civitai_login::end(hub.store.vault());
+            return Err(crate::civitai_login::AGAIN.into());
+        }
+        chosen => chosen?,
+    };
     let provider = hub.comfy_provider();
     let lora = hub.comfy().get_pack(&provider, &chosen.pack).await?;
     // What the file itself says counts more than the shelf it was on.
@@ -1344,7 +1352,7 @@ async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<Stri
         return name(&wish.model).map(Some);
     }
     if wish.preset == comfy::PRESET {
-        if !hub.store.config().providers.iter().any(|p| p.preset == comfy::PRESET) || hub.comfy().models_folder().is_none() {
+        if comfy::mine(&hub.store.config()).is_none() || hub.comfy().models_folder().is_none() {
             let Some(folder) = hub.comfy().only_one(&hub.comfy_provider()).await else { return Ok(None) };
             use_comfy(hub, &folder).await?;
         }

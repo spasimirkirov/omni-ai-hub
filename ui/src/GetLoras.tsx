@@ -5,7 +5,7 @@ import { gigabytes } from './live.ts';
 import { partOf } from './downloads.ts';
 import type { FoundLora, LorasView } from './types.ts';
 import { useDownloads } from './working.ts';
-import { Button, Input, Link, Modal, Select, Tabs as Switch, Toast } from './ui.tsx';
+import { Button, Input, Link, Modal, Note, Select, Tabs as Switch, Toast } from './ui.tsx';
 
 const size = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const many = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
@@ -22,6 +22,8 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   const [busy, setBusy] = useState(true);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [key, setKey] = useState(false);
+  const [ended, setEnded] = useState(false);
+  useEffect(() => { void api.civitaiView().then((v) => setEnded(v.ended && !v.key_hint), () => {}); }, [key]);
   const asked = useRef(0);
   const look = useCallback(() => api.lorasView().then((v) => { setView(v); return v; }), []);
   useEffect(() => {
@@ -55,6 +57,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   return (
     <div className="flex flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
+      {ended && from === 'civitai' && <Note tone="warn" side={<Button onClick={() => setKey(true)}>Sign in again</Button>}>Your sign-in to Civitai has ended. You can look around, but about half of the LoRAs need it.</Note>}
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setWords(typed.trim()); }}>
         <Switch label="From where" value={from} onChange={setFrom} tabs={[['civitai', 'Civitai'], ['huggingface', 'Hugging Face']]} />
         <Select aria-label="For which model" className="!w-60" value={base} onChange={(e) => setBase(e.target.value)}>

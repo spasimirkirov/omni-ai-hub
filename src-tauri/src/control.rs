@@ -96,7 +96,8 @@ fn same_name(preset: &str, a: &str, b: &str) -> bool {
 
 /// The provider of this kind, or what it would be.
 pub fn provider_of(config: &Config, preset: &'static Preset) -> Provider {
-    config.providers.iter().find(|p| p.preset == preset.id).cloned()
+    let all = || config.providers.iter().filter(|p| p.preset == preset.id);
+    all().find(|p| p.is_here()).or_else(|| all().next()).cloned()
         .unwrap_or_else(|| Provider { id: preset.id.into(), name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() })
 }
 
@@ -106,9 +107,14 @@ pub fn root_of(provider: &Provider) -> &str {
 
 /// The full name of a model that is on, whatever its provider is called here.
 pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
-    let provider = config.providers.iter().find(|p| p.preset == preset)?;
-    let lighter = || provider.models.iter().find(|m| preset == comfy::PRESET && crate::comfy_recipes::same_model(&m.id, model));
-    provider.models.iter().find(|m| same_name(preset, &m.id, model)).or_else(lighter).map(|m| format!("{}/{}", provider.id, m.id))
+    let find = |provider: &Provider| {
+        let lighter = || provider.models.iter().find(|m| preset == comfy::PRESET && crate::comfy_recipes::same_model(&m.id, model));
+        provider.models.iter().find(|m| same_name(preset, &m.id, model)).or_else(lighter).map(|m| format!("{}/{}", provider.id, m.id))
+    };
+    // The one on this computer first, then those on others.
+    let mut all: Vec<&Provider> = config.providers.iter().filter(|p| p.preset == preset).collect();
+    all.sort_by_key(|p| !p.is_here());
+    all.into_iter().find_map(find)
 }
 
 /// The same for a name as `wish` takes it, such as "comfyui/sdxl". Asks nobody.
@@ -196,7 +202,7 @@ async fn models(State(state): State<Shared>, Extension(caller): Extension<Caller
 /// The LoRAs for pictures. Those for adults only when the user has turned them on.
 async fn loras(State(state): State<Shared>) -> Response {
     let config = state.store.config();
-    let mut all = match (state.comfy.get(), config.providers.iter().find(|p| p.preset == comfy::PRESET)) {
+    let mut all = match (state.comfy.get(), comfy::mine(&config)) {
         (Some(comfy), Some(provider)) => comfy.loras(provider).await,
         _ => vec![],
     };
@@ -443,13 +449,15 @@ pub async fn sized(state: &AppState, target: &Target, tokens: Option<u64>) -> St
     // Ollama's documented way: the OpenAI-compatible address takes no size.
     let name = format!("{SIZED}{}:{tokens}", plain(&model));
     let mut made = state.sized.lock().await;
-    if made.contains(&name) {
+    // Each computer has entries of its own.
+    let there = format!("{root} {name}");
+    if made.contains(&there) {
         return name;
     }
     let ask = state.client.post(format!("{root}/api/create")).json(&json!({"model": name, "from": model, "parameters": {"num_ctx": tokens}, "stream": false}));
     match ask.timeout(Duration::from_secs(20)).send().await {
         Ok(answer) if answer.status().is_success() => {
-            made.insert(name.clone());
+            made.insert(there);
             name
         }
         _ => {
@@ -462,12 +470,14 @@ pub async fn sized(state: &AppState, target: &Target, tokens: Option<u64>) -> St
 /// Takes the Hub's own entries out of Ollama; they are made again when needed. While they are there, a model
 /// that is removed in Ollama would keep its place on the disk.
 pub async fn tidy(state: &AppState) {
-    let Some((root, _)) = room::address(state, "ollama") else { return };
     let mut made = state.sized.lock().await;
-    let list = async { state.client.get(format!("{root}/api/tags")).timeout(SOON).send().await.ok()?.json::<Value>().await.ok() };
-    let list = list.await.unwrap_or_default();
-    for name in list["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()).filter(|n| n.starts_with(SIZED)) {
-        let _ = state.client.delete(format!("{root}/api/delete")).json(&json!({"model": name})).timeout(SOON).send().await;
+    for provider in state.store.config().providers.iter().filter(|p| p.preset == OLLAMA) {
+        let root = root_of(provider);
+        let list = async { state.client.get(format!("{root}/api/tags")).timeout(SOON).send().await.ok()?.json::<Value>().await.ok() };
+        let list = list.await.unwrap_or_default();
+        for name in list["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()).filter(|n| n.starts_with(SIZED)) {
+            let _ = state.client.delete(format!("{root}/api/delete")).json(&json!({"model": name})).timeout(SOON).send().await;
+        }
     }
     made.clear();
 }
@@ -488,7 +498,7 @@ pub async fn status(state: &AppState) -> Result<graphics::Status, String> {
     );
     // Our own entries by the name of the model they are.
     let ollama = ollama.into_iter().map(|mut l| {
-        let named = config.providers.iter().flat_map(|p| p.models.iter().filter(|m| is(&l, p, &m.id))).next().map(|m| m.id.clone());
+        let named = config.providers.iter().filter(|p| room::engine_here(&config, p).is_some()).flat_map(|p| p.models.iter().filter(|m| is(&l, p, &m.id))).next().map(|m| m.id.clone());
         l.name = named.filter(|_| l.id.starts_with(SIZED)).unwrap_or(l.name);
         l
     });
@@ -514,6 +524,18 @@ pub async fn status(state: &AppState) -> Result<graphics::Status, String> {
     Ok(status)
 }
 
+/// What is in memory where this one runs.
+async fn beside(state: &AppState, provider: &Provider) -> Vec<Loaded> {
+    if room::engine_of(&provider.preset).is_some() && room::engine_here(&state.store.config(), provider).is_none() {
+        return room::loaded_in(state, provider).await;
+    }
+    if let Some(comfy) = state.comfy.get().filter(|c| provider.preset == comfy::PRESET && !c.is_mine(provider)) {
+        // It does not tell what it holds.
+        return if comfy.ready(provider).await.is_ok() { vec![Loaded { engine: "comfyui", about: "on another computer".into(), ..Default::default() }] } else { vec![] };
+    }
+    status(state).await.unwrap_or_default().loaded
+}
+
 /// Is this loaded one the model of the setup?
 fn is(loaded: &Loaded, provider: &Provider, model: &str) -> bool {
     match loaded.engine {
@@ -531,7 +553,7 @@ async fn loaded(State(state): State<Shared>, Extension(caller): Extension<Caller
         Err(why) => return error_answer(&UpstreamError::new(500, why, "not_known", "api_error")),
     };
     let config = state.store.config();
-    let name = |l: &Loaded| config.providers.iter().find_map(|p| p.models.iter().find(|m| is(l, p, &m.id)).map(|m| format!("{}/{}", p.id, m.id))).filter(|m| l.engine != "comfyui" && caller.allows_model(m));
+    let name = |l: &Loaded| config.providers.iter().filter(|p| room::engine_of(&p.preset).is_none() || room::engine_here(&config, p).is_some()).find_map(|p| p.models.iter().find(|m| is(l, p, &m.id)).map(|m| format!("{}/{}", p.id, m.id))).filter(|m| l.engine != "comfyui" && caller.allows_model(m));
     let list: Vec<Value> = status.loaded.iter().map(|l| json!({"model": name(l), "name": l.name, "program": l.program, "about": l.about, "card_bytes": l.held, "ram_bytes": l.ram})).collect();
     // The other programs of the user are nobody's business.
     Json(json!({"object": "list", "data": list, "card": status.card})).into_response()
@@ -572,8 +594,7 @@ async fn load(State(state): State<Shared>, Extension(caller): Extension<Caller>,
     };
     let full = format!("{}/{model}", provider.id);
     room::choose_sized(state.clone(), ability, full.clone(), context).await;
-    let status = status(&state).await.unwrap_or_default();
-    match status.loaded.iter().find(|l| is(l, &provider, &model)) {
+    match beside(&state, &provider).await.iter().find(|l| is(l, &provider, &model)) {
         Some(l) => Json(json!({"model": full, "loaded": true, "about": l.about, "card_bytes": l.held, "ram_bytes": l.ram})).into_response(),
         None => error_answer(&UpstreamError::new(502, format!("{} did not load it.", provider.name), "not_loaded", "api_error")),
     }
@@ -590,7 +611,7 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
     if state.room.answers(&full) || provider.preset == comfy::PRESET && state.comfy.get().is_some_and(|c| c.is_working()) {
         return busy();
     }
-    for l in status(&state).await.unwrap_or_default().loaded.iter().filter(|l| is(l, &provider, &model)) {
+    for l in beside(&state, &provider).await.iter().filter(|l| is(l, &provider, &model)) {
         let done = match l.engine {
             "speech" => {
                 if let Some(speech) = state.speech.get() {
@@ -604,7 +625,7 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
                 }
                 Ok(())
             }
-            engine => room::let_go(&state, engine, &l.id).await,
+            engine => room::let_go(&state, &provider, engine, &l.id).await,
         };
         if let Err(why) = done {
             return error_answer(&UpstreamError::new(502, why, "not_unloaded", "api_error"));

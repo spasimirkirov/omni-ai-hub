@@ -64,7 +64,16 @@ fn keep(vault: &dyn Vault, tokens: &Tokens) -> Result<(), String> {
 
 /// Who is signed in; "" when the name is not known.
 pub fn who(vault: &dyn Vault) -> Option<String> {
-    read(vault).map(|t| t.name)
+    read(vault).filter(|t| !t.access.is_empty()).map(|t| t.name)
+}
+
+/// Nobody signed out, but Civitai does not know the sign-in any more. An entry without tokens stays to tell it.
+pub fn end(vault: &dyn Vault) {
+    let _ = keep(vault, &Tokens { access: String::new(), refresh: None, until: 0, name: String::new() });
+}
+
+pub fn has_ended(vault: &dyn Vault) -> bool {
+    read(vault).is_some_and(|t| t.access.is_empty())
 }
 
 pub fn forget(vault: &dyn Vault) {
@@ -148,6 +157,9 @@ async fn token_at(client: &Client, vault: &dyn Vault, site: &str) -> Result<Opti
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
     let Some(old) = read(vault) else { return Ok(None) };
+    if old.access.is_empty() {
+        return Err(AGAIN.into());
+    }
     if old.until - EARLY > now() {
         return Ok(Some(old.access));
     }
@@ -155,7 +167,7 @@ async fn token_at(client: &Client, vault: &dyn Vault, site: &str) -> Result<Opti
         if old.until > now() {
             return Ok(Some(old.access));
         }
-        forget(vault);
+        end(vault);
         return Err(AGAIN.into());
     };
     match ask(client, site, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", CLIENT)]).await {
@@ -165,7 +177,7 @@ async fn token_at(client: &Client, vault: &dyn Vault, site: &str) -> Result<Opti
             Ok(Some(new.access))
         }
         Err(No { refused: true, .. }) => {
-            forget(vault);
+            end(vault);
             Err(AGAIN.into())
         }
         Err(_) => Err("Civitai does not answer. Look at your internet connection.".into()),
@@ -225,7 +237,9 @@ mod tests {
         assert_eq!(token(&client, &vault).await.unwrap().as_deref(), Some("a"));
         tokens.until = now() - 1;
         keep(&vault, &tokens).unwrap();
-        assert_eq!((token(&client, &vault).await, who(&vault)), (Err(AGAIN.into()), None));
+        assert_eq!((token(&client, &vault).await, who(&vault), has_ended(&vault)), (Err(AGAIN.into()), None, true));
+        forget(&vault);
+        assert_eq!((token(&client, &vault).await, has_ended(&vault)), (Ok(None), false));
     }
 
     #[tokio::test]
@@ -235,7 +249,7 @@ mod tests {
             let ((site, _), vault) = (civitai(status).await, MemoryVault::with(&[]));
             keep(&vault, &old).unwrap();
             assert!(token_at(&Client::new(), &vault, &site).await.is_err());
-            assert_eq!(who(&vault).is_some(), stays, "{status}");
+            assert_eq!((who(&vault).is_some(), has_ended(&vault)), (stays, !stays), "{status}");
         }
         assert_eq!(token(&Client::new(), &MemoryVault::with(&[])).await, Ok(None));
     }

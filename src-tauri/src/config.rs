@@ -99,6 +99,19 @@ impl Provider {
         Url::parse(&self.base_url).is_ok_and(|url| host_kind(&url) != HostKind::Public)
     }
 
+    /// On this very computer, also when it is named by its address in the home network.
+    pub fn is_here(&self) -> bool {
+        let Ok(url) = Url::parse(&self.base_url) else { return false };
+        // Only an address of this computer can be listened on.
+        let ours = |ip: IpAddr| std::net::UdpSocket::bind((ip, 0)).is_ok();
+        host_kind(&url) == HostKind::Loopback || match url.host() {
+            Some(Host::Ipv4(ip)) => ours(ip.into()),
+            Some(Host::Ipv6(ip)) => ours(ip.into()),
+            Some(Host::Domain(name)) => std::env::var("COMPUTERNAME").is_ok_and(|me| name.trim_end_matches(".local").eq_ignore_ascii_case(&me)),
+            None => false,
+        }
+    }
+
     pub fn key_optional(&self) -> bool {
         self.preset().map(|p| p.key_optional).unwrap_or(true)
     }
@@ -609,7 +622,7 @@ impl Config {
     pub fn comfy_has(&mut self, models: &[(String, Vec<String>)]) -> bool {
         let first = self.comfy_seen.is_empty();
         let new: Vec<_> = models.iter().filter(|(id, _)| !self.comfy_seen.contains(id)).cloned().collect();
-        let Some(provider) = self.providers.iter_mut().find(|p| p.preset == crate::comfy::PRESET).filter(|_| !new.is_empty()) else { return false };
+        let Some(provider) = self.providers.iter_mut().find(|p| p.preset == crate::comfy::PRESET && p.is_here()).filter(|_| !new.is_empty()) else { return false };
         for (id, services) in new {
             // At the first look nobody knows what the user has turned off.
             if !first && !provider.models.iter().any(|m| m.id == id) {

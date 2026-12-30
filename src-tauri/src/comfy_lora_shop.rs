@@ -317,7 +317,7 @@ async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String
     let place = match (answer.status().as_u16(), place) {
         (300..=399, Some(place)) if !place.contains("/login") => place,
         (401, _) | (300..=399, _) if key.is_none() => return Err(NEEDS_KEY.into()),
-        (401, _) => return Err("Civitai does not accept your sign-in or key for this file. Sign in again, or paste a new key.".into()),
+        (401, _) => return Err(NOT_ACCEPTED.into()),
         (403, _) => return Err("Its maker does not let everybody download it, or wants to be paid for it. See its page.".into()),
         (other, _) => return Err(format!("Civitai did not give the file ({other}).")),
     };
@@ -330,6 +330,7 @@ async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String
     Ok((place, whole))
 }
 
+pub const NOT_ACCEPTED: &str = "Civitai does not accept your key any more. Sign in again, or paste a new key.";
 /// The window asks for the key when it hears this.
 pub const NEEDS_KEY: &str = "Its maker wants you to be signed in on Civitai: sign in, or use your free Civitai key.";
 

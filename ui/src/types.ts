@@ -11,7 +11,7 @@ export interface OfferedModel {
 }
 export interface Provider {
   id: string; name: string; base_url: string; preset: string; models: ModelEntry[]; legacy_all_chat: boolean;
-  allow_key_over_http: boolean; local: boolean; has_key: boolean; key_hint: string; key_missing: boolean;
+  allow_key_over_http: boolean; local: boolean; managed: boolean; has_key: boolean; key_hint: string; key_missing: boolean;
 }
 export interface ProviderDraft {
   id: string | null; name: string; preset: string; base_url: string; models: ModelEntry[]; allow_key_over_http: boolean;
@@ -96,7 +96,7 @@ export interface ComfyView {
   jobs: Job[];
 }
 export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; adult: boolean; helper: boolean }
-export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null }
+export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null; ended: boolean }
 export interface FoundLora {
   from: 'civitai' | 'huggingface'; name: string; by: string; page: string; downloads: number; license: string; adult: boolean; picture: string; words: string;
   /** For the download, its name, bytes (0 = not known), its id once it is here. */

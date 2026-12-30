@@ -247,6 +247,15 @@ pub struct Flow {
     kind: &'static str,
 }
 
+/// The one the Hub starts and whose folders it knows: the first on this computer. The others are only asked.
+pub fn mine(config: &crate::config::Config) -> Option<&Provider> {
+    config.providers.iter().find(|p| p.preset == PRESET && p.is_here())
+}
+
+pub fn is_mine(config: &crate::config::Config, provider: &Provider) -> bool {
+    mine(config).map_or_else(|| provider.is_here(), |p| p.id == provider.id)
+}
+
 fn base(provider: &Provider) -> &str {
     provider.base_url.trim_end_matches('/').trim_end_matches("/v1").trim_end_matches('/')
 }
@@ -317,10 +326,10 @@ impl Drop for Job {
     }
 }
 
-struct Working<'a>(&'a Comfy);
+struct Working<'a>(&'a Comfy, u32);
 impl Drop for Working<'_> {
     fn drop(&mut self) {
-        *self.0.working.lock().unwrap() -= 1;
+        *self.0.working.lock().unwrap() -= self.1;
     }
 }
 
@@ -340,6 +349,16 @@ impl Comfy {
     /// The user's own workflows, as models.
     pub fn own_models(&self) -> Vec<OfferedModel> {
         self.flows().into_iter().map(|f| offer(format!("{OWN}{}", f.name), f.kind == "video")).collect()
+    }
+
+    /// Another ComfyUI may lack what a workflow needs: there the user turns them on.
+    pub fn own_models_for(&self, provider: &Provider) -> Vec<OfferedModel> {
+        let mine = self.is_mine(provider);
+        self.own_models().into_iter().map(|m| OfferedModel { recommended: mine, ..m }).collect()
+    }
+
+    pub fn is_mine(&self, provider: &Provider) -> bool {
+        is_mine(&self.store.config(), provider)
     }
 
     fn read_workflow(&self, name: &str) -> Result<Value, String> {
@@ -460,7 +479,7 @@ impl Comfy {
     /// The model files, from ComfyUI when it runs and else from the disk. It is not started for this.
     async fn seen(&self, provider: &Provider) -> Option<Files> {
         match files(&self.client, base(provider)).await {
-            None => self.on_disk().await,
+            None if self.is_mine(provider) => self.on_disk().await,
             files => files,
         }
     }
@@ -468,7 +487,7 @@ impl Comfy {
     /// The LoRAs it has, with what the user said about each.
     pub async fn loras(&self, provider: &Provider) -> Vec<crate::comfy_loras::Lora> {
         let chosen = self.store.config().loras.clone();
-        let copy = self.chosen().await;
+        let copy = if self.is_mine(provider) { self.chosen().await } else { None };
         let names = if copy.is_none() { self.seen(provider).await.map(|f| f.loras).unwrap_or_default() } else { vec![] };
         tokio::task::spawn_blocking(move || {
             let files = match copy {
@@ -491,7 +510,7 @@ impl Comfy {
 
     /// What it can make, running or not.
     pub async fn models(&self, provider: &Provider) -> Option<Vec<OfferedModel>> {
-        Some(offered(&self.seen(provider).await?).into_iter().chain(self.own_models()).collect())
+        Some(offered(&self.seen(provider).await?).into_iter().chain(self.own_models_for(provider)).collect())
     }
 
     /// `say` hears each step as it is done, and what it found.
@@ -546,6 +565,11 @@ impl Comfy {
     /// Makes sure ComfyUI answers, and starts the user's copy when it does not.
     pub async fn ready(&self, provider: &Provider) -> Result<(), UpstreamError> {
         let base = base(provider);
+        if !self.is_mine(provider) {
+            return if self.stats(base).await.is_some() { Ok(()) } else {
+                Err(no(format!("{} does not answer. Start ComfyUI there with --listen, and let its port through the firewall of that computer.", provider.name), "comfyui_not_running"))
+            };
+        }
         let mut up = self.up.lock().await;
         if let Some(up) = up.as_mut() {
             up.asked = Instant::now();
@@ -558,9 +582,6 @@ impl Comfy {
             return Err(no("ComfyUI does not run. Start it, or show the Hub its folder under Providers.", "comfyui_not_running"));
         }
         let url = url::Url::parse(base).map_err(|_| no("The address of ComfyUI is not valid", "comfyui_not_running"))?;
-        if host_kind(&url) != HostKind::Loopback {
-            return Err(no("The ComfyUI on the other computer does not answer.", "comfyui_not_running"));
-        }
         // One from Comfy Desktop also knows where its models are.
         let copy = self.chosen().await.ok_or_else(|| no(format!("There is no ComfyUI in {folder} any more"), "comfyui_not_running"))?;
         up.take();
@@ -604,7 +625,7 @@ impl Comfy {
     /// Starts it for the user's own work in it, and gives its address.
     pub async fn open(&self, provider: &Provider) -> Result<String, UpstreamError> {
         self.ready(provider).await?;
-        if let Some(up) = self.up.lock().await.as_mut() {
+        if let Some(up) = self.up.lock().await.as_mut().filter(|_| self.is_mine(provider)) {
             up.open = true;
         }
         Ok(base(provider).to_string())
@@ -621,7 +642,7 @@ impl Comfy {
     /// After so many idle minutes our copy ends.
     /// Looks at one that runs already; it is not started for this, and its rest is not put off.
     pub async fn notice_new(&self) {
-        let Some(provider) = self.store.config().providers.iter().find(|p| p.preset == PRESET).cloned() else { return };
+        let Some(provider) = mine(&self.store.config()).cloned() else { return };
         let Ok(models) = list_models(&self.client, &provider).await else { return };
         let models: Vec<_> = models.into_iter().map(|m| (m.id, m.services)).collect();
         if (*self.store.config()).clone().comfy_has(&models) {
@@ -666,8 +687,9 @@ impl Comfy {
 
     /// Makes one picture, or a video when `frames` are wished, and gives it back as base64.
     pub async fn make(&self, provider: &Provider, model: &str, mut wish: Wish, pictures: &[Vec<u8>]) -> Result<Vec<String>, UpstreamError> {
-        *self.working.lock().unwrap() += 1;
-        let _working = Working(self);
+        // What another one does is no reason to keep ours awake.
+        let _working = Working(self, u32::from(self.is_mine(provider)));
+        *self.working.lock().unwrap() += _working.1;
         self.ready(provider).await?;
         let base = base(provider);
         let mut first = Vec::new();
@@ -745,7 +767,7 @@ impl Comfy {
                 break;
             }
         }
-        if let Some(up) = self.up.lock().await.as_mut() {
+        if let Some(up) = self.up.lock().await.as_mut().filter(|_| self.is_mine(provider)) {
             up.asked = Instant::now();
         }
         if made.is_empty() { Err(UpstreamError::bad_answer("The workflow ended without a picture.".into())) } else { Ok(made) }

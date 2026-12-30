@@ -259,6 +259,8 @@ GET  /v1/hub/loaded
 - `load` and `unload` are for models that are on and run on this computer (`400 not_local` for the others). `409 busy`: it is answering somebody now.
 - `loaded` gives `data` with `model`, `name`, `program`, `about`, `card_bytes` and `ram_bytes`, and `card` with `total` and `used`. `model` is null for one that
   is not yours to use.
+- A model may run on another computer of the user: its provider has a name of its own, such as `ollama-2/gemma4:e4b`, and is used in the same way. `load` and
+  `unload` reach it there; `loaded` shows only this computer.
 - The memory is shared by all programs: the Hub makes room by itself when another model is needed.
 
 ### How much a model reads: `context_length`

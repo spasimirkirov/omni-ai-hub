@@ -75,9 +75,13 @@ chat on this PC and vision on the laptop:
 - **LM Studio** on the other computer: Developer › Server, turn on **Serve on Local Network**.
 - **Ollama** on the other computer: set the environment variable `OLLAMA_HOST=0.0.0.0` and restart Ollama.
 - Allow the port (1234 or 11434) in that computer's firewall for private networks.
-- Here: **Providers › LM Studio** (or **Ollama (Local)**), open **Address**
+- **ComfyUI** on the other computer: start it with `--listen` (port 8188). The Hub uses it while it runs; it does not start it there,
+  and downloads of models and LoRAs go only to the ComfyUI of this computer.
+- **Basalt** on the other computer: **Share the API on my network** in Basalt Desktop, and its key.
+- Here: **Providers › Chat** (or Pictures) **› Another Ollama** (LM Studio, ComfyUI, Basalt)
   and type the other computer's address and port (`192.168.1.20`, `1234`), **Test and load
-  models**, turn on the models. (Connections saved by 0.3.x as "on another computer" keep working.)
+  models**, turn on the models. You can add as many as you have; each has a name of its own.
+  The Hub makes room on the graphics card only on this computer: every other one looks after its own. (Connections saved by 0.3.x as "on another computer" keep working.)
 
 Plain `http://` is accepted only for this computer and home-network addresses (`10.x`, `172.16–31.x`,
 `192.168.x`, `169.254.x`, `100.64–127.x` (Tailscale), IPv6 `fc00::/7` and `fe80::/10`, a bare

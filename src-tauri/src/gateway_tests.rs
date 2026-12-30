@@ -526,7 +526,8 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
 
     for on in [true, false] {
         let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
-        let mut config = Config { providers: vec![ollama], ..Config::default() };
+        let far = provider("far", "ollama-local", "http://omni-no-such-pc:1/v1", &[("a", &["chat"])]);
+        let mut config = Config { providers: vec![far, ollama], ..Config::default() };
         config.settings.make_room = on;
         let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
         save_config(&config, &path).unwrap();
@@ -542,6 +543,8 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
             let answer = gateway.post(path, json!({"model": model, "messages": []})).send().await.unwrap();
             assert_eq!(answer.status(), 200, "{path} {}", answer.text().await.unwrap());
         }
+        // The one on another computer has its own card: nothing here leaves or is loaded for it.
+        let _ = gateway.post("/v1/chat/completions", json!({"model": "far/a", "messages": []})).send().await.unwrap();
         let list = seen.lock().unwrap().join(", ");
         assert_eq!(list, if on { "load a, ask a, load small, ask small, unload a, load b, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
     }

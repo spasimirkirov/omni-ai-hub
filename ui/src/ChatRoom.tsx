@@ -201,7 +201,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     try {
       const name = await (address ? api.addressGet(address) : api.comfyGet(id));
       await reload();
-      return `${(await api.load()).providers.find((p) => p.preset === 'comfyui')?.id}/${name}`;
+      return `${(await api.load()).providers.find((p) => p.managed)?.id}/${name}`;
     } catch (e) { throw new Error(e === 'Stopped.' ? 'The user stopped the download.' : api.errorText(e)); } finally { clearInterval(timer); setNote(''); }
   };
   const make = async (session: string, body: Record<string, unknown>, change: boolean) => {

@@ -99,8 +99,17 @@ function Added({ provider, onOpen, side }: { provider: Provider; onOpen: () => v
   );
 }
 
+/** What has to be done on the other computer. */
+const ELSEWHERE: Record<string, string> = {
+  'ollama-local': 'On the other computer set OLLAMA_HOST=0.0.0.0 and start Ollama again.',
+  'lmstudio-local': 'On the other computer open LM Studio › Developer, turn on Serve on Local Network and start the server.',
+  comfyui: 'On the other computer start ComfyUI with --listen. The Hub uses it while it runs, and does not start it or download into it.',
+  basalt: 'On the other computer turn on “Share the API on my network” in Basalt Desktop, and copy its key here.',
+};
+const shortName = (preset: Preset) => preset.name.replace(/ \(.*\)$/, '');
+
 /** One that can be added, with how far its download is. */
-function ToAdd({ preset, onChoose }: { preset: Preset; onChoose: () => void }) {
+function ToAdd({ preset, another, onChoose }: { preset: Preset; another?: boolean; onChoose: () => void }) {
   const key = `speech/${preset.id}`;
   const [job, got] = [useWork(key), useDownload(key)];
   const says = saysOf(got, job);
@@ -108,7 +117,7 @@ function ToAdd({ preset, onChoose }: { preset: Preset; onChoose: () => void }) {
   return (
     <button type="button" onClick={onChoose} className={CARD}>
       <Mark name={preset.name} />
-      <span className="min-w-0 flex-1"><b>{preset.name}</b><span className="block text-[13px] text-muted">{preset.description}</span><span className="mt-1 block"><Chips services={preset.services} /></span>
+      <span className="min-w-0 flex-1"><b>{another ? `Another ${shortName(preset)}` : preset.name}</b><span className="block text-[13px] text-muted">{another ? 'On another computer in your home network, or here with another port. Use one for chat and another for seeing or pictures.' : preset.description}</span><span className="mt-1 block"><Chips services={preset.services} /></span>
         {job.error && !says && <span className="mt-1 block text-[13px] text-warn">! It did not work. Open it to see why</span>}</span>
       {says ? <span className="w-32 shrink-0 text-right text-[13px] font-semibold text-accent tabular-nums">{says}
         <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-raised"><span className={cx('block h-full rounded-full bg-accent', part === null && 'going')} style={{ width: `${part ?? 33}%` }} /></span></span>
@@ -118,7 +127,7 @@ function ToAdd({ preset, onChoose }: { preset: Preset; onChoose: () => void }) {
 }
 
 /** All that can do one thing, added or not, each in its place. */
-function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf: (id: string) => Preset; onOpen: (p: Provider) => void; onChoose: (p: Preset) => void }) {
+function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf: (id: string) => Preset; onOpen: (p: Provider) => void; onChoose: (p: Preset, another: boolean) => void }) {
   const { all, presets } = useHub();
   const [where, setWhere] = useState<'all' | 'here' | 'online'>('all');
   const place = (p: Preset) => (p.category === 'local' || p.category === 'own' ? 'here' : p.category === 'custom' ? 'both' : 'online');
@@ -128,10 +137,11 @@ function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf
   const cards = (preset: Preset) => {
     const added = all.providers.filter((p) => presetOf(p.preset).id === preset.id);
     // There can be many servers of one's own: another one can always be added.
-    const more = !added.length || preset.category === 'custom';
+    const another = !!added.length && preset.category === 'local';
+    const more = !added.length || another || preset.category === 'custom';
     return [
       ...added.map((p) => <li key={p.id}><Added provider={p} onOpen={() => onOpen(p)} side /></li>),
-      ...(more ? [<li key={preset.id}><ToAdd preset={preset} onChoose={() => onChoose(preset)} /></li>] : []),
+      ...(more ? [<li key={preset.id}><ToAdd preset={preset} another={another} onChoose={() => onChoose(preset, another)} /></li>] : []),
     ];
   };
   return <>
@@ -193,12 +203,12 @@ function ComfyUse({ id, services }: { id: string; services: Service[] }) {
 
 const SHOWN = 100;
 
-function Editor({ provider, preset, onAdded, onAnother, onDone }:
-  { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
+function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
+  { provider: Provider | null; preset: Preset; /** One more on another computer. */ another: boolean; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
   const { all, reload } = useHub();
   const live = useCallback((after: number | null) => api.engineLive(provider?.id ?? '', after), [provider?.id]);
-  const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
-  const [place, setPlace] = useState(splitBaseUrl(provider?.base_url ?? preset.base_url));
+  const [name, setName] = useState(provider?.name ?? (another ? `${shortName(preset)} 2` : preset.name.replace(' (OpenAI-compatible)', '')));
+  const [place, setPlace] = useState(() => { const own = splitBaseUrl(provider?.base_url ?? preset.base_url); return another ? { ...own, address: '' } : own; });
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
   const [key, setKey] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
@@ -211,7 +221,8 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const [changing, setChanging] = useState('');
   const [state, setState] = useState<{ busy: '' | 'load' | 'save'; tone: 'good' | 'bad'; text: string }>({ busy: '', tone: 'good', text: '' });
 
-  const isComfy = preset.id === 'comfyui';
+  // Others are only asked: the Hub starts one, and knows its folders.
+  const isComfy = preset.id === 'comfyui' && (provider ? provider.managed : !another);
   const own = preset.category === 'own';
   const mine = useComfy(isComfy, (p) => (p && !provider ? onAdded(p) : void reload()));
   const [side, setSide] = useSide(mine.view);
@@ -245,7 +256,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
       setOffered(list);
       const fresh = !provider && !models.length;
       if (fresh) setModels(list.filter((m) => m.recommended).map((m) => ({ id: m.id, services: m.services })));
-      setState({ busy: '', tone: 'good', text: `It works: ${list.length} models${fresh ? ', a few are on' : ''}.` });
+      setState({ busy: '', tone: 'good', text: `It works: ${list.length === 1 ? '1 model' : `${list.length} models`}${fresh && list.length > 1 ? ', a few are on' : ''}.` });
     } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
   };
   const save = async () => {
@@ -279,7 +290,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
         {!own && <details className="mt-3" open={!fixed}>
           <summary className="cursor-pointer text-muted">Address</summary>
           <div className="mt-2 grid grid-cols-[1fr_110px_160px] gap-3">
-            <Field label="Address" hint={preset.address_hint && `Such as ${preset.address_hint}`}>{(id) => (
+            <Field label="Address" hint={another ? 'Such as 192.168.1.20, or the name of the computer' : preset.address_hint && `Such as ${preset.address_hint}`}>{(id) => (
               <Input id={id} value={place.address} onChange={(e) => setPlace({ ...place, address: e.target.value })}
                 onBlur={() => { if (/:\d+|\/\/[^/]+\/./.test(place.address)) { const s = splitBaseUrl(place.address.includes('://') ? place.address : `http://${place.address}`); if (s.address) setPlace({ address: s.address, port: s.port || place.port, path: s.path || place.path }); } }} />
             )}</Field>
@@ -336,10 +347,10 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const remove = (
     <>
       {provider && <div className="flex gap-2"><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button>
-        {(preset.category === 'cloud' || preset.id.endsWith('-local')) && <Button look="quiet" onClick={onAnother}>Add another {preset.name}, with its own key or address</Button>}</div>}
+        {(preset.category === 'cloud' || preset.category === 'local') && <Button look="quiet" onClick={onAnother}>Add another {shortName(preset)}, with its own key or address</Button>}</div>}
     </>
   );
-  const title = provider?.name ?? `Add ${preset.name}`;
+  const title = provider?.name ?? (another ? `Add another ${shortName(preset)}` : `Add ${preset.name}`);
   if (isComfy && !mine.view) {
     return (
       <Screen title={title} about={preset.description} side={<Button onClick={onDone}>Back</Button>}>
@@ -350,10 +361,11 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const tabs = isComfy ? comfyTabs(mine.view!, models.length)
     : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(provider?.preset === 'basalt' ? [{ id: 'now' as const, title: 'Now', icon: Activity }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
   return (
-    <Screen title={title} about={preset.description}
+    <Screen title={title} about={another ? 'One more, with its own models. All that you add work at the same time.' : preset.description}
       side={<>{isComfy && <ComfySwitch comfy={mine} side={side} onSide={(s) => { setSide(s); setTab('setup'); }} />}<Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
       {isComfy && <ComfyError comfy={mine} />}
       {state.text && <Toast tone={state.tone} onClose={() => setState({ ...state, text: '' })}>{state.text}</Toast>}
+      {another && ELSEWHERE[preset.id] && <Note>{ELSEWHERE[preset.id]} Then write its address below, such as 192.168.1.20. Its firewall must let the port through.</Note>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       {own ? <>
@@ -388,11 +400,11 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
 export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
   const [tab, setTab] = useState<Service | 'yours' | 'key' | 'loras'>(wanted ?? (all.providers.length ? 'yours' : 'chat'));
-  const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
+  const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset; another?: boolean } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
   const look = (provider: Provider) => setOpen({ provider, preset: presetOf(provider.preset) });
   const added = (provider: Provider) => { void reload(); look(provider); };
-  if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onAnother={() => setOpen({ provider: null, preset: open.preset })} onDone={() => setOpen(null)} />;
+  if (open) return <Editor onAdded={added} key={open.provider?.id ?? `new${open.another ?? ''}`} provider={open.provider} preset={open.preset} another={!!open.another} onAnother={() => setOpen({ provider: null, preset: open.preset, another: open.preset.category === 'local' })} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
       <Tabs label="What do you need?" open={tab} onOpen={setTab}
@@ -408,7 +420,7 @@ export default function Providers({ wanted, chosen }: { wanted: Service | null; 
             <p className="mb-4 text-muted">Bring your own key: from an account you have with a provider. It is kept in the key store of your system.</p>
             <div className="grid gap-3 min-[1200px]:grid-cols-2"><ByKey onAdded={added} /><NoKeyYet onAdded={added} /></div>
           </>
-            : <div className="flex flex-col gap-6"><Offered able={tab} presetOf={presetOf} onOpen={look} onChoose={(preset) => setOpen({ provider: null, preset })} /></div>}
+            : <div className="flex flex-col gap-6"><Offered able={tab} presetOf={presetOf} onOpen={look} onChoose={(preset, another) => setOpen({ provider: null, preset, another })} /></div>}
       </Tabs>
     </Screen>
   );

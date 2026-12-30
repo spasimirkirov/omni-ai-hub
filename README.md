@@ -48,6 +48,8 @@ leaves it running in the tray.
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.
+- **Several computers at once:** add as many Ollama, LM Studio, Basalt and ComfyUI as you have, here and in your home network, and use one for chat and another
+  for vision or pictures. [How](docs/providers.md#another-computer-in-your-home-network)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
   embeddings, reranking and decision.
 - **One menu for each thing a model can do:** Chat, Vision, Pictures, Voice, Hearing, Decisions. Choose who does it

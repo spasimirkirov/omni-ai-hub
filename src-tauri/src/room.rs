@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::config::{Config, Provider};
 use crate::info;
 
 use crate::graphics::{self, Loaded};
@@ -60,6 +61,31 @@ pub fn engine_of(preset: &str) -> Option<&'static str> {
     }
 }
 
+/// The one whose memory the Hub looks after: the first of its kind on this computer. Another computer has its
+/// own card and does that by itself.
+fn managed<'a>(config: &'a Config, engine: &str) -> Option<&'a Provider> {
+    config.providers.iter().find(|p| engine_of(&p.preset) == Some(engine) && p.is_here())
+}
+
+pub fn engine_here(config: &Config, provider: &Provider) -> Option<&'static str> {
+    engine_of(&provider.preset).filter(|engine| managed(config, engine).is_some_and(|p| p.id == provider.id))
+}
+
+fn place(state: &AppState, provider: &Provider) -> (String, String) {
+    (crate::control::root_of(provider).to_string(), state.store.key(&provider.id))
+}
+
+/// What this one has in memory, wherever it runs.
+pub async fn loaded_in(state: &AppState, provider: &Provider) -> Vec<Loaded> {
+    let (root, key) = place(state, provider);
+    match engine_of(&provider.preset) {
+        Some("ollama") => graphics::in_ollama(&state.client, &root).await,
+        Some("basalt") => crate::basalt::loaded(&state.client, &root, &key).await,
+        Some(_) => graphics::in_lmstudio(&state.client, &root, &key).await,
+        None => vec![],
+    }
+}
+
 /// A model chosen only for seeing or shortening is not a second chat model.
 fn role(service: &str, model: &str, uses: &BTreeMap<String, Vec<String>>) -> String {
     let chosen = |what: &str| uses.get(what).is_some_and(|list| list.iter().any(|m| m == model));
@@ -106,8 +132,8 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
     if state.pal() {
         return None;
     }
-    if !config.settings.make_room {
-        widen(state, engine, id, context, None).await;
+    if !config.settings.make_room || engine_here(&config, &target.provider).is_none() {
+        widen(state, &target.provider, id, context, None).await;
         return None;
     }
     let room = &state.room;
@@ -136,14 +162,14 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
         }
         fit(state, &me, &role).await;
     }
-    widen(state, engine, id, context, Some(&me)).await;
+    widen(state, &target.provider, id, context, Some(&me)).await;
     Some(busy)
 }
 
 /// LM Studio takes the size of the context when it loads a model: one that reads too little is loaded again.
-async fn widen(state: &Shared, engine: &str, id: &str, context: Option<u64>, me: Option<&Model>) {
-    let (Some(tokens), "lmstudio") = (context, engine) else { return };
-    let Some((root, key)) = address(state, engine) else { return };
+async fn widen(state: &Shared, provider: &Provider, id: &str, context: Option<u64>, me: Option<&Model>) {
+    let (Some(tokens), Some("lmstudio")) = (context, engine_of(&provider.preset)) else { return };
+    let (root, key) = place(state, provider);
     let _one = state.room.widening.lock().await;
     let sizes = graphics::sizes_in_lmstudio(&state.client, &root, &key, id).await;
     // Somebody else's answer is not cut for it.
@@ -159,12 +185,15 @@ async fn widen(state: &Shared, engine: &str, id: &str, context: Option<u64>, me:
 }
 
 /// Unloads one by the name its engine has for it.
-pub async fn let_go(state: &AppState, engine: &str, id: &str) -> Result<(), String> {
-    let (root, key) = address(state, engine).ok_or("It is not among your providers any more.")?;
+pub async fn let_go(state: &AppState, provider: &Provider, engine: &str, id: &str) -> Result<(), String> {
+    let (root, key) = place(state, provider);
     match engine {
         "ollama" => graphics::unload_ollama(&state.client, &root, id).await?,
         "basalt" => crate::basalt::unload(&state.client, &root, &key, id).await?,
         _ => graphics::unload_lmstudio(&state.client, &root, &key, id).await?,
+    }
+    if engine_here(&state.store.config(), provider).is_none() {
+        return Ok(());
     }
     // The next question looks again whether there is room.
     state.room.used.lock().unwrap().values_mut().for_each(|list| list.retain(|m| m.engine != engine || m.id != id));
@@ -173,8 +202,8 @@ pub async fn let_go(state: &AppState, engine: &str, id: &str) -> Result<(), Stri
 }
 
 pub fn address(state: &AppState, engine: &str) -> Option<(String, String)> {
-    let provider = state.store.config().providers.iter().find(|p| engine_of(&p.preset) == Some(engine)).cloned()?;
-    Some((provider.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string(), state.store.key(&provider.id)))
+    let provider = managed(&state.store.config(), engine).cloned()?;
+    Some(place(state, &provider))
 }
 
 async fn unload(state: &Shared, old: &Model) -> bool {
@@ -250,7 +279,7 @@ async fn clear(state: &Shared, me: &Model, role: &str, loaded: &[Loaded], size: 
         }
     }
     let Some(comfy) = state.comfy.get().filter(|c| !c.is_working()) else { return };
-    if let Some(provider) = config.providers.iter().find(|p| p.preset == crate::comfy::PRESET) {
+    if let Some(provider) = crate::comfy::mine(&config) {
         let step = state.doings.begin("", "Unloading the models of ComfyUI".into());
         comfy.free(provider).await;
         tokio::time::sleep(SETTLE).await;
@@ -322,7 +351,7 @@ fn others_came(now: &BTreeMap<String, Vec<Model>>, before: &BTreeMap<String, Vec
 pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
     let config = state.store.config();
     let provider = config.providers.iter().find(|p| full.starts_with(&format!("{}/", p.id)))?;
-    let engine = engine_of(&provider.preset)?;
+    let engine = engine_here(&config, provider)?;
     let me = Model { engine, full: full.into(), id: full[provider.id.len() + 1..].into() };
     let mut mine = Borrowed { state: state.clone(), me: me.clone(), moved: vec![], used: BTreeMap::new(), one: None };
     state.room.helping.lock().unwrap().insert(full.into());
@@ -334,13 +363,10 @@ pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
     mine.used = state.room.used.lock().unwrap().clone();
     let mut loaded: Vec<(Loaded, String)> = vec![];
     for p in &config.providers {
-        let Some((engine, (root, key))) = engine_of(&p.preset).and_then(|e| Some((e, address(state, e)?))) else { continue };
-        let there = match engine {
-            "ollama" => graphics::in_ollama(&state.client, &root).await,
-            "basalt" => crate::basalt::loaded(&state.client, &root, &key).await,
-            _ => graphics::in_lmstudio(&state.client, &root, &key).await,
-        };
-        loaded.extend(there.into_iter().map(|l| (l, p.id.clone())));
+        if engine_here(&config, p).is_none() {
+            continue;
+        }
+        loaded.extend(loaded_in(state, p).await.into_iter().map(|l| (l, p.id.clone())));
     }
     if loaded.iter().any(|(l, _)| l.engine == engine && l.id == me.id) {
         return Some(mine);
@@ -401,14 +427,9 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
             let target = Target { key: state.store.key(&provider.id), model: model.clone(), provider: provider.clone() };
             let model = crate::control::sized(&state, &target, context).await;
             let _busy = make(&state, &target, service, &model, context).await;
-            let (Some((root, key)), Some(engine)) = (address(&state, engine_of(&provider.preset).unwrap_or_default()), engine_of(&provider.preset)) else { return };
+            let (Some(engine), (root, key)) = (engine_of(&provider.preset), place(&state, &provider)) else { return };
             // Ollama has it already, unless room is not made here.
-            let loaded = match engine {
-                "ollama" => graphics::in_ollama(&state.client, &root).await,
-                "basalt" => crate::basalt::loaded(&state.client, &root, &key).await,
-                _ => graphics::in_lmstudio(&state.client, &root, &key).await,
-            };
-            if !loaded.iter().any(|m| m.id == model) {
+            if !loaded_in(&state, &provider).await.iter().any(|m| m.id == model) {
                 load(&state, &Model { engine, full, id: model }, &root, &key).await;
             }
         }
