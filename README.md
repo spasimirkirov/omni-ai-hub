@@ -82,7 +82,7 @@ leaves it running in the tray.
 - **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
-- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, files and a browser with an Install button, or your own:
+- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Blender or Gmail:
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:

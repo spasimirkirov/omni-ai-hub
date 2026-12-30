@@ -74,6 +74,8 @@ export interface ToolOffer {
   id: string; name: string; about: string; by: string; link: string; license: string; note: string; steps: string[];
   fields: ToolField[];
   scopes: string[]; program: string; args: string[]; url: string; settings: Record<string, string>;
+  /** Not shown as ready to install: the model asks for it when it needs it. */
+  on_request: boolean;
 }
 /** `call` is its name as a model is told; `changed`: it was allowed, but looks different now. */
 export interface ToolView { name: string; title: string; about: string; call: string; input: unknown; on: boolean; allowed: boolean; changed: boolean; reads_only: boolean }

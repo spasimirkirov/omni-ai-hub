@@ -209,7 +209,7 @@ fn tools(state: &AppState, caller: &Caller, config: &Config) -> Vec<Value> {
         }
         list.push(entry);
     }
-    let missing = tool_specs::offered().filter(|o| !config.tools.iter().any(|s| s.ready == o.id));
+    let missing = tool_specs::ready().iter().filter(|o| !config.tools.iter().any(|s| s.ready == o.id));
     list.extend(missing.map(|o| json!({"id": o.id, "name": o.name, "about": o.about, "installed": false, "given": false, "status": "not_installed", "usable": false})));
     list
 }
@@ -328,9 +328,8 @@ fn wanted(state: &AppState, caller: &Caller, body: &serde_json::Map<String, Valu
     match (text("tool"), text("provider")) {
         (tool, "") if !tool.is_empty() => {
             let ready = |id: &str| tool_specs::ready().iter().find(|o| o.id == id);
-            let offered = |id: &str| tool_specs::offered().find(|o| o.id == id);
             let there = config.tools.iter().find(|s| s.id == tool).or_else(|| config.tools.iter().find(|s| s.ready == tool));
-            let offer: Option<&Offer> = there.map_or_else(|| offered(tool), |s| ready(&s.ready));
+            let offer: Option<&Offer> = there.map_or_else(|| ready(tool), |s| ready(&s.ready));
             let (about, note) = offer.map_or(("", ""), |o| (o.about.as_str(), o.note.as_str()));
             match there {
                 Some(s) if s.on && app.tools.contains_key(&s.id) => Ok(None),

@@ -231,7 +231,7 @@ export default function Tools() {
     signIn: (id) => { setSigning(id); act(() => api.toolsSignIn(id).finally(() => setSigning(''))); },
   };
   return (
-    <Screen title="Tools" about="What a model can do besides talking. A tool that runs is on in every chat of the Playground. It is used only when you allow it.">
+    <Screen title="Tools" about="What a model can do besides talking. The model takes the tool it needs by itself, in every chat of the Playground, and asks you before it uses it.">
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Tabs<Tab> label="Tools" open={tab} onOpen={setOpened} tabs={[
         { id: 'yours', title: 'Yours', icon: Wrench, count: view.servers.length }, { id: 'ready', title: 'Ready to install', icon: PackagePlus },
@@ -240,7 +240,7 @@ export default function Tools() {
         {tab === 'yours' && (view.servers.length > 0
           ? <Card className="!py-1"><ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
           : <div className="grid place-items-center gap-3 py-16 text-muted"><Wrench size={28} aria-hidden /><p>Nothing is installed yet.</p><Button look="main" onClick={() => setOpened('ready')}>See what is ready to install</Button></div>)}
-        {tab === 'ready' && <ul className={GRID}>{view.ready.map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
+        {tab === 'ready' && <ul className={GRID}>{view.ready.filter((o) => !o.on_request).map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
         {tab === 'search' && <div className="flex flex-col gap-4">
           <p className="text-muted">The official list of the MCP project. Anyone can publish there, and nobody checks it.</p>
           <form className="flex max-w-3xl gap-2" onSubmit={(e) => { e.preventDefault(); if (!words.trim()) return; setSearching(true); act(() => api.toolsSearch(words).then(setFound).finally(() => setSearching(false))); }}>

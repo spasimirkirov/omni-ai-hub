@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIND, find, onIn, ready, told } from './mcp.ts';
-import type { ToolServer } from './types.ts';
+import { FIND, askFor, find, getTool, notHere, ready, told, usable } from './mcp.ts';
+import type { ToolOffer, ToolServer } from './types.ts';
 
 const server = (id: string, tools: [string, string, boolean?][], on = true) => ({ id, name: id, on, tools: tools.map(([name, about, is = true]) => ({ name, about, title: '', call: `${id}__${name}`, input: {}, on: is })) }) as unknown as ToolServer;
 const many = server('blender', Array.from({ length: 20 }, (_, i) => [`tool_${i}`, i === 7 ? 'Renders the scene to a picture' : 'Other'] as [string, string]));
@@ -20,9 +20,18 @@ test('many tools are found first', () => {
   assert.deepEqual(told(all, new Set(['blender__tool_7'])).map((t) => t.function.name), [FIND, 'blender__tool_7']);
 });
 
-test('a tool that runs is on in a chat until it is turned off there', () => {
+test('every tool that is on can be used, except one that cannot start', () => {
   const is = (id: string, state: string, on = true) => ({ ...server(id, [], on), status: { state } }) as unknown as ToolServer;
-  const all = [is('runs', 'ready'), is('begins', 'starting'), is('sleeps', ''), is('off', 'ready', false)];
-  assert.deepEqual(onIn({ tools: [], off: [] }, all), ['runs', 'begins']);
-  assert.deepEqual(onIn({ tools: ['sleeps', 'gone'], off: ['runs'] }, all), ['begins', 'sleeps']);
+  assert.deepEqual(usable([is('runs', 'ready'), is('sleeps', ''), is('off', 'ready', false), is('broken', 'failed'), is('asks', 'sign_in')]), ['runs', 'sleeps']);
+});
+
+test('the model can ask for a tool that is missing, and the user sees what will run', () => {
+  const offer = (id: string, more = {}) => ({ id, name: id, about: `Does ${id}.`, by: 'Somebody', note: 'Mind this.', steps: [], program: 'npx', args: ['-y', 'x@1.0.0'], url: '', ...more }) as unknown as ToolOffer;
+  const ready_ = [offer('files'), offer('gmail', { url: 'https://mail.example/mcp', steps: ['Sign in.'] }), offer('comfyui')];
+  const left = notHere({ ready: ready_, servers: [{ ...server('f', []), ready: 'files' }] });
+  assert.deepEqual(left.map((o) => o.id), ['gmail']);
+  assert.match(getTool(left)[0]!.function.description, /gmail \(Does gmail\.\)/);
+  assert.deepEqual(getTool([]), []);
+  assert.match(askFor(ready_[0]!), /npx -y x@1\.0\.0/);
+  assert.match(askFor(ready_[1]!), /mail\.example[\s\S]*1\. Sign in\./);
 });

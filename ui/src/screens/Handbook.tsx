@@ -347,7 +347,7 @@ function ToolsPart() {
     <div className="flex flex-col gap-5">
       <Card title="What a tool is" side={<Button look="main" onClick={() => go('tools')}>Open Tools</Button>}>
         <div className="flex flex-col gap-3">
-          <P>A model alone can only write. With a tool it can also do something: look on the internet, open a file, use a web page. You install a tool once, and the Playground and all of your programs can share it. While it runs, it is on in every chat; Tools under the message turns it off for that chat.</P>
+          <P>A model alone can only write. With a tool it can also do something: look on the internet, open a file, use a web page. You install a tool once, and the Playground and all of your programs can share it. In a chat you turn nothing on: the model looks for the tool it needs, and you are asked before it is used. When one is missing, such as Gmail or Blender, it asks whether to install it.</P>
           <List>
             <li>In a chat turn it on under the message. A program may use it after you allow that under Connections.</li>
             <li>Before a tool is used you see what it wants to do: <b>Allow once</b>, <b>Always allow this one</b> or <b>No</b>.</li>

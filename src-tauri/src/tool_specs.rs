@@ -42,17 +42,10 @@ pub struct Offer {
     pub args: Vec<String>,
     pub url: String,
     pub settings: BTreeMap<String, String>,
-    /// Not offered any more. Who has it keeps it.
-    #[serde(skip_serializing)]
-    pub retired: bool,
+    /// Not on the page with what is ready to install: offered when a model or a program needs it.
+    pub on_request: bool,
 }
 
-/// What can be installed now.
-pub fn offered() -> impl Iterator<Item = &'static Offer> {
-    ready().iter().filter(|o| !o.retired)
-}
-
-/// Also those that are not offered any more.
 pub fn ready() -> &'static [Offer] {
     static READY: std::sync::OnceLock<Vec<Offer>> = std::sync::OnceLock::new();
     READY.get_or_init(|| serde_json::from_str(include_str!("../tools.json")).expect("tools.json"))
@@ -446,9 +439,9 @@ mod tests {
     }
 
     #[test]
-    fn blender_and_gmail_are_not_offered_and_still_known() {
-        assert_eq!(offered().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "files", "browser"]);
-        assert!(offer("gmail").retired && offer("blender").retired);
+    fn blender_and_gmail_come_only_when_they_are_needed() {
+        assert_eq!(ready().iter().filter(|o| !o.on_request).map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "files", "browser"]);
+        assert!(offer("gmail").on_request && offer("blender").on_request);
     }
 
     #[test]

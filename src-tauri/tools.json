@@ -5,7 +5,7 @@
     "note": "What a model searches for is sent to Exa. A VPN or proxy may be refused."
   },
   {
-    "id": "blender", "retired": true, "name": "Blender", "about": "Builds and changes scenes in Blender while you watch.",
+    "id": "blender", "on_request": true, "name": "Blender", "about": "Builds and changes scenes in Blender while you watch.",
     "by": "MCP for Blender, a community project", "link": "https://github.com/ahujasid/blender-mcp", "license": "GPL-3.0",
     "program": "uvx", "args": ["--from", "mcp-for-blender==2.7.1", "mcp-for-blender"], "settings": {"DISABLE_TELEMETRY": "true"},
     "note": "It works with the add-on “MCP for Blender”, not with the official one of Blender Lab. It can run any Python code inside Blender. Save your work first.",
@@ -19,7 +19,7 @@
     "steps": ["Start ComfyUI on this computer."]
   },
   {
-    "id": "gmail", "retired": true, "name": "Gmail", "about": "Reads, searches and writes drafts in your mail.",
+    "id": "gmail", "on_request": true, "name": "Gmail", "about": "Reads, searches and writes drafts in your mail.",
     "by": "Google", "link": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server", "url": "https://gmailmcp.googleapis.com/mcp/v1self",
     "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
     "fields": [
