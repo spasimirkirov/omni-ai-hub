@@ -29,7 +29,8 @@ beside them shows only styles, characters, clothing and so on (Civitai only). Pr
 Civitai let only signed in people download: press **Sign in with Civitai** under **Providers › LoRAs**, or paste a free key there. The
 sign-in lets the Hub look at models and download them, nothing else; tick **Stay connected** on the page of Civitai, or it lasts an hour. Both are kept in the safe place of your system and sent only to
 Civitai; a key also to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
-young people with pictures for adults are never shown. The pictures of those for adults are blurred until you press the eye on them; a press
+young people with pictures for adults are never shown. The pictures of those for adults are blurred until you press the eye on them (the gear turns
+this off until the Hub is started again); a press
 on any picture shows it bigger, with the others of its maker.
 
 ## When it runs

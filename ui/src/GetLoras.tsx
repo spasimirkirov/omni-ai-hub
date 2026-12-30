@@ -1,4 +1,4 @@
-import { Check, Download, Eye, EyeOff, ImageOff, Square } from 'lucide-react';
+import { Check, Download, Eye, EyeOff, ImageOff, Settings, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { CivitaiCard } from './Civitai.tsx';
@@ -8,10 +8,12 @@ import { partOf } from './downloads.ts';
 import type { ButtonHTMLAttributes } from 'react';
 import type { FoundLora, LorasView } from './types.ts';
 import { useDownloads } from './working.ts';
-import { Button, cx, Input, Link, Modal, Note, Select, Tabs as Switch, Toast } from './ui.tsx';
+import { Button, cx, IconButton, Input, Link, Modal, Note, Popover, Select, Tabs as Switch, Toast, Toggle } from './ui.tsx';
 
 const size = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const KINDS = ['style', 'character', 'concept', 'clothing', 'poses', 'background', 'buildings', 'vehicle', 'objects', 'animal', 'action', 'photography', 'anime'];
+/** Not saved on purpose: after a restart the pictures for adults are blurred again. */
+let blurred = true;
 const many = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
 
 function Chip({ on, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { on: boolean }) {
@@ -21,12 +23,13 @@ function Chip({ on, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement
 /** LoRAs to download for a model the user has. */
 export default function GetLoras({ using, onMine }: { using: string; onMine: () => void }) {
   const [view, setView] = useState<LorasView | null>(null);
-  const [from, setFrom] = useState<'civitai' | 'huggingface'>('civitai');
+  const [from, setFrom] = useState<'civitai' | 'huggingface'>('huggingface');
   const [base, setBase] = useState('');
   const [typed, setTyped] = useState('');
   const [words, setWords] = useState('');
   const [newest, setNewest] = useState(false);
   const [tag, setTag] = useState('');
+  const [blur, setBlur] = useState(blurred);
   const [safe, setSafe] = useState(true);
   const [adult, setAdult] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -71,13 +74,19 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
       {ended && from === 'civitai' && <Note tone="warn" side={<Button onClick={() => setKey(true)}>Sign in again</Button>}>Your sign-in to Civitai has ended. You can look around, but about half of the LoRAs need it.</Note>}
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setWords(typed.trim()); }}>
-        <Switch label="From where" value={from} onChange={setFrom} tabs={[['civitai', 'Civitai'], ['huggingface', 'Hugging Face']]} />
+        <Switch label="From where" value={from} onChange={setFrom} tabs={[['huggingface', 'Hugging Face'], ['civitai', 'Civitai']]} />
         <Select aria-label="For which model" className="!w-52" value={base} onChange={(e) => setBase(e.target.value)}>
           <optgroup label="Models you have">{bases.filter(([id]) => mine.has(id)).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</optgroup>
           <optgroup label="Others">{bases.filter(([id]) => !mine.has(id)).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</optgroup>
         </Select>
         <Input aria-label="Search LoRAs" placeholder="Search: watercolor, pixel art, camera…" className="!w-auto min-w-44 flex-1" value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setWords(''); }} />
         <Select aria-label="Order" className="!w-44" value={newest ? 'new' : 'most'} onChange={(e) => setNewest(e.target.value === 'new')}><option value="most">Most downloaded</option><option value="new">Newest</option></Select>
+        <Popover className="!bottom-auto !left-auto right-0 top-full mt-2 w-80" button={(open, flip) => <IconButton icon={Settings} name="Settings of this page" on={open} aria-expanded={open} onClick={flip} />}>
+          <div className="flex items-center gap-3 px-3 py-2">
+            <span className="flex-1">Blur NSFW pictures<span className="block text-[13px] text-muted">On again each time the Hub starts.</span></span>
+            <Toggle label="Blur NSFW pictures" on={blur} onChange={(on) => { blurred = on; setBlur(on); }} />
+          </div>
+        </Popover>
       </form>
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip on={safe} className="!normal-case" title="For everybody" onClick={() => { if (adult) setSafe(!safe); }}>SFW</Chip>
@@ -86,7 +95,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
         {['', ...KINDS, ...(tag && !KINDS.includes(tag) ? [tag] : [])].map((t) => <Chip key={t} on={from === 'civitai' && tag === t} disabled={from !== 'civitai'} title={from === 'civitai' ? undefined : 'Only Civitai sorts them like this'} onClick={() => setTag(t)}>{t || 'All'}</Chip>)}
       </div>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
-        {page?.found.map((l) => <Found key={l.page} lora={l} have={new Set(view?.loras.map((x) => x.id))} onGet={(id) => get(l, id)} onTag={(t) => { setTag(t); setTyped(''); setWords(''); }} onMine={onMine} folder={!!view?.folder} />)}
+        {page?.found.map((l) => <Found key={l.page} lora={l} have={new Set(view?.loras.map((x) => x.id))} onGet={(id) => get(l, id)} onTag={(t) => { setTag(t); setTyped(''); setWords(''); }} blur={blur} onMine={onMine} folder={!!view?.folder} />)}
       </ul>
       {busy && <p className="py-6 text-center text-muted">Looking in {from === 'civitai' ? 'Civitai' : 'Hugging Face'}…</p>}
       {!busy && page && !page.found.length && <p className="py-6 text-center text-muted">Nothing found. Try other words, or the other place.</p>}
@@ -98,24 +107,25 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
 }
 
 /** The first picture; a press shows all, bigger. Those for adults are blurred until the eye is pressed. */
-function Pictures({ lora, onOpen }: { lora: FoundLora; onOpen: () => void }) {
-  const [veiled, setVeiled] = useState(lora.adult);
+function Pictures({ lora, blur, onOpen }: { blur: boolean; lora: FoundLora; onOpen: () => void }) {
+  const [veiled, setVeiled] = useState(lora.adult && blur);
+  useEffect(() => setVeiled(lora.adult && blur), [lora.adult, blur]);
   return (
     <span className="relative block aspect-square w-full overflow-hidden bg-raised">
       <button type="button" aria-label={veiled ? `Show the picture of ${lora.name} (18+)` : `More about ${lora.name}`} onClick={() => (veiled ? setVeiled(false) : onOpen())} className="block h-full w-full">
         <img src={lora.pictures[0]} alt="" loading="lazy" className={cx('h-full w-full object-cover object-[50%_25%]', veiled && 'scale-125 blur-xl')} />
         {veiled && <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/40 text-[12px] font-semibold text-white"><Eye size={26} aria-hidden />Show</span>}
       </button>
-      {lora.adult && !veiled && <button type="button" aria-label="Hide the picture" onClick={() => setVeiled(true)} className="absolute right-2 top-2 rounded-md bg-black/60 p-1.5 text-white"><EyeOff size={15} aria-hidden /></button>}
+      {lora.adult && blur && !veiled && <button type="button" aria-label="Hide the picture" onClick={() => setVeiled(true)} className="absolute right-2 top-2 rounded-md bg-black/60 p-1.5 text-white"><EyeOff size={15} aria-hidden /></button>}
     </span>
   );
 }
 
 /** Everything its page says that matters before it is used. */
-function About({ lora, onTag, onClose }: { lora: FoundLora; onTag: (tag: string) => void; onClose: () => void }) {
+function About({ lora, blur, onTag, onClose }: { blur: boolean; lora: FoundLora; onTag: (tag: string) => void; onClose: () => void }) {
   const [at, setAt] = useState(0);
   // Opened from the name, its pictures were not asked for yet.
-  const [veiled, setVeiled] = useState(lora.adult);
+  const [veiled, setVeiled] = useState(lora.adult && blur);
   const big = lora.pictures[at];
   return (
     <Modal title={lora.name} onClose={onClose}>
@@ -136,7 +146,7 @@ function About({ lora, onTag, onClose }: { lora: FoundLora; onTag: (tag: string)
   );
 }
 
-function Found({ lora, have, onGet, onMine, onTag, folder }: { onTag: (tag: string) => void; lora: FoundLora; have: Set<string>; onGet: (id: string) => Promise<void>; onMine: () => void; folder: boolean }) {
+function Found({ lora, have, onGet, onMine, onTag, folder, blur }: { blur: boolean; onTag: (tag: string) => void; lora: FoundLora; have: Set<string>; onGet: (id: string) => Promise<void>; onMine: () => void; folder: boolean }) {
   const [id, setId] = useState(lora.files[0]![0]);
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
@@ -149,7 +159,7 @@ function Found({ lora, have, onGet, onMine, onTag, folder }: { onTag: (tag: stri
   return (
     <li className="flex flex-col overflow-hidden rounded-2xl border border-line bg-panel transition-colors hover:border-muted">
       <div className="relative">
-        {lora.pictures.length ? <Pictures lora={lora} onOpen={() => setOpen(true)} />
+        {lora.pictures.length ? <Pictures lora={lora} blur={blur} onOpen={() => setOpen(true)} />
           : <span className={cx('flex items-center justify-center bg-raised text-muted', lora.from === 'huggingface' ? 'h-16' : 'aspect-square')}><ImageOff size={22} strokeWidth={1.5} aria-label="No picture" /></span>}
         {lora.adult && <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[12px] font-semibold text-white">18+</span>}
       </div>
@@ -167,7 +177,7 @@ function Found({ lora, have, onGet, onMine, onTag, folder }: { onTag: (tag: stri
           : job ? <Button className={small} title="Stop the download" onClick={() => void api.comfyCancel(job.key.slice('comfy/'.length))}><Square size={11} fill="currentColor" aria-hidden />{part === null ? 'Waiting' : `${Math.round(part)}%`}</Button>
           : <Button className={small} busy={asking} disabled={!folder} aria-label={`Download ${lora.name}`} onClick={() => { setAsking(true); void onGet(id).finally(() => setAsking(false)); }}>{!asking && <Download size={14} aria-hidden />}Download</Button>}
       </div>
-      {open && <About lora={lora} onTag={onTag} onClose={() => setOpen(false)} />}
+      {open && <About lora={lora} blur={blur} onTag={onTag} onClose={() => setOpen(false)} />}
     </li>
   );
 }
