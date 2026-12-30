@@ -1,9 +1,11 @@
-import { Activity, Blocks, KeyRound, Layers, Settings2 } from 'lucide-react';
+import { Activity, Blend, Blocks, KeyRound, Layers, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
+import GetLoras from '../GetLoras.tsx';
+import { CivitaiCard } from '../Civitai.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
@@ -366,6 +368,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
             {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}
+            {tab === 'getloras' && <GetLoras using={inUse(all.uses, 'images')[0] ?? ''} onMine={() => setTab('loras')} />}
             {tab === 'get' && <ComfyGet comfy={mine} />}
             {(tab === 'image' || tab === 'video') && <ComfyFlows key={tab} comfy={mine} video={tab === 'video'} />}
             {tab === 'saved' && <ComfySaved comfy={mine} />}
@@ -384,7 +387,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
 /** `wanted`: the page that sent the user here needs this. */
 export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
-  const [tab, setTab] = useState<Service | 'yours' | 'key'>(wanted ?? (all.providers.length ? 'yours' : 'chat'));
+  const [tab, setTab] = useState<Service | 'yours' | 'key' | 'loras'>(wanted ?? (all.providers.length ? 'yours' : 'chat'));
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
   const look = (provider: Provider) => setOpen({ provider, preset: presetOf(provider.preset) });
@@ -393,8 +396,8 @@ export default function Providers({ wanted, chosen }: { wanted: Service | null; 
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
       <Tabs label="What do you need?" open={tab} onOpen={setTab}
-        tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, { id: 'key', title: 'BYOK', icon: KeyRound }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] }))]}>
-        {tab === 'yours' ? (all.providers.length > 0
+        tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, { id: 'key', title: 'BYOK', icon: KeyRound }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] })), { id: 'loras', title: 'LoRAs', icon: Blend }]}>
+        {tab === 'loras' ? <CivitaiCard /> : tab === 'yours' ? (all.providers.length > 0
           ? <div className="flex flex-col gap-6 pt-3">{byUse(all.providers, presetOf).map(([title, list]) => (
             <section key={title}>
               <h2 className="mb-2 font-semibold text-muted">{title}</h2>

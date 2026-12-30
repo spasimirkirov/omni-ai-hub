@@ -1074,6 +1074,73 @@ fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
     })
 }
 
+fn civitai(hub: &Hub) -> crate::comfy_lora_shop::Site {
+    let address = hub.store.config().civitai_address.clone();
+    crate::comfy_lora_shop::Site { address: if address.is_empty() { crate::comfy_lora_shop::CIVITAI.into() } else { address }, key: hub.store.vault().get(crate::comfy_lora_shop::KEY) }
+}
+
+#[derive(serde::Serialize)]
+struct CivitaiView {
+    address: String,
+    own_address: &'static str,
+    key_hint: String,
+}
+
+#[tauri::command(async)]
+fn civitai_view(hub: State<'_, Hub>) -> CivitaiView {
+    let site = civitai(&hub);
+    CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default() }
+}
+
+/// `key`: "" keeps the one there is. Saved only when the site takes it; says what the site said.
+#[tauri::command]
+async fn civitai_save(hub: State<'_, Hub>, address: String, key: String, remove: bool) -> Answer<String> {
+    use crate::comfy_lora_shop::{address_of, Site, CIVITAI, KEY};
+    let (address, key) = (address_of(&address)?, key.trim().to_string());
+    if key.len() > 500 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The key contains spaces or line breaks: paste only the key".into());
+    }
+    let new = if remove { None } else if key.is_empty() { civitai(&hub).key } else { Some(key.clone()) };
+    let said = Site { address: address.clone(), key: new }.check(&crate::engine::client()).await?;
+    if remove {
+        hub.store.vault().delete(KEY);
+    } else if !key.is_empty() {
+        hub.store.vault().set(KEY, &key)?;
+    }
+    hub.store.update(|config| {
+        config.civitai_address = if address == CIVITAI { String::new() } else { address };
+        Ok(())
+    })?;
+    Ok(said)
+}
+
+#[tauri::command]
+async fn lora_search(hub: State<'_, Hub>, from: String, base: String, words: String, newest: bool, next: String) -> Answer<crate::comfy_lora_shop::Page> {
+    let adults = hub.store.config().adult_loras;
+    crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &from, &base, &words, newest, &next, adults).await
+}
+
+/// Downloads one. It is not turned on: it would change every picture.
+#[tauri::command]
+async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -> Answer<String> {
+    let adults = hub.store.config().adult_loras;
+    let chosen = crate::comfy_lora_shop::choose(&crate::engine::client(), &civitai(&hub), &from, &base, &id, adults).await?;
+    let provider = hub.comfy_provider();
+    let lora = hub.comfy().get_pack(&provider, &chosen.pack).await?;
+    // What the file itself says counts more than the shelf it was on.
+    let known = hub.comfy().loras(&provider).await.into_iter().find(|l| l.id == lora).is_some_and(|l| !l.base.is_empty());
+    hub.store.update(|config| {
+        let said = config.loras.entry(lora.clone()).or_default();
+        said.words = Some(chosen.words).filter(|w| !w.is_empty()).or(said.words.take());
+        said.adult = Some(true).filter(|_| chosen.adult).or(said.adult);
+        if !known {
+            said.base = Some(base);
+        }
+        Ok(())
+    })?;
+    Ok(lora)
+}
+
 #[tauri::command(async)]
 fn loras_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     let folder = hub.comfy().loras_folder().ok_or("Choose your ComfyUI under Setup first.")?;
@@ -1821,7 +1888,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

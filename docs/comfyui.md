@@ -22,6 +22,12 @@ LoRAs for adults (18+) are hidden and not used until you say that you are 18 and
 notes, so it can miss one: mark it under **Change**. They are used for new pictures only, never for changing a picture you give, and
 many models refuse them. Do not make such pictures of real people or of anybody under 18.
 
+**Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and
+put in the folder of your ComfyUI. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
+Civitai let only signed in people download: paste your free key under **Providers › LoRAs › Civitai**. It is kept in the safe place of
+your system and sent only to Civitai, or to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
+young people with pictures for adults are never shown.
+
 ## When it runs
 
 ComfyUI does not have to run: the Hub starts it without a window at the first picture and ends it after 15 quiet minutes. One

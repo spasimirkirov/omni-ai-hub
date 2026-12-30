@@ -499,6 +499,8 @@ pub struct Config {
     pub comfy_seen: Vec<String>,
     /// What the user said about the LoRAs of ComfyUI, by their names.
     pub loras: BTreeMap<String, crate::comfy_loras::Chosen>,
+    /// Another address for the API of Civitai; "" = its own.
+    pub civitai_address: String,
     /// The user is 18 and wants to see those for adults.
     pub adult_loras: bool,
     /// Providers whose key could not be copied from the old place yet.
@@ -507,7 +509,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 17] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "loras", "adult_loras", "pending_keys"];
+const KNOWN_FIELDS: [&str; 18] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "loras", "adult_loras", "civitai_address", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -536,6 +538,7 @@ impl Config {
             voices: data.get("voices").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
             comfy_seen: list(data, "comfy_seen"),
             loras: data.get("loras").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
+            civitai_address: data.get("civitai_address").and_then(Value::as_str).unwrap_or_default().into(),
             adult_loras: data.get("adult_loras").and_then(Value::as_bool).unwrap_or(false),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
@@ -579,6 +582,9 @@ impl Config {
         }
         if !self.loras.is_empty() {
             map.insert("loras".into(), serde_json::to_value(&self.loras).unwrap_or_default());
+        }
+        if !self.civitai_address.is_empty() {
+            map.insert("civitai_address".into(), self.civitai_address.clone().into());
         }
         if self.adult_loras {
             map.insert("adult_loras".into(), true.into());

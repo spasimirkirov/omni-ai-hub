@@ -134,10 +134,10 @@ fn by_parts(parts: &Map<String, Value>) -> &'static str {
     }
 }
 
-fn is_adult(text: &str) -> bool {
+pub fn is_adult(text: &str) -> bool {
     let name = plain(text);
     name.split('_').any(|w| ["nsfw", "r18", "xxx", "porn", "hentai", "nude", "nudity", "explicit", "sex", "adult", "18+", "naked"].contains(&w))
-        || ["nsfw", "hentai", "undress", "nudify"].iter().any(|w| name.contains(w))
+        || ["nsfw", "hentai", "undress", "nudify", "porn", "uncensored", "sexy", "lewd", "erotic", "boob", "breast"].iter().any(|w| name.contains(w))
 }
 
 fn is_helper(file: &str) -> bool {

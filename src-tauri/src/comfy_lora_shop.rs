@@ -1,0 +1,412 @@
+//! LoRAs to download, looked up in Civitai (https://developer.civitai.com/site/reference/models.md) and
+//! Hugging Face at the moment of asking: the Hub keeps no list of its own.
+
+use reqwest::Client;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::comfy_get::{File, Pack};
+use crate::comfy_loras::is_adult;
+use crate::comfy_recipes::id_of;
+
+/// Where its API is, unless the user wrote another address.
+pub const CIVITAI: &str = "https://civitai.com/api/v1";
+/// The place of its key in the store for keys.
+pub const KEY: &str = "site/civitai";
+const HUGGING_FACE: &str = "https://huggingface.co";
+/// Its levels are bits: 1 and 2 are for everybody, from 4 up for adults.
+const FOR_ALL: u64 = 3;
+/// A page is filled from so many answers at most.
+const LOOKS: usize = 4;
+const PAGE: usize = 24;
+const BIGGEST: u64 = 8 << 30;
+
+/// For each family its names in Civitai and in Hugging Face.
+const SHELVES: [(&str, &[&str], &[&str]); 11] = [
+    ("flux2-klein", &["Flux.2 Klein 4B", "Flux.2 Klein 4B-base"], &["black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-base-4B"]),
+    ("flux3", &["Flux.3 Klein", "Flux.3 Klein-base"], &[]),
+    ("flux1", &["Flux.1 D", "Flux.1 S"], &["black-forest-labs/FLUX.1-dev", "black-forest-labs/FLUX.1-schnell"]),
+    ("z-image", &["ZImageTurbo", "ZImageBase"], &["Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image"]),
+    ("qwen-image", &["Qwen"], &["Qwen/Qwen-Image-Edit-2511", "Qwen/Qwen-Image-Edit-2509", "Qwen/Qwen-Image", "Qwen/Qwen-Image-2512"]),
+    ("qwen-image-2.1", &["Qwen 2.1", "Qwen 2.1 Turbo"], &["Qwen/Qwen-Image-2.1"]),
+    ("sdxl", &["SDXL 1.0"], &["stabilityai/stable-diffusion-xl-base-1.0", "cagliostrolab/animagine-xl-4.0"]),
+    ("sd15", &["SD 1.5"], &["stable-diffusion-v1-5/stable-diffusion-v1-5", "runwayml/stable-diffusion-v1-5"]),
+    ("anima", &["Anima"], &["circlestone-labs/Anima"]),
+    ("wan-14b", &["Wan Video 2.2 I2V-A14B"], &["Wan-AI/Wan2.2-I2V-A14B"]),
+    ("wan-5b", &["Wan Video 2.2 TI2V-5B"], &["Wan-AI/Wan2.2-TI2V-5B"]),
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Found {
+    /// "civitai" or "huggingface".
+    pub from: &'static str,
+    pub name: String,
+    pub by: String,
+    pub page: String,
+    pub downloads: u64,
+    pub license: String,
+    pub adult: bool,
+    /// Only one that is for everybody.
+    pub picture: String,
+    pub words: String,
+    /// What can be downloaded: its name for `get`, how it is called, bytes (0 = not known yet).
+    /// and the id the LoRA has once it is here.
+    pub files: Vec<(String, String, u64, String)>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Page {
+    pub found: Vec<Found>,
+    /// To go on with; "" = that is all.
+    pub next: String,
+}
+
+/// Never shown, whatever the user turned on: made for undressing people, or about children.
+fn is_refused(text: &str) -> bool {
+    let name = text.to_lowercase().replace(['-', '_', '.'], " ");
+    ["undress", "nudify", "deepnude", "remove clothes", "clothes remov", "clothing remov", "remove clothing", "strip clothes", "underage", "loli", "shota", "jailbait"].iter().any(|w| name.contains(w))
+}
+
+/// Young people and pictures for adults do not go together.
+fn is_about_the_young(text: &str) -> bool {
+    let name = text.to_lowercase().replace(['-', '_', '.'], " ");
+    name.split(|c: char| !c.is_alphanumeric()).any(|w| ["teen", "teens", "teenage", "teenager", "child", "children", "kid", "kids", "baby", "young", "younger", "schoolgirl", "minor"].contains(&w)) || name.contains("age slider")
+}
+
+fn shelf(base: &str) -> Result<&'static (&'static str, &'static [&'static str], &'static [&'static str]), String> {
+    SHELVES.iter().find(|(id, ..)| *id == base).ok_or_else(|| "Nothing is known for this kind of model.".into())
+}
+
+/// Civitai as the user set it up.
+#[derive(Clone)]
+pub struct Site {
+    pub address: String,
+    pub key: Option<String>,
+}
+
+impl Site {
+    /// The key goes only to the address the user gave and to Civitai's own two.
+    fn takes_key(&self, address: &str) -> bool {
+        let host = |a: &str| url::Url::parse(a).ok().filter(|u| u.scheme() == "https").and_then(|u| u.host_str().map(String::from));
+        host(address).is_some_and(|h| ["civitai.com", "civitai.red"].contains(&h.as_str()) || Some(h) == host(&self.address))
+    }
+
+    /// Whether it answers, and whose key it is.
+    pub async fn check(&self, client: &Client) -> Result<String, String> {
+        ask(client, &format!("{}/models", self.address), &[("limit", "1".into())], None).await?;
+        let Some(key) = &self.key else { return Ok("It works, without a key.".into()) };
+        let me = ask(client, &format!("{}/me", self.address), &[], Some(key)).await.map_err(|_| "Civitai does not accept this key.")?;
+        Ok(format!("It works. The key is of {}.", me["username"].as_str().unwrap_or("your account")))
+    }
+}
+
+/// An address for the API: https only, and without a slash at the end. "" = Civitai's own.
+pub fn address_of(typed: &str) -> Result<String, String> {
+    let typed = typed.trim().trim_end_matches('/');
+    if typed.is_empty() {
+        return Ok(CIVITAI.into());
+    }
+    let url = url::Url::parse(typed).ok().filter(|u| u.scheme() == "https" && u.host_str().is_some() && u.username().is_empty() && u.query().is_none()).ok_or("The address begins with https://, as https://civitai.com/api/v1")?;
+    Ok(if url.path() == "/" { format!("{typed}/api/v1") } else { typed.into() })
+}
+
+async fn ask(client: &Client, address: &str, query: &[(&str, String)], key: Option<&str>) -> Result<Value, String> {
+    let site = if address.starts_with(HUGGING_FACE) { "Hugging Face" } else { "Civitai" };
+    let mut request = client.get(address);
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let answer = request.query(query).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|_| format!("{site} does not answer. Look at your internet connection."))?;
+    match answer.status().as_u16() {
+        200 => answer.json().await.map_err(|_| format!("{site} gave an answer the Hub does not understand.")),
+        404 => Err("It is not there any more.".into()),
+        429 => Err(format!("{site} wants you to wait a little.")),
+        451 => Err(format!("{site} is not available in your country.")),
+        other => Err(format!("{site} answered with an error ({other}).")),
+    }
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().trim().to_string()
+}
+
+fn words_of(version: &Value) -> String {
+    version["trainedWords"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| w.trim().trim_matches(',')).filter(|w| !w.is_empty()).take(1).collect::<String>().chars().take(300).collect()
+}
+
+/// The files of one version that ComfyUI can use. Wan 14B can have two.
+fn civitai_files(version: &Value) -> Vec<File> {
+    let all: Vec<&Value> = version["files"].as_array().into_iter().flatten()
+        .filter(|f| f["type"] == "Model" && f["virusScanResult"] != "Danger" && f["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with(".safetensors"))).collect();
+    let half = |f: &&&Value| f["name"].as_str().is_some_and(|n| { let n = n.to_lowercase(); n.contains("high") || n.contains("low") });
+    let halves: Vec<&Value> = all.iter().filter(half).copied().collect();
+    let chosen = if halves.len() == 2 { halves } else { all.iter().find(|f| f["primary"] == true).or(all.first()).copied().into_iter().collect() };
+    chosen.into_iter().filter_map(|f| Some(File {
+        folder: "loras".into(), name: safe_name(f["name"].as_str()?), url: f["downloadUrl"].as_str().filter(|u| u.starts_with("https://"))?.into(),
+        // Theirs is rounded: the true size comes with the file itself.
+        size: (f["sizeKB"].as_f64()? * 1024.0).round() as u64, sha256: f["hashes"]["SHA256"].as_str().filter(|h| h.len() == 64)?.to_lowercase(),
+    })).collect()
+}
+
+fn civitai(model: &Value, names: &[&str]) -> Option<Found> {
+    let name = text(&model["name"]);
+    let tags: Vec<&str> = model["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if model["poi"] == true || model["minor"] == true || is_refused(&name) || tags.iter().any(|t| is_refused(t)) {
+        return None;
+    }
+    let versions: Vec<&Value> = model["modelVersions"].as_array()?.iter().filter(|v| names.contains(&v["baseModel"].as_str().unwrap_or_default())).collect();
+    let files: Vec<_> = versions.iter().filter_map(|v| {
+        let files = civitai_files(v);
+        (!files.is_empty()).then(|| (v["id"].to_string(), text(&v["name"]), files.iter().map(|f| f.size).sum(), id_of(&files[0].name)))
+    }).take(8).collect();
+    let first = versions.first()?;
+    let picture = first["images"].as_array().into_iter().flatten()
+        .find(|i| i["type"] == "image" && i["nsfwLevel"].as_u64().is_some_and(|l| (1..=FOR_ALL).contains(&l)) && i["minor"] != true && i["poi"] != true)
+        .and_then(|i| i["url"].as_str()).filter(|u| u.starts_with("https://image.civitai.com/")).map(|u| u.replace("/original=true/", "/width=320/")).unwrap_or_default();
+    let trade = &model["allowCommercialUse"];
+    let sells = trade.as_str().is_some_and(|t| t.contains("Image") || t.contains("Sell")) || trade.as_array().is_some_and(|l| l.iter().any(|t| t == "Image" || t == "Sell"));
+    // Their own "not for adults" lets such ones through, so the level counts.
+    let adult = model["nsfw"] == true || model["nsfwLevel"].as_u64().is_none_or(|l| l == 0 || l > FOR_ALL) || is_adult(&name) || tags.iter().any(|t| is_adult(t));
+    let young = is_about_the_young(&name) || tags.iter().any(|t| is_about_the_young(t));
+    (!files.is_empty() && !(adult && young)).then(|| Found {
+        from: "civitai", by: text(&model["creator"]["username"]), page: format!("https://civitai.com/models/{}", model["id"]), downloads: model["stats"]["downloadCount"].as_u64().unwrap_or(0),
+        license: if sells { "Its pictures may be sold" } else { "Not for selling its pictures" }.into(),
+        adult, picture, words: words_of(first), files, name,
+    })
+}
+
+fn hugging_face(model: &Value) -> Option<Found> {
+    let id = text(&model["id"]);
+    let tags: Vec<&str> = model["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if is_refused(&id) || tags.iter().any(|t| is_refused(t)) || !tags.contains(&"lora") || model["gated"] == true || model["gated"].is_string() {
+        return None;
+    }
+    let files: Vec<_> = model["siblings"].as_array().into_iter().flatten().filter_map(|f| f["rfilename"].as_str()).filter(|f| f.ends_with(".safetensors") && !f.contains('/') && !is_refused(f))
+        .map(|f| (format!("{id}/{f}"), f.trim_end_matches(".safetensors").to_string(), 0, id_of(&hugging_name(&id, f)))).take(12).collect();
+    let (by, name) = id.split_once('/')?;
+    let adult = tags.contains(&"not-for-all-audiences") || is_adult(&id) || files.iter().any(|f: &(String, String, u64, String)| is_adult(&f.1)) || tags.iter().any(|t| is_adult(t));
+    (!files.is_empty() && !(adult && is_about_the_young(&id))).then(|| Found {
+        from: "huggingface", name: name.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: model["downloads"].as_u64().unwrap_or(0),
+        license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
+        adult, picture: String::new(), words: text(&model["cardData"]["instance_prompt"]).chars().take(300).collect(), files,
+    })
+}
+
+/// What there is for one family of models.
+pub async fn search(client: &Client, site: &Site, from: &str, base: &str, words: &str, newest: bool, next: &str, adults: bool) -> Result<Page, String> {
+    let (_, civitai_names, repos) = shelf(base)?;
+    let words = words.trim();
+    if is_refused(words) {
+        return Ok(Page::default());
+    }
+    let mut page = Page::default();
+    if from == "huggingface" {
+        let looks = repos.iter().map(|repo| {
+            let mut query = vec![("filter", format!("base_model:adapter:{repo}")), ("sort", if newest { "createdAt" } else { "downloads" }.to_string()), ("limit", "60".into()), ("full", "true".into()), ("cardData", "true".into())];
+            if !words.is_empty() {
+                query.push(("search", words.into()));
+            }
+            async move { ask(client, &format!("{HUGGING_FACE}/api/models"), &query, None).await }
+        });
+        for answer in futures_util::future::join_all(looks).await {
+            for found in answer?.as_array().into_iter().flatten().filter_map(hugging_face).filter(|f| adults || !f.adult) {
+                if !page.found.iter().any(|f| f.page == found.page) {
+                    page.found.push(found);
+                }
+            }
+        }
+        if !newest {
+            page.found.sort_by_key(|f| std::cmp::Reverse(f.downloads));
+        }
+        return Ok(page);
+    }
+    page.next = next.into();
+    for _ in 0..LOOKS {
+        let mut query = vec![("types", "LORA".to_string()), ("limit", "60".into()), ("nsfw", adults.to_string()), ("sort", if newest { "Newest" } else { "Most Downloaded" }.into())];
+        query.extend(civitai_names.iter().map(|n| ("baseModels", n.to_string())));
+        if !words.is_empty() {
+            query.push(("query", words.into()));
+        }
+        if !page.next.is_empty() {
+            query.push(("cursor", page.next.clone()));
+        }
+        let answer = ask(client, &format!("{}/models", site.address), &query, None).await?;
+        page.found.extend(answer["items"].as_array().into_iter().flatten().filter_map(|m| civitai(m, civitai_names)).filter(|f| adults || !f.adult));
+        page.next = answer["metadata"]["nextCursor"].as_str().map(String::from).or_else(|| answer["metadata"]["nextCursor"].as_u64().map(|n| n.to_string())).unwrap_or_default();
+        if page.next.is_empty() || page.found.len() >= PAGE {
+            break;
+        }
+    }
+    Ok(page)
+}
+
+/// A name for a file on this disk, whatever the site says.
+fn safe_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let stem = name.get(..name.len().saturating_sub(".safetensors".len())).unwrap_or("lora");
+    let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).take(120).collect();
+    format!("{}.safetensors", stem.trim_matches(['.', '_']).trim_start_matches('-'))
+}
+
+/// "pytorch_lora_weights" says nothing: such a file is called as its page.
+fn hugging_name(repo: &str, file: &str) -> String {
+    let own = repo.rsplit('/').next().unwrap_or(repo);
+    match file {
+        _ if file.starts_with("pytorch_lora_weights.") => safe_name(&file.replacen("pytorch_lora_weights", own, 1)),
+        "lora.safetensors" | "adapter_model.safetensors" | "model.safetensors" => safe_name(&format!("{own}.safetensors")),
+        _ => safe_name(file),
+    }
+}
+
+pub struct Chosen {
+    pub pack: Pack,
+    pub words: String,
+    pub adult: bool,
+}
+
+/// One that was chosen, asked for again: the page is not believed.
+pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &str, adults: bool) -> Result<Chosen, String> {
+    let (_, civitai_names, _) = shelf(base)?;
+    let (found, mut files) = if from == "huggingface" {
+        let (repo, file) = id.rsplit_once('/').filter(|(repo, _)| repo.split('/').count() == 2 && repo.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !repo.contains("..")).ok_or("Unknown LoRA")?;
+        let model = ask(client, &format!("{HUGGING_FACE}/api/models/{repo}"), &[("blobs", "true".into())], None).await?;
+        let found = hugging_face(&model).ok_or("This one cannot be downloaded here.")?;
+        let one = model["siblings"].as_array().into_iter().flatten().find(|f| f["rfilename"] == file).ok_or("This file is not there any more.")?;
+        let whole = File {
+            folder: "loras".into(), name: hugging_name(repo, file), url: format!("{HUGGING_FACE}/{repo}/resolve/{}/{}", text(&model["sha"]), file.replace(' ', "%20").replace('#', "%23")),
+            size: one["lfs"]["size"].as_u64().ok_or("This file cannot be checked, so it is not downloaded.")?, sha256: text(&one["lfs"]["sha256"]),
+        };
+        (found, vec![whole])
+    } else {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err("Unknown LoRA".into());
+        }
+        let version = ask(client, &format!("{}/model-versions/{id}", site.address), &[], None).await?;
+        let model = ask(client, &format!("{}/models/{}", site.address, version["modelId"]), &[], None).await?;
+        let found = civitai(&model, civitai_names).ok_or("This one cannot be downloaded here.")?;
+        (found, civitai_files(&version))
+    };
+    if found.adult && !adults {
+        return Err("This LoRA is for adults. Turn them on under LoRAs first.".into());
+    }
+    if files.is_empty() || files.iter().any(|f| f.sha256.len() != 64 || f.size > BIGGEST) {
+        return Err("This file cannot be checked, so it is not downloaded.".into());
+    }
+    if from != "huggingface" {
+        for file in &mut files {
+            (file.url, file.size) = place_of(client, site, &file.url).await?;
+        }
+    }
+    let key = format!("lora-{}", files[0].name.trim_end_matches(".safetensors"));
+    let pack = Pack { id: key, name: found.name, good_for: String::new(), changes: false, video: false, license: found.license, page: found.page, files };
+    Ok(Chosen { pack, words: found.words, adult: found.adult })
+}
+
+/// Where Civitai keeps the file, and its true size. The key goes only to Civitai itself, not to that place.
+async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String, u64), String> {
+    let still = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("OmniAiHub").timeout(std::time::Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
+    let mut request = still.get(address);
+    let key = site.key.as_deref().filter(|_| site.takes_key(address));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let answer = request.send().await.map_err(|_| "Civitai does not answer. Look at your internet connection.")?;
+    let place = answer.headers().get("location").and_then(|l| l.to_str().ok()).filter(|l| l.starts_with("https://")).map(String::from);
+    let place = match (answer.status().as_u16(), place) {
+        (300..=399, Some(place)) if !place.contains("/login") => place,
+        (401, _) | (300..=399, _) if key.is_none() => return Err(NEEDS_KEY.into()),
+        (401, _) => return Err("Civitai does not accept your key. Make a new one there and paste it again.".into()),
+        (403, _) => return Err("Its maker does not let everybody download it, or wants to be paid for it. See its page.".into()),
+        (other, _) => return Err(format!("Civitai did not give the file ({other}).")),
+    };
+    // One byte is asked for, to hear how many there are.
+    let whole = client.get(&place).header("range", "bytes=0-0").send().await.ok()
+        .and_then(|a| a.headers().get("content-range")?.to_str().ok()?.rsplit('/').next()?.parse().ok()).ok_or("Civitai did not say how big the file is.")?;
+    if whole > BIGGEST {
+        return Err("This file is too big for a LoRA.".into());
+    }
+    Ok((place, whole))
+}
+
+/// The window asks for the key when it hears this.
+pub const NEEDS_KEY: &str = "Its maker wants you to be signed in on Civitai: it needs your free Civitai key.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn model(name: &str, level: u64) -> Value {
+        json!({"id": 7, "name": name, "nsfw": false, "nsfwLevel": level, "poi": false, "minor": false, "tags": ["style"], "creator": {"username": "ann"}, "stats": {"downloadCount": 5}, "allowCommercialUse": "{Image,RentCivit}",
+            "modelVersions": [{"id": 1, "name": "v2", "baseModel": "Other"}, {"id": 2, "name": "v1", "baseModel": "SDXL 1.0", "trainedWords": ["ink style,"],
+                "images": [{"type": "image", "nsfwLevel": 8, "url": "https://image.civitai.com/a/original=true/1.jpeg"}, {"type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/b/original=true/2.jpeg"}],
+                "files": [{"type": "Model", "primary": true, "name": "My ink (v1).safetensors", "sizeKB": 2.0, "hashes": {"SHA256": "A".repeat(64)}, "downloadUrl": "https://civitai.com/api/download/models/2"}, {"type": "Training Data", "name": "x.zip"}]}]})
+    }
+
+    #[test]
+    fn what_civitai_calls_safe_is_looked_at_again() {
+        let of = |m: &Value| civitai(m, &["SDXL 1.0"]);
+        let good = of(&model("Ink", 1)).unwrap();
+        assert_eq!((good.adult, good.picture.as_str(), good.words.as_str(), good.files.clone()), (false, "https://image.civitai.com/b/width=320/2.jpeg", "ink style", vec![("2".to_string(), "v1".to_string(), 2048, "My_ink__v1".to_string())]));
+        assert!(of(&model("Ink", 29)).unwrap().adult && of(&model("NSFW MASTER", 1)).unwrap().adult && of(&model("Ink", 0)).unwrap().adult);
+        assert!(of(&model("Undress Helper", 29)).is_none() && of(&model("Age Slider", 29)).is_none(), "not even for adults");
+        assert!(of(&model("Age Slider", 1)).is_some());
+        for bad in ["poi", "minor"] {
+            let mut m = model("Somebody", 1);
+            m[bad] = true.into();
+            assert!(of(&m).is_none(), "{bad}");
+        }
+        assert!(civitai(&model("Ink", 1), &["Anima"]).is_none(), "for another model");
+        assert_eq!(civitai_files(&model("Ink", 1)["modelVersions"][1])[0].name, "My_ink__v1.safetensors");
+        assert_eq!([safe_name("../../x.safetensors"), safe_name("a b.safetensors")], ["x.safetensors", "a_b.safetensors"]);
+    }
+
+    #[test]
+    fn hugging_face_marks_those_for_adults() {
+        let repo = |id: &str, tag: &str| json!({"id": id, "downloads": 3, "tags": ["lora", "license:mit", tag], "siblings": [{"rfilename": "a.safetensors"}, {"rfilename": "old/b.safetensors"}, {"rfilename": "README.md"}]});
+        let good = hugging_face(&repo("ann/pixel-art", "x")).unwrap();
+        assert_eq!((good.name.as_str(), good.license.as_str(), good.adult, good.files.len()), ("pixel art", "mit", false, 1));
+        assert!(hugging_face(&repo("ann/pixel-art", "not-for-all-audiences")).unwrap().adult && hugging_face(&repo("ann/a-nsfw-lora", "x")).unwrap().adult);
+        assert!(hugging_face(&repo("ann/nudify", "x")).is_none());
+        assert_eq!([hugging_name("a/pixel", "pytorch_lora_weights.comfyui.safetensors"), hugging_name("a/pixel", "lora.safetensors"), hugging_name("a/pixel", "v1.safetensors")], ["pixel.comfyui.safetensors", "pixel.safetensors", "v1.safetensors"]);
+    }
+
+    #[test]
+    fn the_key_goes_only_where_the_user_said() {
+        assert_eq!([address_of("").unwrap(), address_of("https://civitai.red/").unwrap(), address_of(" https://a.example/api/v1/ ").unwrap()], [CIVITAI, "https://civitai.red/api/v1", "https://a.example/api/v1"]);
+        assert!(address_of("http://civitai.com").is_err() && address_of("civitai").is_err());
+        let site = Site { address: "https://a.example/api/v1".into(), key: Some("k".into()) };
+        assert!(site.takes_key("https://civitai.com/api/download/models/1") && site.takes_key("https://a.example/x"));
+        assert!(!site.takes_key("https://civitai.com.evil.example/x") && !site.takes_key("http://civitai.com/x"));
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real sites"]
+    async fn the_real_sites_answer() {
+        let client = crate::engine::client();
+        let site = Site { address: CIVITAI.into(), key: None };
+        println!("{:?}", site.check(&client).await);
+        println!("{:?}", Site { key: Some("wrong".into()), ..site.clone() }.check(&client).await);
+        for (base, ..) in SHELVES {
+            for from in ["civitai", "huggingface"] {
+                let page = search(&client, &site, from, base, "", false, "", false).await.unwrap();
+                println!("{base} {from} {} {:?}", page.found.len(), page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
+            }
+        }
+        let page = search(&client, &site, "civitai", "sdxl", "watercolor", false, "", false).await.unwrap();
+        println!("watercolor {:?}", page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
+        for f in page.found.iter().take(3) {
+            println!("{:?}", choose(&client, &site, "civitai", "sdxl", &f.files[0].0, false).await.map(|c| (c.pack.files[0].name.clone(), c.pack.files[0].size)));
+        }
+        let one = choose(&client, &site, "huggingface", "sdxl", "nerijs/pixel-art-xl/pixel-art-xl.safetensors", false).await.unwrap();
+        println!("{:?}", one.pack.files);
+        let small = choose(&client, &site, "civitai", "sdxl", &page.found.iter().find(|f| f.files[0].2 < 20_000_000).unwrap().files[0].0, false).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("hub-lora-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = crate::comfy_get::Downloads::default().get(&small.pack, None, &dir).await;
+        let there = std::fs::metadata(dir.join("loras").join(&small.pack.files[0].name)).map(|m| m.len());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("downloaded {got:?} {there:?}");
+        assert_eq!((got, there.ok()), (Ok(()), Some(small.pack.files[0].size)));
+    }
+}

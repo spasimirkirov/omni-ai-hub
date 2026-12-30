@@ -15,7 +15,7 @@ export const COMFY_STEPS: [string, string][] = [
   ['copies', 'Looking for your ComfyUI'], ['running', 'Asking whether it runs'], ['models', 'Reading its model files'],
   ['workflows', 'Reading its workflows'], ['sets', 'Comparing with what can be downloaded'],
 ];
-export type ComfyTab = 'setup' | 'models' | 'get' | 'loras' | 'image' | 'video' | 'saved';
+export type ComfyTab = 'setup' | 'models' | 'get' | 'loras' | 'getloras' | 'image' | 'video' | 'saved';
 type Side = 'portable' | 'installed';
 const sideOf = (kind: string): Side => (kind === 'portable' ? 'portable' : 'installed');
 
@@ -56,7 +56,7 @@ export function comfyTabs(view: ComfyView, on: number) {
   const flows = (kind: string) => view.workflows.filter((w) => (w.kind === 'video') === (kind === 'video')).length;
   return [
     { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
-    { id: 'loras' as const, title: 'LoRAs', icon: Blend },
+    { id: 'loras' as const, title: 'LoRAs', icon: Blend }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
     { id: 'image' as const, title: 'Image workflows', icon: Image, count: flows('image') }, { id: 'video' as const, title: 'Video workflows', icon: Video, count: flows('video') },
     { id: 'saved' as const, title: 'UI workflows', icon: PanelsTopLeft, count: view.saved.length },
   ];

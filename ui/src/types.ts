@@ -96,6 +96,12 @@ export interface ComfyView {
   jobs: Job[];
 }
 export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; adult: boolean; helper: boolean }
+export interface CivitaiView { address: string; own_address: string; key_hint: string }
+export interface FoundLora {
+  from: 'civitai' | 'huggingface'; name: string; by: string; page: string; downloads: number; license: string; adult: boolean; picture: string; words: string;
+  /** For the download, its name, bytes (0 = not known), its id once it is here. */
+  files: [string, string, number, string][];
+}
 export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; hidden: number; folder: string; models: [string, string][] }
 export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }
 export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; has_key: boolean; base_url: string }

@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BasaltHere,
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, ComfyView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
@@ -54,6 +54,10 @@ export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('c
 export const lorasView = () => invoke<LorasView>('loras_view');
 export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base: string; adult: boolean }) => invoke<void>('lora_set', { id, chosen });
 export const lorasAdults = (on: boolean) => invoke<void>('loras_adults', { on });
+export const civitaiView = () => invoke<CivitaiView>('civitai_view');
+export const civitaiSave = (address: string, key: string, remove = false) => invoke<string>('civitai_save', { address, key, remove });
+export const loraSearch = (from: string, base: string, words: string, newest: boolean, next: string) => invoke<{ found: FoundLora[]; next: string }>('lora_search', { from, base, words, newest, next });
+export const loraGet = (from: string, base: string, id: string) => invoke<string>('lora_get', { from, base, id });
 export const lorasFolder = () => invoke<void>('loras_folder');
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */

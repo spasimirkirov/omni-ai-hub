@@ -71,7 +71,7 @@ leaves it running in the tray.
 - **Your own voice:** record some seconds, and MOSS speaks 20 languages with it. [How it works](docs/voice.md#a-voice-of-your-own)
 - **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the
   Playground; programs ask with [`POST /v1/hub/compact`](docs/connect.md#make-a-long-conversation-shorter).
-- **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs: [how it works](docs/comfyui.md).
+- **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs and a search for new ones in Civitai and Hugging Face: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
 - **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
