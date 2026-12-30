@@ -12,10 +12,10 @@ test('times are read as people say them', () => {
   assert.deepEqual([900, 38_000, 125_000, 5_400_000].map(about), ['a few seconds', 'about 40 s', 'about 2 min', 'about 1.5 h']);
 });
 
-test('a session is named by its start', () => assert.equal(moment(new Date(2026, 0, 2, 3, 4, 5)), '2026-01-02_03-04-05'));
+test('a session is named by its start', () => assert.equal(moment(new Date(2026, 0, 2, 3, 4, 5)), '260102030405'));
 test('a chat and a session begun in one second do not share their files', () => {
   const now = new Date(2030, 0, 2, 3, 4, 5, 600).getTime();
-  assert.deepEqual([begun(now), begun(now), begun(now + 5000)], ['2030-01-02_03-04-05', '2030-01-02_03-04-06', '2030-01-02_03-04-10']);
+  assert.deepEqual([begun(now), begun(now), begun(now + 5000)], ['300102030405', '300102030406', '300102030410']);
 });
 
 test('seeing and thinking come and go with chat', () => {

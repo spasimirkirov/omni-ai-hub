@@ -6,7 +6,8 @@ import { Button, Confirm, cx, Field, Input, Modal } from './ui.tsx';
 /** One without a name is called by its start. */
 export function titleOf({ id, name }: Pick<ChatEntry, 'id' | 'name'>): string {
   if (name) return name;
-  const [day, time] = id.split('_');
+  // 261230140512, or 2026-12-30_14-05-12 as it was before.
+  const [day, time] = /^\d{12}$/.test(id) ? [`20${id.slice(0, 2)}-${id.slice(2, 4)}-${id.slice(4, 6)}`, `${id.slice(6, 8)}-${id.slice(8, 10)}`] : id.split('_');
   const at = new Date(`${day}T${time?.replaceAll('-', ':')}`);
   return Number.isNaN(at.getTime()) ? 'New' : at.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }

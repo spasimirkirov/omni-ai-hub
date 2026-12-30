@@ -11,8 +11,11 @@ fn folder(dir: &Path, kind: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// "2026-12-30_14-05-12": from our own page, but it becomes a path, so it is checked.
+/// "261230140512", or "2026-12-30_14-05-12" as it was before: from our own page, but it becomes a path, so it is checked.
 pub fn is_moment(text: &str) -> bool {
+    if text.len() == 12 {
+        return text.bytes().all(|c| c.is_ascii_digit());
+    }
     text.len() == 19 && text.bytes().zip(b"0000-00-00_00-00-00").all(|(c, like)| if *like == b'0' { c.is_ascii_digit() } else { c == *like })
 }
 
@@ -125,7 +128,9 @@ mod tests {
         assert_eq!(read(&dir, first.to_str().unwrap()).unwrap(), b"\x89PNG");
         std::fs::write(dir.join("secret.txt"), "x").unwrap();
         assert!(read(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err());
-        for wrong in ["..", "2026-12-30_14-05-1/", ""] {
+        assert!(keep(&dir, "images", "261230140512", b"\x89PNG").unwrap().starts_with(dir.join("generated/images/261230140512")));
+        std::fs::remove_dir_all(dir.join("generated/images/261230140512")).unwrap();
+        for wrong in ["..", "2026-12-30_14-05-1/", "26123014051/", "2612301405", ""] {
             assert!(keep(&dir, "images", wrong, b"x").is_err());
         }
         assert!(keep(&dir, "../x", moment, b"x").is_err());
