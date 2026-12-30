@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "plugin_name": "LM API Manager",
   "plugin_type": "llm_plugin",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "executable": "OmniAiHub.exe",
   "transport": {
     "kind": "http",

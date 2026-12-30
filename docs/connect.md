@@ -91,7 +91,7 @@ your program may use:
 
 ```json
 {
-  "object": "hub", "version": "0.9.1",
+  "object": "hub", "version": "0.9.2",
   "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null }],
   "tools": [
     { "id": "web-search", "name": "Web search", "installed": true, "given": true, "status": "ready", "usable": true, "problem": "",
