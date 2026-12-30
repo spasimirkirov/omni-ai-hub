@@ -23,7 +23,9 @@ import soundfile
 
 engine, device, folder = sys.argv[1:4]
 WANTED = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "gpu": "WebGpuExecutionProvider"}[device]
-PROVIDERS = [WANTED] if device == "cpu" else [WANTED, "CPUExecutionProvider"]
+# Sound has one dimension. Without this cuDNN is some thirty times slower with Supertonic than it can be.
+SETTINGS = {"cudnn_conv1d_pad_to_nc1d": "1"} if device == "cuda" else {}
+PROVIDERS = [WANTED] if device == "cpu" else [(WANTED, SETTINGS), "CPUExecutionProvider"]
 if device == "cuda":
     onnxruntime.preload_dlls()
 options = onnxruntime.SessionOptions()

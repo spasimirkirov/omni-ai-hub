@@ -340,7 +340,10 @@ function Decision() {
 function Generate() {
   const [prompt, setPrompt] = useState('');
   return <Single kind="chat" path="/generate" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
-    fields={() => <TextArea label="Prompt" placeholder="One text in, one text out" value={prompt} onChange={setPrompt} />}
+    fields={() => <>
+      <p className="text-[13px] text-muted">One text in, one text out: it remembers nothing and uses no tools. Programs do small jobs this way, such as a translation or a title. To talk with a model, use Chat.</p>
+      <TextArea label="Prompt" placeholder="Translate to German: good morning" value={prompt} onChange={setPrompt} />
+    </>}
     show={(a) => <Words text={parsed<{ text: string }>(a).text} />} />;
 }
 

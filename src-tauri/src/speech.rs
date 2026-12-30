@@ -83,7 +83,7 @@ pub fn devices(nvidia: bool) -> Vec<Device> {
     let mut list = vec![Device { id: "cpu", name: "Processor", note: "Works everywhere and leaves the graphics card to other models. Fast enough for all but Whisper, which needs some seconds." }];
     if cfg!(all(target_arch = "x86_64", any(windows, target_os = "linux"))) {
         if nvidia {
-            list.push(Device { id: "cuda", name: "NVIDIA (CUDA)", note: "The fastest for Kokoro and for hearing. Downloads about 0.8 GB more, and takes memory of the graphics card." });
+            list.push(Device { id: "cuda", name: "NVIDIA (CUDA)", note: "The fastest for Kokoro, Supertonic and for hearing. Downloads about 0.8 GB more, and takes memory of the graphics card." });
         }
         let note = if cfg!(windows) { "AMD, Intel or NVIDIA, through Direct3D 12." } else { "AMD, Intel or NVIDIA, through Vulkan." };
         list.push(Device { id: "gpu", name: "Any graphics card", note });

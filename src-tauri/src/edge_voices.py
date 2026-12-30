@@ -27,7 +27,9 @@ async def answer(ask):
     if ask.get("voices"):
         return {"voices": await edge_tts.list_voices()}
     audio = bytearray()
-    async with contextlib.aclosing(edge_tts.Communicate(ask["text"], ask["voice"], rate=ask["rate"]).stream()) as parts:
+    # Microsoft now and then closes the connection before any sound. The next try mostly works.
+    speech = edge_tts.Communicate(ask["text"], ask["voice"], rate=ask["rate"], max_retries=4, retry_delay=0.5)
+    async with contextlib.aclosing(speech.stream()) as parts:
         async for part in parts:
             if part["type"] == "audio":
                 audio.extend(part["data"])
@@ -44,6 +46,8 @@ async def main():
     while line := await hear():
         try:
             said = await answer(json.loads(line))
+        except edge_tts.exceptions.ConnectionClosedBeforeAudio:
+            said = {"error": "Microsoft closed the connection 5 times before any sound came. Try again in a minute, or choose another voice."}
         except Exception as error:
             said = {"error": f"{type(error).__name__}: {error}"}
         say(said)
