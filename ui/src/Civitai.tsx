@@ -39,7 +39,7 @@ export function CivitaiCard({ onSaved }: { onSaved?: () => void }) {
   return (
     <Card title="Civitai">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="mb-4 max-w-[100ch] text-muted">The biggest place for LoRAs. Looking around needs no key, but about half of the makers let only signed in people download. The Hub may then only look at models and download them. You find the LoRAs under ComfyUI › Get LoRAs.</p>
+      <p className="mb-4 max-w-[100ch] text-muted">The biggest place for LoRAs. Looking around needs no key, but about half of the makers let only signed in people download. The Hub may then only look at models and download them; tick <b>Stay connected</b> there, or it lasts an hour. You find the LoRAs under ComfyUI › Get LoRAs.</p>
       <div className="mb-5 flex items-center gap-2">
         {view && view.who !== null ? <><span className="font-semibold text-good">✓ Signed in{view.who && ` as ${view.who}`}</span><Button look="quiet" onClick={() => void api.civitaiSignOut().then(look)}>Sign out</Button></>
           : <><Button look="main" busy={waiting} onClick={() => void signIn()}>{waiting ? 'Waiting for your browser…' : 'Sign in with Civitai'}</Button>{waiting && <Button look="quiet" onClick={() => void api.cancelSignIn()}>Cancel</Button>}</>}

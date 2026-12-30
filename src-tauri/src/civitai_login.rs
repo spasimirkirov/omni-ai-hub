@@ -19,8 +19,9 @@ const CLIENT: &str = "98ca1b67-c9d6-4c51-983d-3e4991828165";
 const SITE: &str = "https://auth.civitai.com/api/auth/oauth";
 /// Civitai comes back only to addresses it was told before, to the letter.
 const PORTS: [u16; 3] = [17665, 27665, 37665];
-/// "ModelsRead": to look at models and download them, nothing else.
-const SCOPE: &str = "4";
+/// 4 is "ModelsRead": to look at models and download them, nothing else. Without "offline_access" the
+/// sign-in ends after an hour.
+const SCOPE: &str = "offline_access 4";
 const KEY: &str = "site/civitai-login";
 /// Renewed a little before it ends.
 const EARLY: i64 = 120;
@@ -29,7 +30,9 @@ pub const AGAIN: &str = "Your sign-in to Civitai has ended. Sign in again under 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Tokens {
     access: String,
-    refresh: String,
+    /// None: the user did not let the Hub stay connected, so the sign-in ends with this token.
+    #[serde(default)]
+    refresh: Option<String>,
     /// In seconds since 1970.
     until: i64,
     #[serde(default)]
@@ -70,17 +73,32 @@ pub fn forget(vault: &dyn Vault) {
 
 fn tokens_from(answer: &Value, name: String) -> Option<Tokens> {
     let text = |n: &str| answer[n].as_str().filter(|t| !t.is_empty()).map(String::from);
-    Some(Tokens { access: text("access_token")?, refresh: text("refresh_token")?, until: now() + answer["expires_in"].as_i64().unwrap_or(3600), name })
+    Some(Tokens { access: text("access_token")?, refresh: text("refresh_token"), until: now() + answer["expires_in"].as_i64().unwrap_or(3600), name })
 }
 
-/// Err(true): it was refused for good; Err(false): try later.
-async fn ask(client: &Client, site: &str, form: &[(&str, &str)]) -> Result<Value, bool> {
+struct No {
+    /// Refused for good; else try later.
+    refused: bool,
+    /// The reason in the words of Civitai; never a token.
+    said: String,
+}
+
+impl From<reqwest::Error> for No {
+    fn from(_: reqwest::Error) -> No {
+        No { refused: false, said: "no answer".into() }
+    }
+}
+
+async fn ask(client: &Client, site: &str, form: &[(&str, &str)]) -> Result<Value, No> {
     let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
-    let answer = client.post(format!("{site}/token")).header("content-type", "application/x-www-form-urlencoded").body(body).timeout(Duration::from_secs(30)).send().await.map_err(|_| false)?;
-    let good = answer.status().is_success();
-    let refused = matches!(answer.status().as_u16(), 400 | 401);
-    let said: Value = answer.json().await.map_err(|_| false)?;
-    if good { Ok(said) } else { Err(refused) }
+    let answer = client.post(format!("{site}/token")).header("content-type", "application/x-www-form-urlencoded").body(body).timeout(Duration::from_secs(30)).send().await?;
+    let status = answer.status();
+    let said: Value = answer.json().await.unwrap_or_default();
+    if status.is_success() {
+        return Ok(said);
+    }
+    let why = said["error_description"].as_str().or(said["error"].as_str()).unwrap_or("no reason given");
+    Err(No { refused: matches!(status.as_u16(), 400 | 401), said: format!("{}: {}", status.as_u16(), why.chars().take(200).collect::<String>()) })
 }
 
 impl Login {
@@ -105,9 +123,12 @@ impl Login {
         if said("state") != self.state {
             return Err("What came back does not belong to this sign-in. Try again.".into());
         }
+        if said("code").is_empty() {
+            return Err(format!("Civitai did not let the Hub in ({}).", if said("error").is_empty() { "no reason given".into() } else { said("error") }));
+        }
         let form = [("grant_type", "authorization_code"), ("code", &said("code")), ("code_verifier", &self.verifier), ("client_id", CLIENT), ("redirect_uri", &self.back.address)];
-        let answer = ask(client, site, &form).await.map_err(|_| "Civitai did not finish the sign-in. Try again, or use a key.")?;
-        let mut tokens = tokens_from(&answer, String::new()).ok_or("Civitai did not finish the sign-in. Try again, or use a key.")?;
+        let answer = ask(client, site, &form).await.map_err(|no| format!("Civitai did not finish the sign-in ({}). Try again, or use a key.", no.said))?;
+        let mut tokens = tokens_from(&answer, String::new()).ok_or("Civitai finished the sign-in but gave no token. Try again, or use a key.")?;
         // Only to show who it is: without it the sign-in is good too.
         if let Ok(answer) = client.get(format!("{site}/userinfo")).bearer_auth(&tokens.access).timeout(Duration::from_secs(15)).send().await {
             let me: Value = answer.json().await.unwrap_or_default();
@@ -130,17 +151,24 @@ async fn token_at(client: &Client, vault: &dyn Vault, site: &str) -> Result<Opti
     if old.until - EARLY > now() {
         return Ok(Some(old.access));
     }
-    match ask(client, site, &[("grant_type", "refresh_token"), ("refresh_token", &old.refresh), ("client_id", CLIENT)]).await {
+    let Some(refresh) = &old.refresh else {
+        if old.until > now() {
+            return Ok(Some(old.access));
+        }
+        forget(vault);
+        return Err(AGAIN.into());
+    };
+    match ask(client, site, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", CLIENT)]).await {
         Ok(answer) => {
             let new = tokens_from(&answer, old.name).ok_or("Civitai gave an answer the Hub does not understand.")?;
             keep(vault, &new)?;
             Ok(Some(new.access))
         }
-        Err(true) => {
+        Err(No { refused: true, .. }) => {
             forget(vault);
             Err(AGAIN.into())
         }
-        Err(false) => Err("Civitai does not answer. Look at your internet connection.".into()),
+        Err(_) => Err("Civitai does not answer. Look at your internet connection.".into()),
     }
 }
 
@@ -174,7 +202,7 @@ mod tests {
         let ((site, seen), vault, client) = (civitai(200).await, MemoryVault::with(&[]), Client::new());
         let login = Login::begin().await.unwrap();
         let asked: HashMap<String, String> = url::Url::parse(&login.url).unwrap().query_pairs().into_owned().collect();
-        assert_eq!((asked["scope"].as_str(), asked["code_challenge_method"].as_str()), ("4", "S256"));
+        assert_eq!((asked["scope"].as_str(), asked["code_challenge_method"].as_str()), ("offline_access 4", "S256"));
         assert!(PORTS.iter().any(|p| asked["redirect_uri"] == format!("http://localhost:{p}/civitai")));
         let browser = client.get(format!("{}?code=once&state={}", asked["redirect_uri"].replace("localhost", "127.0.0.1"), asked["state"])).send();
         let (done, _) = tokio::join!(login.finish_at(&client, &vault, Duration::from_secs(5), &site), browser);
@@ -186,12 +214,23 @@ mod tests {
         // Two at once renew it one time.
         let (one, two) = tokio::join!(token_at(&client, &vault, &site), token_at(&client, &vault, &site));
         assert_eq!((one.unwrap().as_deref(), two.unwrap().as_deref()), (Some("a2"), Some("a2")));
-        assert_eq!((seen.lock().unwrap().len(), read(&vault).unwrap().refresh.as_str(), who(&vault).as_deref()), (2, "r2", Some("ann")));
+        assert_eq!((seen.lock().unwrap().len(), read(&vault).unwrap().refresh.as_deref(), who(&vault).as_deref()), (2, Some("r2"), Some("ann")));
+    }
+
+    #[tokio::test]
+    async fn without_leave_to_stay_it_is_good_until_it_ends() {
+        let mut tokens = tokens_from(&json!({"access_token": "a", "expires_in": 60}), String::new()).unwrap();
+        let (vault, client) = (MemoryVault::with(&[]), Client::new());
+        keep(&vault, &tokens).unwrap();
+        assert_eq!(token(&client, &vault).await.unwrap().as_deref(), Some("a"));
+        tokens.until = now() - 1;
+        keep(&vault, &tokens).unwrap();
+        assert_eq!((token(&client, &vault).await, who(&vault)), (Err(AGAIN.into()), None));
     }
 
     #[tokio::test]
     async fn only_a_refusal_ends_the_sign_in() {
-        let old = Tokens { access: "a".into(), refresh: "r".into(), until: 0, name: String::new() };
+        let old = Tokens { access: "a".into(), refresh: Some("r".into()), until: 0, name: String::new() };
         for (status, stays) in [(503, true), (400, false)] {
             let ((site, _), vault) = (civitai(status).await, MemoryVault::with(&[]));
             keep(&vault, &old).unwrap();
