@@ -20,7 +20,7 @@ export default function Update() {
   };
   return (
     <>
-      <Button look="main" className="mb-3 w-full" onClick={() => setOpen(true)}>Update to {update.version}</Button>
+      <Button look="main" className="mb-3 w-full flex-col !gap-0" onClick={() => setOpen(true)}><span>New version available</span><span className="text-[12px] font-normal">{update.version} · Update now</span></Button>
       {open && (
         <Modal title={`Omni AI Hub ${update.version} is ready`} onClose={() => { if (!progress) setOpen(false); }}>
           <p className="mb-2">You have {all.version}. <Link url={update.page}>What is new</Link></p>
