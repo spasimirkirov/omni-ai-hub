@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::catalog;
 use crate::config::Price;
-use crate::doings::Step;
+use crate::doings::{Here, Step};
 use crate::info;
 use crate::routing::Target;
 use crate::server::{AppState, Caller};
@@ -35,13 +35,28 @@ impl Call {
         Call { state: state.clone(), started: Instant::now(), row, tokens: Tokens::default(), silent: false, price: None, refused: false, step: None }
     }
 
+    /// Where its task is seen and stopped.
+    pub fn here(&self) -> Option<Here> {
+        self.step.as_ref().map(Step::here)
+    }
+
+    /// Its work goes on after the answer, and says itself how it ends.
+    pub fn goes_on(&mut self) {
+        if let Some(step) = self.step.take() {
+            step.leave();
+        }
+    }
+
     /// The request goes to this model now.
     pub fn asks(&mut self, target: &Target) {
         self.row.attempts += 1;
         self.row.provider = target.provider.id.clone();
         self.row.model = target.model.clone();
         if !self.silent {
-            self.step = Some(self.state.doings.begin(&self.row.app, format!("Calling {} with {}", target.provider.name, target.model)));
+            if let Some(before) = self.step.take() {
+                before.end(false);
+            }
+            self.step = Some(self.state.doings.task(&self.row.app, &self.row.kind, &target.id(), format!("Calling {} with {}", target.provider.name, target.model)));
         }
         let own = target.provider.models.iter().find(|m| m.id == target.model).and_then(|m| m.price);
         let nothing = Price::default();
@@ -63,7 +78,8 @@ impl Call {
     pub fn failed(&mut self, error: &UpstreamError) {
         self.row.status = error.status;
         self.row.error = error.code.into();
-        self.refused = error.failover == Failover::Safe || (400..500).contains(&error.status);
+        // Stopped halfway, it may have cost something.
+        self.refused = error.code != crate::upstream::STOPPED && (error.failover == Failover::Safe || (400..500).contains(&error.status));
     }
 
     pub fn units(&mut self, count: u64, unit: &str) {

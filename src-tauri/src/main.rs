@@ -19,6 +19,7 @@ mod connect;
 mod control;
 mod elevenlabs;
 mod doings;
+mod sessions;
 mod downloads;
 mod edge;
 mod engine;

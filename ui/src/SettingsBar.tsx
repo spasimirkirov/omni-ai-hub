@@ -53,7 +53,7 @@ export function useTakes(model: string, visible: boolean): { takes: Takes | null
 }
 
 const Part = ({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) => (
-  <section className="flex flex-col gap-2 border-t border-line px-4 py-3.5 first:border-t-0">
+  <section className="flex flex-col gap-2 border-t border-line px-3.5 py-2.5 first:border-t-0">
     <div className="flex h-5 items-center justify-between gap-2"><h3 className="text-[13px] font-semibold">{title}</h3>{side}</div>
     {children}
   </section>
@@ -192,7 +192,7 @@ export default function SettingsBar({ kind, place, visible, given, like, top, be
   const loras = fitting(view?.loras ?? [], takes);
   const touched = JSON.stringify({ ...wishes, model: undefined }) !== JSON.stringify(NOTHING);
   return (
-    <aside aria-label="Settings" className="flex w-[300px] min-h-0 flex-col border-l border-line bg-panel">
+    <aside aria-label="Settings" className="flex w-[272px] min-h-0 flex-col border-l border-line bg-panel">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4"><h2 className="flex-1 font-semibold">Settings</h2>
         <Small title="Everything as the model likes it; the model stays" disabled={!touched} onClick={() => put(kind, { ...NOTHING, ...(wishes.model && { model: wishes.model }) })}><RotateCcw size={12} aria-hidden />Reset</Small>
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>

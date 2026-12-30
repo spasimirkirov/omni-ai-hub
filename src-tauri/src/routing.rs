@@ -219,7 +219,11 @@ where
     let mut last = None;
     for target in &route.targets {
         call.asks(target);
-        let answer = ask(target.clone()).await;
+        let work = ask(target.clone());
+        let answer = match call.here() {
+            Some(here) => here.run(work).await.unwrap_or_else(|| Err(UpstreamError::stopped())),
+            None => work.await,
+        };
         match answer {
             Ok(answer) => {
                 call.row.error.clear();

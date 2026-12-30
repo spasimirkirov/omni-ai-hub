@@ -219,3 +219,9 @@ async fn a_workflow_of_the_user_is_kept_used_and_deleted() {
     comfy.delete_workflow("---My look").unwrap();
     assert!(comfy.own_models().is_empty());
 }
+
+#[test]
+fn a_job_waits_only_while_another_one_is_before_it() {
+    let queue = json!({"queue_running": [[1, "a", {}]], "queue_pending": [[2, "b", {}]]});
+    assert_eq!([stands_in(&queue, "a"), stands_in(&queue, "b"), stands_in(&json!({}), "b")], [false, true, false]);
+}

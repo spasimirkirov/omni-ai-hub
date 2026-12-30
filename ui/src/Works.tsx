@@ -3,12 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { isFilm, urlOf } from './files.ts';
 import { cx } from './ui.tsx';
+import { useDeleted } from './WorkMenu.tsx';
 
 /** Everything made in the Playground or given to it, the newest first. */
 export function useWorks(visible: boolean) {
   const [paths, setPaths] = useState<string[]>([]);
   const look = useCallback(() => api.madeList().then(setPaths, () => {}), []);
   useEffect(() => { if (visible) void look(); }, [visible, look]);
+  useDeleted((path) => { kept.delete(path); setPaths((all) => all.filter((p) => p !== path)); void look(); });
   return { paths, look };
 }
 
@@ -45,7 +47,7 @@ export function Tile({ path, on, onPick, onAlso }: { path: string; on: boolean; 
   const name = path.split(/[\\/]/).slice(-2).join(' ');
   if (src === null) return null;
   return (
-    <div ref={ref} className="group relative">
+    <div ref={ref} data-work={path} className="group relative">
       <button type="button" aria-pressed={on} aria-label={`${isFilm(path) ? 'Video' : 'Picture'} ${name}`} title={name} onClick={onPick} className={cx(tile, edge(on))}>
         {src && (isFilm(path) ? <video src={src} muted preload="metadata" className="h-full w-full object-cover" /> : <img src={src} alt="" className="h-full w-full object-cover" />)}
         {isFilm(path) && <span className="absolute bottom-1 left-1 rounded bg-black/60 p-0.5 text-white"><Film size={12} aria-hidden /></span>}
@@ -57,13 +59,15 @@ export function Tile({ path, on, onPick, onAlso }: { path: string; on: boolean; 
 }
 
 /** What the next prompt works on: nothing (something new), or what is chosen here. */
-export function Works({ paths, chosen, onChoose, onFiles, several, className }: {
+export function Works({ paths, chosen, onChoose, onFiles, several, strip, className }: {
   paths: string[]; chosen: string[]; onChoose: (paths: string[]) => void; onFiles?: (files: File[]) => void; several?: boolean; className?: string;
+  /** In one row, of one size. */
+  strip?: boolean;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const words = 'flex flex-col items-center justify-center gap-1 text-[12px]';
   return (
-    <div role="group" aria-label="What to work on" className={cx('grid content-start gap-1.5 overflow-y-auto', className)}>
+    <div role="group" aria-label="What to work on" className={cx(strip ? 'thin flex shrink-0 gap-1.5 overflow-x-auto pb-1 *:w-[72px] *:shrink-0' : 'grid content-start gap-1.5 overflow-y-auto', className)}>
       <div><button type="button" aria-pressed={!chosen.length} onClick={() => onChoose([])} className={cx(tile, words, chosen.length ? 'border-transparent text-muted hover:border-line' : 'border-accent text-accent')}><Sparkles size={18} aria-hidden />New</button></div>
       {onFiles && <div><button type="button" onClick={() => file.current?.click()} className={cx(tile, words, 'border-transparent text-muted hover:border-line')}><ImagePlus size={18} aria-hidden />Upload</button></div>}
       {onFiles && <input ref={file} type="file" multiple={several} accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { onFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />}

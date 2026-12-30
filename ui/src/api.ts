@@ -35,6 +35,7 @@ export const downloadStop = (id: number) => invoke<void>('download_stop', { id }
 export const downloadsClear = () => invoke<void>('downloads_clear');
 export const downloadFolder = (id: number) => invoke<void>('download_folder', { id });
 export const doings = () => invoke<Doing[]>('doings');
+export const doingStop = (id: number) => invoke<void>('doing_stop', { id });
 export const loadModel = (ability: Service, model: string) => invoke<void>('load_model', { ability, model });
 export const status = () => invoke<Status>('status');
 export const unload = (engine: string, id: string) => invoke<void>('unload', { engine, id });
@@ -122,8 +123,17 @@ export const toolCallStop = (call: number) => invoke<void>('tool_call_stop', { c
 /** Paths of the pictures and videos made in the Playground or given to it, the newest first. */
 export const madeList = () => invoke<string[]>('made_list');
 export const readMade = (path: string) => invoke<string>('read_made', { path });
+export const deleteMade = (path: string) => invoke<void>('delete_made', { path });
+/** Opens it in the user's own program for such files, or shows it in its folder. */
+export const showMade = (path: string, folder: boolean) => invoke<void>('show_made', { path, folder });
 /** How many tokens the model can read, where somebody says. */
 export const contextSize = (model: string) => invoke<number | null>('context_size', { model });
+/** The sessions of the studio: `kept` is what saveSession was given, null for one that has only files. */
+export const sessions = () => invoke<ChatEntry[]>('sessions');
+export const readSession = <T,>(id: string) => invoke<{ paths: string[]; kept: T | null }>('read_session', { id });
+export const saveSession = (id: string, kept: object) => invoke<void>('save_session', { id, kept });
+export const deleteSession = (id: string) => invoke<void>('delete_session', { id });
+
 export const chats = () => invoke<ChatEntry[]>('chats');
 export const readChat = <T,>(id: string) => invoke<T>('read_chat', { id });
 export const saveChat = (id: string, chat: object) => invoke<void>('save_chat', { id, chat });

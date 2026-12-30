@@ -1,4 +1,4 @@
-import { Blocks, BookOpen, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, PanelLeftClose, PanelLeftOpen, Power, Settings, Wrench } from 'lucide-react';
+import { ListTodo, Blocks, BookOpen, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, PanelLeftClose, PanelLeftOpen, Power, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { Component, createContext, useCallback, useContext, useEffect, useState } from 'react';
@@ -7,6 +7,7 @@ import * as api from './api.ts';
 import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
 import DownloadsScreen from './screens/Downloads.tsx';
+import Tasks from './screens/Tasks.tsx';
 import { useDownloads } from './working.ts';
 import Handbook from './screens/Handbook.tsx';
 import Home from './screens/Home.tsx';
@@ -24,14 +25,15 @@ import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
 import { goingOn } from './downloads.ts';
-import { DoingNow } from './Doings.tsx';
+import { DoingNow, useDoings } from './Doings.tsx';
 import Update from './Update.tsx';
+import { WorkMenu } from './WorkMenu.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['handbook', 'Handbook', BookOpen]];
-const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 /** The menu is folded to its pictures. */
 const Narrow = createContext(false);
@@ -47,12 +49,12 @@ function useName(name: string, narrow: boolean) {
   };
 }
 
-function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {
+function Item({ here, onClick, name, about, badge, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; badge?: number; icon: LucideIcon }) {
   const narrow = useContext(Narrow);
   const { on, label } = useName(about ? `${name} · ${about}` : name, narrow);
   if (narrow) return (
-    <button type="button" aria-current={here ? 'page' : undefined} onClick={onClick} {...on} className={cx('grid h-8 w-10 shrink-0 place-items-center rounded-lg transition', here ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>
-      <Icon size={17} aria-hidden />{label}
+    <button type="button" aria-current={here ? 'page' : undefined} onClick={onClick} {...on} className={cx('relative grid h-8 w-10 shrink-0 place-items-center rounded-lg transition', here ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>
+      <Icon size={17} aria-hidden />{!!badge && <span aria-hidden className="absolute top-0 right-0.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-bold text-bg">{badge}</span>}{label}
     </button>
   );
   return (
@@ -69,6 +71,12 @@ function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onCli
 function DownloadsItem({ here, onClick }: { here: boolean; onClick: () => void }) {
   const far = goingOn(useDownloads() ?? []);
   return <Item icon={Download} here={here} onClick={onClick} name="Downloads" {...(far && { about: far })} />;
+}
+
+/** With how many go on or wait. */
+function TasksItem({ here, onClick }: { here: boolean; onClick: () => void }) {
+  const many = useDoings(1000).filter((d) => d.state === 'now').length;
+  return <Item icon={ListTodo} here={here} onClick={onClick} name="Active Tasks" {...(many > 0 && { about: String(many), badge: many })} />;
 }
 
 const Title = ({ children }: { children: ReactNode }) => useContext(Narrow) ? <hr className="my-2 border-line" /> : <p className="px-2.5 pt-3 pb-1 text-[10px] font-semibold tracking-wider text-muted/80 uppercase">{children}</p>;
@@ -122,6 +130,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
   if (!all.welcomed) return <main className="h-full overflow-auto"><Safe><Welcome /></Safe></main>;
   return (
     <Narrow value={narrow}>
+    <WorkMenu />
     <div className={cx('grid h-full', narrow ? 'grid-cols-[60px_minmax(0,1fr)]' : 'grid-cols-[232px_minmax(0,1fr)]')}>
       <nav aria-label="Main" className={cx('flex min-h-0 flex-col border-r border-line bg-panel', narrow ? 'px-[9px] py-3' : 'p-3')}>
         <div className={cx('flex items-center gap-2 pt-0.5 pb-3 text-[15px] font-bold', narrow ? 'flex-col' : 'pl-2')}><img src={logo} alt="" className="size-6" />{!narrow && <span className="flex-1">Omni AI Hub</span>}
@@ -131,7 +140,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         <Title>Manage</Title>
-        {LAST.map(([id, name, icon]) => id === 'downloads' ? <DownloadsItem key={id} here={id === place} onClick={() => go(id)} /> : <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
+        {LAST.map(([id, name, icon]) => id === 'tasks' ? <TasksItem key={id} here={id === place} onClick={() => go(id)} /> : id === 'downloads' ? <DownloadsItem key={id} here={id === place} onClick={() => go(id)} /> : <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         </div>
         <div className="pt-3"><Update narrow={narrow} /></div>
         <DoingNow narrow={narrow} />
@@ -153,6 +162,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}
           {place === 'tools' && <Tools />}
+          {place === 'tasks' && <Tasks />}
           {place === 'downloads' && <DownloadsScreen />}
           {place === 'usage' && <Usage />}
           {place === 'status' && <StatusScreen />}

@@ -72,7 +72,11 @@ impl Sound {
                 return Some((Ok(first), (None, rest, call)));
             }
             let mut rest = rest?;
-            match rest.recv().await {
+            let next = match call.here() {
+                Some(here) => here.run(rest.recv()).await?,
+                None => rest.recv().await,
+            };
+            match next {
                 Some(Ok(part)) => Some((Ok(part), (None, Some(rest), call))),
                 Some(Err(why)) => {
                     call.row.error = "stream_cut".into();

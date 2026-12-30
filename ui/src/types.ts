@@ -152,4 +152,4 @@ export interface Download {
   id: number; at: number; ended: number | null; name: string; key: string; kind: 'model' | 'voice' | 'hearing' | 'tool' | 'update'; from: string; folder: string;
   done: number; size: number; state: 'now' | 'done' | 'failed' | 'stopped'; problem: string; note: string; waiting: boolean; can_stop: boolean;
 }
-export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number }
+export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number; kind: '' | Service; model: string; waits: boolean }

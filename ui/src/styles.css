@@ -31,6 +31,8 @@
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-bar: var(--bar);
+  /* A little closer together than usual: more fits, and the words keep their size. */
+  --spacing: 0.22rem;
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
   --font-mono: 'Cascadia Mono', ui-monospace, Menlo, Consolas, monospace;
 }

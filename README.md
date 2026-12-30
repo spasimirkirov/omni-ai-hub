@@ -64,6 +64,7 @@ leaves it running in the tray.
   [How it works](docs/connect.md#6-get-and-control-models)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
+- **Active tasks:** what the models do now, for which program, what waits for its turn, and a Stop button for each.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
@@ -76,6 +77,7 @@ leaves it running in the tray.
 - **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs and a search for new ones in Civitai and Hugging Face: [how it works](docs/comfyui.md).
 - **Whole ComfyUI workflows with one press:** choose what you want to do from the pictures, and the Hub downloads every file the workflow needs and makes a model of it.
   [How it works](docs/comfyui.md#get-workflows)
+- **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
 - **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:

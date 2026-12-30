@@ -45,7 +45,15 @@ pub struct UpstreamError {
     pub failover: Failover,
 }
 
+/// As the statistics write it too.
+pub const STOPPED: &str = "stopped";
+
 impl UpstreamError {
+    /// The person pressed Stop. Not a status that programs try again by themselves.
+    pub fn stopped() -> Self {
+        Self::new(400, "It was stopped in Omni AI Hub.", STOPPED, "invalid_request_error")
+    }
+
     pub fn new(status: u16, message: impl Into<String>, code: &'static str, err_type: &'static str) -> Self {
         UpstreamError { status, message: message.into(), code, err_type, failover: Failover::No }
     }

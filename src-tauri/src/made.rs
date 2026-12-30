@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub const KINDS: [&str; 3] = ["images", "videos", "uploads"];
+
 fn folder(dir: &Path, kind: &str) -> Result<PathBuf, String> {
     match kind {
         "images" | "videos" | "uploads" => Ok(dir.join("generated").join(kind)),
@@ -57,23 +59,50 @@ pub fn place(dir: &Path, kind: &str, session: Option<&str>) -> Result<PathBuf, S
 
 /// What was made and what the user gave, the newest first.
 pub fn list(dir: &Path, most: usize) -> Vec<String> {
-    let inside = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
-    let mut all: Vec<_> = ["images", "videos", "uploads"].iter().filter_map(|kind| folder(dir, kind).ok()).flat_map(inside).flat_map(inside)
+    newest(KINDS.iter().filter_map(|kind| folder(dir, kind).ok()).flat_map(inside)).take(most).collect()
+}
+
+/// The same, of one session.
+pub fn of(dir: &Path, session: &str) -> Vec<String> {
+    newest(KINDS.iter().filter(|_| is_moment(session)).filter_map(|kind| Some(folder(dir, kind).ok()?.join(session)))).collect()
+}
+
+fn inside(p: PathBuf) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path())
+}
+
+fn newest(folders: impl Iterator<Item = PathBuf>) -> impl Iterator<Item = String> {
+    let mut all: Vec<_> = folders.flat_map(inside)
         .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "webp", "gif", "mp4", "webm"].contains(&e)))
         .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).collect();
     all.sort_by(|a, b| b.cmp(a));
-    all.into_iter().take(most).map(|(_, p)| p.display().to_string()).collect()
+    all.into_iter().map(|(_, p)| p.display().to_string())
 }
 
+const GONE: &str = "This file is not there any more";
+
 /// One of our own files, and nothing else on this computer.
-pub fn read(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
-    let gone = "This file is not there any more";
-    let ours = dir.join("generated").canonicalize().map_err(|_| gone)?;
-    let path = Path::new(path).canonicalize().map_err(|_| gone)?;
-    if !path.starts_with(ours) {
+pub fn ours(dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let ours = dir.join("generated").canonicalize().map_err(|_| GONE)?;
+    let real = Path::new(path).canonicalize().map_err(|_| GONE)?;
+    if !real.starts_with(ours) || !real.is_file() {
         return Err("This file was not made here".into());
     }
-    std::fs::read(path).map_err(|_| gone.into())
+    Ok(path.into())
+}
+
+pub fn read(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(ours(dir, path)?).map_err(|_| GONE.into())
+}
+
+/// With the folder of its session, once that is empty.
+pub fn delete(dir: &Path, path: &str) -> Result<(), String> {
+    let path = ours(dir, path)?;
+    std::fs::remove_file(&path).map_err(|e| format!("The file could not be deleted: {e}"))?;
+    if let Some(session) = path.parent().filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_moment)) {
+        let _ = std::fs::remove_dir(session);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -103,6 +132,12 @@ mod tests {
         assert_eq!(list(&dir, 2).len(), 2);
         assert_eq!(place(&dir, "images", Some(moment)).unwrap(), dir.join("generated/images").join(moment));
         assert_eq!(place(&dir, "images", Some("2020-01-01_00-00-00")).unwrap(), dir.join("generated/images"));
+        assert!(delete(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err() && delete(&dir, dir.join("generated/images").to_str().unwrap()).is_err());
+        assert!(dir.join("secret.txt").is_file());
+        delete(&dir, first.to_str().unwrap()).unwrap();
+        assert!(!first.exists() && first.with_file_name("002.png").is_file(), "only this one");
+        delete(&dir, first.with_file_name("002.png").to_str().unwrap()).unwrap();
+        assert!(!first.parent().unwrap().exists() && given.is_file());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -70,6 +70,7 @@ const CHAPTERS: Chapter[] = [
       { need: 'The best quality', name: 'GPT Image, Gemini image models, Seedream, FLUX', from: ['openrouter', 'openai'], best: true },
     ],
     tips: [
+      'Pictures and videos are kept in sessions, on the left. New session begins an empty one; a video can start from any picture of the same session. The right button on a picture or a video opens it, shows its folder or deletes it.',
       'Playground, Pictures: press New for a new picture, or choose one you made or uploaded and say what should change. What was just made is chosen by itself, so you go on from it.',
       'Write as you talk, in your own language and with typos: “Write my prompt better first” lets your chat model correct it before the picture is made. Under the picture you can read what it wrote.',
       'A LoRA teaches a model a style or a character. New ones are under Providers, ComfyUI, Get LoRAs. Many need a sign-in to Civitai: Providers, LoRAs. Press a card there to read what its maker allows.',
@@ -399,12 +400,13 @@ const HELP: [string, ReactNode][] = [
   ['It forgets the beginning of a long chat', 'The chat is longer than the model can keep in mind. Type /compact in the Playground: the older part is summed up.'],
   ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New.'],
   ['A picture is not what I asked for', 'Under Playground, Pictures open “The prompt it got”. If your chat model changed your wish, turn off “Write my prompt better first”, or say it in shorter sentences.'],
-  ['A workflow says it needs a picture', 'It works on one. In the Playground choose a picture on the left, or press Upload. When it needs two, press + on the second.'],
+  ['A workflow says it needs a picture', 'It works on one. In the Playground choose a picture under the big one, or press Upload. When it needs two, press + on the second.'],
   ['A workflow needs nodes I do not have', 'They are small programs made by others, so the Hub does not install them. Open ComfyUI, press Manager and install the pack that is named, then set the workflow up again.'],
   ['It says it cannot search or open files', 'Turn on the tool under the message. If it still does not use it, the model cannot call tools: take one from this book.'],
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],
   ['The Edge voices closed the connection', 'Microsoft does that at times. The Hub tries five times by itself. Try again in a minute, or take another voice.'],
   ['A LoRA cannot be downloaded', 'Its maker wants an account. Sign in to Civitai or Hugging Face under Providers, LoRAs. For Civitai tick “Stay connected” there, or the sign-in lasts an hour. On Hugging Face you may also have to agree to the terms on the page of the LoRA.'],
+  ['Something takes too long', 'Active Tasks shows what is being made now, for which program, and what waits for its turn. There you can stop it.'],
   ['A download does not go on', 'Downloads shows how far each one is and what went wrong. There you can stop it. Start it again from where you began it.'],
   ['The window is closed, but programs still work', 'The ✕ only hides the window. “Close Omni AI Hub” at the bottom left ends it.'],
 ];

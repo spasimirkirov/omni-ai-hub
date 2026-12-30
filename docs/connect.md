@@ -299,6 +299,19 @@ GET  /v1/hub/loaded
   `unload` reach it there; `loaded` shows only this computer.
 - The memory is shared by all programs: the Hub makes room by itself when another model is needed.
 
+### What you have asked for and is not ready yet
+
+```http
+GET    /v1/hub/tasks
+DELETE /v1/hub/tasks/17
+```
+
+- `data` has `id`, `kind` (`chat`, `images`, `video`, `tts`…), `model`, `state`, `started_at` and `seconds`. `state` is `waiting` while ComfyUI works on something before it, then
+  `running`. Only your own tasks are in it, never those of other programs.
+- `DELETE` stops one. The user can do the same under **Active Tasks**. The request then ends with `400` and the code `stopped`: do not send it again by yourself. An answer that is being written simply
+  ends without its last event, and a video becomes `failed`.
+- A video of an online provider is not in the list once the provider has taken it: ask `GET /v1/videos/{id}` for it.
+
 ### How much a model reads: `context_length`
 
 In tokens, 512 to 2000000. For one request it goes into the body of `/v1/chat/completions`; for all of yours, into your settings:

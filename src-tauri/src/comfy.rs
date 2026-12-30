@@ -836,6 +836,7 @@ impl Comfy {
         let Some(id) = said["prompt_id"].as_str().filter(|_| good) else { return Err(no(refused(&said), "comfyui_error")) };
         let mut job = Job { client: self.client.clone(), base: base.into(), id: id.into(), done: false };
         let began = Instant::now();
+        let mut looked: Option<Instant> = None;
         let outputs = loop {
             tokio::time::sleep(Duration::from_millis(if began.elapsed() < Duration::from_secs(20) { 250 } else { 1000 })).await;
             if began.elapsed() > LONGEST {
@@ -850,6 +851,13 @@ impl Comfy {
             };
             let entry = &history[id];
             if entry.is_null() {
+                // Somebody else's work may be before ours.
+                if looked.is_none_or(|l| l.elapsed() > Duration::from_secs(1)) {
+                    looked = Some(Instant::now());
+                    if let Some(queue) = get(&self.client, format!("{base}/queue")).await {
+                        crate::doings::waits(stands_in(&queue, id));
+                    }
+                }
                 continue;
             }
             job.done = true;
@@ -876,6 +884,11 @@ impl Comfy {
         }
         if made.is_empty() { Err(UpstreamError::bad_answer("The workflow ended without a picture.".into())) } else { Ok(made) }
     }
+}
+
+/// Is this job in the queue of ComfyUI, and not yet the one it works on?
+fn stands_in(queue: &Value, id: &str) -> bool {
+    queue["queue_pending"].as_array().is_some_and(|q| q.iter().any(|job| job[1] == id))
 }
 
 type Address = [(&'static str, String); 3];

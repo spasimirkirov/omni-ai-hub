@@ -60,8 +60,19 @@ impl Films {
         let id = format!("{:032x}", rand::random::<u128>());
         let state = Arc::new(Mutex::new(FilmState::Working));
         let shared = state.clone();
+        let step = crate::doings::here().map(|h| h.longer());
         let task = tokio::spawn(async move {
-            let made = work.await.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| UpstreamError::bad_answer("The video could not be read.".into())));
+            let made = match &step {
+                Some(step) => step.here().run(work).await.unwrap_or_else(|| Err(UpstreamError::stopped())),
+                None => work.await,
+            };
+            let stopped = made.as_ref().is_err_and(|e| e.code == crate::upstream::STOPPED);
+            let made = made.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| UpstreamError::bad_answer("The video could not be read.".into())));
+            match step {
+                Some(step) if stopped => step.stopped(),
+                Some(step) => step.end(made.is_ok()),
+                None => {}
+            }
             *shared.lock().unwrap() = made.map_or_else(|e| FilmState::Failed(e.message), FilmState::Ready);
         });
         films.push(Film { id: id.clone(), task: task.abort_handle(), state });
@@ -221,6 +232,10 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
         Ok(found) => found,
         Err(error) => return error_answer(&error),
     };
+    // A film that is made here is its own task until it is ready.
+    if poll_url.is_empty() {
+        call.goes_on();
+    }
     let id = format!("vid_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 18]>()));
     let job = Job { id: id.clone(), app: caller.id.clone(), provider, upstream_id, poll_url, model };
     call.row.job = Some(id);

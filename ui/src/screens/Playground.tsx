@@ -9,6 +9,7 @@ import { asCurl } from '../snippets.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
 import { useHub } from '../state.tsx';
 import Studio from '../Studio.tsx';
+import { useStudio } from '../studioSessions.ts';
 import { Microphone, VoiceSelect } from '../Voice.tsx';
 import { Words } from '../Words.tsx';
 import { useWorks } from '../Works.tsx';
@@ -286,6 +287,7 @@ export default function Playground({ wanted, visible }: { wanted: Wanted; visibl
   useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
   const Panel = kind === 'chat' || kind === 'images' || kind === 'video' ? null : PANELS[kind];
   const { paths, look } = useWorks(visible);
+  const studio = useStudio(visible);
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-line px-5 py-3">
@@ -294,7 +296,7 @@ export default function Playground({ wanted, visible }: { wanted: Wanted; visibl
       </header>
       {/* Stays alive: an answer or a download goes on while you look at another tab. */}
       <div hidden={kind !== 'chat'} className="min-h-0 flex-1"><Talks visible={visible && kind === 'chat'} paths={paths} look={look} /></div>
-      {(['images', 'video'] as const).map((k) => <div key={k} hidden={kind !== k} className="min-h-0 flex-1"><Studio film={k === 'video'} visible={visible && kind === k} paths={paths} look={look} /></div>)}
+      {(['images', 'video'] as const).map((k) => <div key={k} hidden={kind !== k} className="min-h-0 flex-1"><Studio film={k === 'video'} visible={visible && kind === k} studio={studio} /></div>)}
       {Panel && <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5"><Panel key={kind} /></div>}
     </div>
   );

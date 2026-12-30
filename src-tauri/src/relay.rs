@@ -254,7 +254,12 @@ fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Op
         if s.over {
             return None;
         }
-        let item = match s.upstream.next().await {
+        let next = match s.call.here() {
+            // Stopped by the person: it ends here, with what was said so far.
+            Some(here) => here.run(s.upstream.next()).await?,
+            None => s.upstream.next().await,
+        };
+        let item = match next {
             Some(Ok(chunk)) => {
                 s.call.first_token();
                 let out = s.tap.pass(chunk, &mut s.call.tokens);

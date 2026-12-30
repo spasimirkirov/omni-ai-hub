@@ -778,8 +778,22 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
     Json(json!({"model": full, "loaded": false})).into_response()
 }
 
+/// What this program has asked for and is not ready yet. The work of others is nobody's business.
+async fn tasks(State(state): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    let list: Vec<Value> = state.doings.list().iter().filter(|d| d.state == "now" && !d.kind.is_empty() && d.app == caller.id)
+        .map(|d| json!({"id": d.id, "kind": d.kind, "model": d.model, "state": if d.waits { "waiting" } else { "running" }, "started_at": d.at / 1000, "seconds": d.took_ms / 1000})).collect();
+    Json(json!({"object": "list", "data": list})).into_response()
+}
+
+async fn stop_task(State(state): State<Shared>, Extension(caller): Extension<Caller>, axum::extract::Path(id): axum::extract::Path<u64>) -> Response {
+    if state.doings.stop(id, Some(&caller.id)) {
+        return Json(json!({"id": id, "stopped": true})).into_response();
+    }
+    error_answer(&UpstreamError::new(404, "There is no such task of yours, or it is over.", "task_not_found", "invalid_request_error"))
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/tasks", get(tasks)).route("/v1/hub/tasks/{id}", axum::routing::delete(stop_task)).route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]

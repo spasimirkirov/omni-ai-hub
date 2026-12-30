@@ -1,11 +1,14 @@
 //! What the Hub does right now and did just before, step by step, for the window. Only which program
 //! and which model: never a word of what was asked or answered. Kept in memory only.
+//! A task is work for somebody: a person can stop it, and it can wait for its turn.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 const KEPT: usize = 60;
 
@@ -19,8 +22,16 @@ pub struct Doing {
     /// "now", "done", "failed", "stopped" (by who asked)
     pub state: &'static str,
     pub took_ms: u64,
+    /// What a task is for, such as "chat" or "video"; "" for the Hub's own work.
+    pub kind: String,
+    /// "provider/model" of a task
+    pub model: String,
+    /// Another one is before it.
+    pub waits: bool,
     #[serde(skip)]
     began: Option<Instant>,
+    #[serde(skip)]
+    stop: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -33,25 +44,102 @@ struct Kept {
 pub struct Doings(Arc<Mutex<Kept>>);
 
 /// Goes on until it is told how it ended; dropped without a word, it was given up.
-pub struct Step(Doings, u64);
+pub struct Step {
+    at: Here,
+    given_up: &'static str,
+    over: bool,
+}
+
+/// The work that goes on here, for what is deep inside it.
+#[derive(Clone)]
+pub struct Here {
+    doings: Doings,
+    id: u64,
+    stop: watch::Receiver<bool>,
+}
+
+tokio::task_local! { static HERE: Here }
+
+pub fn here() -> Option<Here> {
+    HERE.try_with(Clone::clone).ok()
+}
+
+/// It stands in a queue, or its turn has come.
+pub fn waits(yes: bool) {
+    if let Some(here) = here() {
+        here.doings.change(here.id, |d| d.waits = yes);
+    }
+}
+
+impl Here {
+    /// Ready once a person has pressed Stop; otherwise never.
+    pub async fn stopped(mut self) {
+        if self.stop.wait_for(|s| *s).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Does the work, unless it is stopped before: then it is dropped, and None.
+    pub async fn run<T>(self, work: impl Future<Output = T>) -> Option<T> {
+        let stop = self.clone().stopped();
+        tokio::select! {
+            biased;
+            done = HERE.scope(self, work) => Some(done),
+            () = stop => None,
+        }
+    }
+
+    /// The same task for work that lives longer than the request.
+    pub fn longer(self) -> Step {
+        Step { at: self, given_up: "stopped", over: false }
+    }
+}
 
 impl Doings {
     pub fn begin(&self, app: &str, text: String) -> Step {
+        self.add(app, "", "", text)
+    }
+
+    pub fn task(&self, app: &str, kind: &str, model: &str, text: String) -> Step {
+        let mut step = self.add(app, kind, model, text);
+        step.given_up = "stopped";
+        step
+    }
+
+    fn add(&self, app: &str, kind: &str, model: &str, text: String) -> Step {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let mut kept = self.0.lock().unwrap();
         kept.last += 1;
+        let (stop, asked) = watch::channel(false);
         let id = kept.last;
-        kept.list.push_back(Doing { id, at, text, app: app.into(), state: "now", took_ms: 0, began: Some(Instant::now()) });
+        kept.list.push_back(Doing { id, at, text, app: app.into(), state: "now", took_ms: 0, kind: kind.into(), model: model.into(), waits: false, began: Some(Instant::now()), stop });
+        // What still goes on is never forgotten, however long it takes.
         if kept.list.len() > KEPT {
-            kept.list.pop_front();
+            if let Some(old) = kept.list.iter().position(|d| d.state != "now") {
+                kept.list.remove(old);
+            }
         }
-        Step(self.clone(), id)
+        Step { at: Here { doings: self.clone(), id, stop: asked }, given_up: "failed", over: false }
+    }
+
+    fn change(&self, id: u64, how: impl FnOnce(&mut Doing)) {
+        if let Some(doing) = self.0.lock().unwrap().list.iter_mut().find(|d| d.id == id && d.state == "now") {
+            how(doing);
+        }
+    }
+
+    /// Only a task can be stopped; with `app`, only one of this program. False when there is no such one.
+    pub fn stop(&self, id: u64, app: Option<&str>) -> bool {
+        let kept = self.0.lock().unwrap();
+        let found = kept.list.iter().find(|d| d.id == id && d.state == "now" && !d.kind.is_empty() && app.is_none_or(|a| a == d.app));
+        found.is_some_and(|d| d.stop.send(true).is_ok())
     }
 
     fn end(&self, id: u64, state: &'static str) {
-        if let Some(doing) = self.0.lock().unwrap().list.iter_mut().find(|d| d.id == id && d.state == "now") {
+        self.change(id, |doing| {
             (doing.state, doing.took_ms) = (state, doing.began.map_or(0, |b| b.elapsed().as_millis() as u64));
-        }
+            doing.waits = false;
+        });
     }
 
     /// The oldest first.
@@ -65,20 +153,29 @@ impl Doings {
 }
 
 impl Step {
-    pub fn end(self, good: bool) {
-        self.0.end(self.1, if good { "done" } else { "failed" });
+    fn finish(&mut self, state: &'static str) {
+        if !std::mem::replace(&mut self.over, true) {
+            self.at.doings.end(self.at.id, state);
+        }
     }
-}
-
-impl Step {
-    pub fn stopped(self) {
-        self.0.end(self.1, "stopped");
+    pub fn end(mut self, good: bool) {
+        self.finish(if good { "done" } else { "failed" });
+    }
+    pub fn stopped(mut self) {
+        self.finish("stopped");
+    }
+    /// Somebody else says how it ends.
+    pub fn leave(mut self) {
+        self.over = true;
+    }
+    pub fn here(&self) -> Here {
+        self.at.clone()
     }
 }
 
 impl Drop for Step {
     fn drop(&mut self) {
-        self.0.end(self.1, "failed");
+        self.finish(self.given_up);
     }
 }
 
@@ -101,5 +198,28 @@ mod tests {
             doings.begin("", n.to_string()).end(true);
         }
         assert_eq!((doings.list().len(), doings.list()[0].id), (KEPT, 45));
+    }
+
+    #[tokio::test]
+    async fn a_task_waits_is_stopped_only_by_its_own_program_and_is_never_forgotten() {
+        let doings = Doings::default();
+        let own = doings.begin("", "Loading".into());
+        let task = doings.task("nixri", "video", "comfyui/wan", "Making".into());
+        for n in 0..100 {
+            doings.begin("", n.to_string()).end(true);
+        }
+        let seen = |id: u64| doings.list().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!((seen(2).state, seen(2).kind.as_str(), seen(2).waits), ("now", "video", false));
+        assert_eq!(task.here().run(async { waits(true); seen(2).waits }).await, Some(true));
+        assert!(!doings.stop(1, None) && !doings.stop(2, Some("pal-engine")) && !doings.stop(99, None));
+        assert!(doings.stop(2, Some("nixri")));
+        assert_eq!(task.here().run(std::future::pending::<()>()).await, None);
+        // The request is over, its work goes on.
+        let longer = task.here().longer();
+        task.leave();
+        assert_eq!(seen(2).state, "now");
+        drop(longer);
+        assert_eq!((seen(2).state, seen(2).waits, doings.stop(2, None)), ("stopped", false, false));
+        own.end(true);
     }
 }

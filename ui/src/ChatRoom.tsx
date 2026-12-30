@@ -1,4 +1,4 @@
-import { ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Pencil, Plus, Sparkles, Square, Trash2, Undo2, Volume2, VolumeX, WandSparkles, Wrench } from 'lucide-react';
+import { ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Plus, Sparkles, Square, Undo2, Volume2, VolumeX, WandSparkles, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { nameOf, toMessages, turn } from './agent.ts';
@@ -21,9 +21,11 @@ import { useHub } from './state.tsx';
 import { chatModel } from './Studio.tsx';
 import { Words } from './Words.tsx';
 import { useWork, Works } from './Works.tsx';
+import { useDeleted } from './WorkMenu.tsx';
+import SessionList from './Sessions.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolServer } from './types.ts';
-import { Button, Confirm, cx, Field, IconButton, Input, Modal, ModelSelect, Note, Popover, Tabs, Toggle } from './ui.tsx';
+import { Button, cx, IconButton, ModelSelect, Note, Popover, Tabs, Toggle } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; items: Item[]; summary: Summary }
 /** `always`: this kind of question can be answered for good. */
@@ -52,9 +54,10 @@ function Made({ path }: { path: string }) {
     api.readMade(path).then((b64) => current && setState({ src: isFilm(path) ? `data:video/${path.endsWith('.webm') ? 'webm' : 'mp4'};base64,${b64}` : dataUrl(b64), gone: false }), () => current && setState({ src: '', gone: true }));
     return () => { current = false; };
   }, [path]);
+  useDeleted((which) => { if (which === path) setState({ src: '', gone: true }); });
   if (state.gone) return <p className="text-[13px] text-muted">This file is not there any more: {path}</p>;
-  if (state.src && isFilm(path)) return <video controls src={state.src} title={path} className="my-2 max-h-[52vh] rounded-lg" />;
-  return state.src ? <img src={state.src} alt="Made in this chat" title={path} className="my-2 max-h-[52vh] rounded-lg" /> : null;
+  if (state.src && isFilm(path)) return <video controls data-work={path} src={state.src} title={path} className="my-2 max-h-[52vh] rounded-lg" />;
+  return state.src ? <img data-work={path} src={state.src} alt="Made in this chat" title={path} className="my-2 max-h-[52vh] rounded-lg" /> : null;
 }
 
 function UsedTool({ call, note }: { call: Used; note: string }) {
@@ -96,18 +99,6 @@ function Line({ item, writing, note }: { item: Item; writing: boolean; note: str
   );
 }
 
-function Rename({ entry, onDone }: { entry: ChatEntry; onDone: (name: string | null) => void }) {
-  const [name, setName] = useState(entry.name);
-  return (
-    <Modal title="Rename the chat" onClose={() => onDone(null)}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onDone(name.trim().slice(0, 100)); }}>
-        <Field label="Name">{(id) => <Input id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-        <div className="mt-4 flex justify-end gap-2"><Button onClick={() => onDone(null)}>Cancel</Button><Button look="main" type="submit" disabled={!name.trim()}>Rename</Button></div>
-      </form>
-    </Modal>
-  );
-}
-
 /** The picture the next message works on, small. */
 function Aim({ path, url, fresh }: { path: string; url: string; fresh: boolean }) {
   const read = useWork(path);
@@ -134,7 +125,6 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const [note, setNote] = useState('');
   const [size, setSize] = useState({ chat: '', used: 0, limit: 0 });
   const [asking, setAsking] = useState<Asking | null>(null);
-  const [dialog, setDialog] = useState<{ kind: 'rename' | 'delete'; entry: ChatEntry } | null>(null);
   const [before, setBefore] = useState(0);
   const steps = stepsOf(useDoings(400, busy), before);
   const work = useRef(newJob());
@@ -390,23 +380,11 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const ideas = ['Explain something to me in simple words', ...(chat.pictures && preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
-    <div className="grid h-full grid-cols-[180px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[240px_minmax(0,1fr)_auto]">
-      <aside className="flex min-h-0 flex-col gap-3 border-r border-line p-3">
-        <Button className="w-full !py-2" disabled={busy} onClick={begin}><Plus size={16} aria-hidden />New chat</Button>
-        <ul aria-label="Chats" className="min-h-0 flex-1 overflow-auto">
-          {list.map((c) => (
-            <li key={c.id} className={cx('group flex items-center rounded-lg pr-1', c.id === chat.id ? 'bg-accent-soft' : 'hover:bg-raised')}>
-              <button type="button" disabled={busy} aria-current={c.id === chat.id} title={c.name} onClick={() => void open(c.id)}
-                className={cx('min-w-0 flex-1 truncate px-3 py-2 text-left', c.id === chat.id && 'font-semibold text-accent')}>{c.name || 'New chat'}</button>
-              <span className="flex w-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
-                <button type="button" className="rounded p-1.5 text-muted hover:text-ink" disabled={busy} aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setDialog({ kind: 'rename', entry: c })}><Pencil size={14} aria-hidden /></button>
-                <button type="button" className="rounded p-1.5 text-muted hover:text-bad" disabled={busy} aria-label={`Delete ${c.name}`} title="Delete" onClick={() => setDialog({ kind: 'delete', entry: c })}><Trash2 size={14} aria-hidden /></button>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="px-1 text-[12px] text-muted">Your chats are kept on this computer.</p>
-      </aside>
+    <div className="grid h-full grid-cols-[168px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[216px_minmax(0,1fr)_auto]">
+      <SessionList label="Chats" add="New chat" one="chat" foot="Your chats are kept on this computer." list={list} here={chat.id} busy={busy} onNew={begin} onOpen={(id) => void open(id)}
+        gone="The chat is deleted from this computer. The pictures made in it stay in their folder."
+        onRename={(id, name) => { if (id === chat.id) setChat({ ...chat, name }); void api.readChat<Chat>(id).then((c) => keep({ ...c, name }), (e) => setError(api.errorText(e))); }}
+        onDelete={async (id) => { await api.deleteChat(id); if (id === chat.id) setChat(fresh()); await refresh(); }} />
       <div className="flex min-h-0 min-w-0 flex-col">
         <div className="flex items-center gap-2 px-5 py-2.5">
           <div className="w-72"><ModelSelect label="Model" value={model} onChange={(id) => { setChat({ ...chat, model: id }); void api.loadModel('chat', id); }} options={options} /></div>
@@ -494,15 +472,6 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       {chat.pictures && makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && (images.length > 0 || !!aimed)} like="As you ask for it"
         top={makes.length > 1 && <Tabs label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }} />}
-      {dialog?.kind === 'rename' && <Rename entry={dialog.entry} onDone={(name) => {
-        const { id } = dialog.entry;
-        setDialog(null);
-        if (!name) return;
-        if (id === chat.id) setChat({ ...chat, name });
-        void api.readChat<Chat>(id).then((c) => keep({ ...c, name }), (e) => setError(api.errorText(e)));
-      }} />}
-      {dialog?.kind === 'delete' && <Confirm title={`Delete “${dialog.entry.name}”?`} text="The chat is deleted from this computer. The pictures made in it stay in their folder." action="Delete" onClose={() => setDialog(null)}
-        onConfirm={async () => { await api.deleteChat(dialog.entry.id); if (dialog.entry.id === chat.id) setChat(fresh()); setDialog(null); await refresh(); }} />}
     </div>
   );
 }
