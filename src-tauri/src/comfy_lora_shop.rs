@@ -16,6 +16,8 @@ pub const KEY: &str = "site/civitai";
 const HUGGING_FACE: &str = "https://huggingface.co";
 /// Its levels are bits: 1 and 2 are for everybody, from 4 up for adults.
 const FOR_ALL: u64 = 3;
+/// Civitai gives a bigger number to what it has blocked.
+const WORST: u64 = 16;
 /// A page is filled from so many answers at most.
 const LOOKS: usize = 4;
 const PAGE: usize = 24;
@@ -47,7 +49,8 @@ pub struct Found {
     pub license: String,
     pub adult: bool,
     /// Only one that is for everybody.
-    pub picture: String,
+    /// Small ones. Those of a LoRA for adults are veiled until the user wants to see them.
+    pub pictures: Vec<String>,
     pub words: String,
     /// What can be downloaded: its name for `get`, how it is called, bytes (0 = not known yet).
     /// and the id the LoRA has once it is here.
@@ -162,18 +165,23 @@ fn civitai(model: &Value, names: &[&str]) -> Option<Found> {
         (!files.is_empty()).then(|| (v["id"].to_string(), text(&v["name"]), files.iter().map(|f| f.size).sum(), id_of(&files[0].name)))
     }).take(8).collect();
     let first = versions.first()?;
-    let picture = first["images"].as_array().into_iter().flatten()
-        .find(|i| i["type"] == "image" && i["nsfwLevel"].as_u64().is_some_and(|l| (1..=FOR_ALL).contains(&l)) && i["minor"] != true && i["poi"] != true)
-        .and_then(|i| i["url"].as_str()).filter(|u| u.starts_with("https://image.civitai.com/")).map(|u| u.replace("/original=true/", "/width=320/")).unwrap_or_default();
     let trade = &model["allowCommercialUse"];
     let sells = trade.as_str().is_some_and(|t| t.contains("Image") || t.contains("Sell")) || trade.as_array().is_some_and(|l| l.iter().any(|t| t == "Image" || t == "Sell"));
     // Their own "not for adults" lets such ones through, so the level counts.
     let adult = model["nsfw"] == true || model["nsfwLevel"].as_u64().is_none_or(|l| l == 0 || l > FOR_ALL) || is_adult(&name) || tags.iter().any(|t| is_adult(t));
+    let pictures = first["images"].as_array().into_iter().flatten().filter(|i| {
+        let level = i["nsfwLevel"].as_u64().unwrap_or(0);
+        // One for adults only when Civitai says for sure that nobody young and nobody real is on it.
+        i["type"] == "image" && match level {
+            1..=FOR_ALL => i["minor"] != true && i["poi"] != true,
+            _ => adult && (1..=WORST).contains(&level) && i["minor"] == false && i["poi"] == false,
+        }
+    }).filter_map(|i| i["url"].as_str()).filter(|u| u.starts_with("https://image.civitai.com/")).map(|u| u.replace("/original=true/", "/width=320/")).take(8).collect();
     let young = is_about_the_young(&name) || tags.iter().any(|t| is_about_the_young(t));
     (!files.is_empty() && !(adult && young)).then(|| Found {
         from: "civitai", by: text(&model["creator"]["username"]), page: format!("https://civitai.com/models/{}", model["id"]), downloads: model["stats"]["downloadCount"].as_u64().unwrap_or(0),
         license: if sells { "Its pictures may be sold" } else { "Not for selling its pictures" }.into(),
-        adult, picture, words: words_of(first), files, name,
+        adult, pictures, words: words_of(first), files, name,
     })
 }
 
@@ -190,7 +198,7 @@ fn hugging_face(model: &Value) -> Option<Found> {
     (!files.is_empty() && !(adult && is_about_the_young(&id))).then(|| Found {
         from: "huggingface", name: name.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: model["downloads"].as_u64().unwrap_or(0),
         license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
-        adult, picture: String::new(), words: text(&model["cardData"]["instance_prompt"]).chars().take(300).collect(), files,
+        adult, pictures: vec![], words: text(&model["cardData"]["instance_prompt"]).chars().take(300).collect(), files,
     })
 }
 
@@ -339,6 +347,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn pictures_for_adults_come_only_with_a_lora_for_adults_and_never_of_the_young_or_real_people() {
+        let mut one = model("Ink", 1);
+        let picture = |n: u8, level: u64, minor: Value, poi: bool| json!({"type": "image", "nsfwLevel": level, "minor": minor, "poi": poi, "url": format!("https://image.civitai.com/x/original=true/{n}.jpeg")});
+        one["modelVersions"][1]["images"] = json!([picture(1, 16, json!(false), false), picture(2, 1, json!(false), false), picture(3, 16, json!(true), false), picture(4, 16, json!(false), true), picture(5, 16, Value::Null, false), picture(6, 32, json!(false), false)]);
+        let shown = |m: &Value| civitai(m, &["SDXL 1.0"]).unwrap().pictures.iter().map(|u| u.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(shown(&one), ["2.jpeg"]);
+        one["nsfwLevel"] = json!(16);
+        assert_eq!(shown(&one), ["1.jpeg", "2.jpeg"]);
+    }
+
     fn model(name: &str, level: u64) -> Value {
         json!({"id": 7, "name": name, "nsfw": false, "nsfwLevel": level, "poi": false, "minor": false, "tags": ["style"], "creator": {"username": "ann"}, "stats": {"downloadCount": 5}, "allowCommercialUse": "{Image,RentCivit}",
             "modelVersions": [{"id": 1, "name": "v2", "baseModel": "Other"}, {"id": 2, "name": "v1", "baseModel": "SDXL 1.0", "trainedWords": ["ink style,"],
@@ -350,7 +369,7 @@ mod tests {
     fn what_civitai_calls_safe_is_looked_at_again() {
         let of = |m: &Value| civitai(m, &["SDXL 1.0"]);
         let good = of(&model("Ink", 1)).unwrap();
-        assert_eq!((good.adult, good.picture.as_str(), good.words.as_str(), good.files.clone()), (false, "https://image.civitai.com/b/width=320/2.jpeg", "ink style", vec![("2".to_string(), "v1".to_string(), 2048, "My_ink__v1".to_string())]));
+        assert_eq!((good.adult, good.pictures.join(" ").as_str(), good.words.as_str(), good.files.clone()), (false, "https://image.civitai.com/b/width=320/2.jpeg", "ink style", vec![("2".to_string(), "v1".to_string(), 2048, "My_ink__v1".to_string())]));
         assert!(of(&model("Ink", 29)).unwrap().adult && of(&model("NSFW MASTER", 1)).unwrap().adult && of(&model("Ink", 0)).unwrap().adult);
         assert!(of(&model("Undress Helper", 29)).is_none() && of(&model("Age Slider", 29)).is_none(), "not even for adults");
         assert!(of(&model("Age Slider", 1)).is_some());

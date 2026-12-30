@@ -98,7 +98,7 @@ export interface ComfyView {
 export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; adult: boolean; helper: boolean }
 export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null; ended: boolean }
 export interface FoundLora {
-  from: 'civitai' | 'huggingface'; name: string; by: string; page: string; downloads: number; license: string; adult: boolean; picture: string; words: string;
+  from: 'civitai' | 'huggingface'; name: string; by: string; page: string; downloads: number; license: string; adult: boolean; pictures: string[]; words: string;
   /** For the download, its name, bytes (0 = not known), its id once it is here. */
   files: [string, string, number, string][];
 }
