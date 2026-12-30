@@ -76,7 +76,7 @@ const CHAPTERS: Chapter[] = [
       'Settings, on the right in the Playground: the shape, how many, the LoRAs and more. Only what your model takes is shown, and it is remembered. In a chat the same bar sets what the chat makes; Auto leaves it to the chat.',
       'Turn a LoRA on there and the next picture is made with it. Its trigger words are the little buttons below it: press those you want. What is on under Providers stays as it is.',
       'A seed is the number a picture grows from. Press it under a picture you like: the same seed with the same words gives the same picture, so you can change one thing at a time.',
-      'Upscale, another background, another light: Providers, ComfyUI, Get workflows. Choose by the picture, press Set up, and the Hub gets every file it needs.',
+      'Text to Image, Image Edit, Upscale, ControlNet: Providers, ComfyUI, Get workflows. Choose by the picture, press Set up, and the Hub gets every file it needs.',
       'NSFW LoRAs are off. They need your Civitai account and your word that you are 18 or older.',
       'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
   },
@@ -146,7 +146,7 @@ const CHAPTERS: Chapter[] = [
     when: 'For a few seconds of movement. It is the heaviest thing a computer can be asked for.',
     here: [{ need: 'From words or from a picture', name: 'Wan 2.2 5B', get: 'comfyui/wan2.2-5b', why: 'A few seconds of video take minutes. Best with 12 GB or more on the card.', size: '18 GB', from: ['comfyui'], best: true }],
     online: [{ need: 'Better quality, no waiting for your card', name: 'The video models of OpenRouter', why: 'One video can cost a few dollars. The chat asks every time.', from: ['openrouter'], best: true }],
-    tips: ['More kinds, such as LTX, or from a first to a last picture: Providers, ComfyUI, Get workflows, Videos. One press gets all the files.', 'Playground, Video: choose a picture and say what should happen in it. That works better than words alone.', 'Choose a video, and the new one goes on from its last moment.', 'Only the models on this computer start from a picture here.'],
+    tips: ['More kinds, such as LTX, or from a first to a last picture: Providers, ComfyUI, Get workflows. The tabs there are Text to Video, Image to Video and more. One press gets all the files.', 'Playground, Video: choose a picture and say what should happen in it. That works better than words alone.', 'Choose a video, and the new one goes on from its last moment.', 'Only the models on this computer start from a picture here.'],
   },
 ];
 

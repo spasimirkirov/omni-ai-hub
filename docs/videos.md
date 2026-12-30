@@ -7,7 +7,7 @@ makes it first. Its videos are at most five seconds, usually 832x480. In the Pla
 from its last moment. In the chat just say what should happen: "make a film of it, the fox runs away". The videos are kept in a folder for each chat: **Open Generated
 Videos**. A few seconds take minutes; a card with 12 GB or more is recommended.
 
-Others, such as LTX, Wan with a first and a last picture or HunyuanVideo, come as ready workflows: **Providers › ComfyUI › Get workflows**, under **Videos**. The Hub downloads
+Others, such as LTX, Wan with a first and a last picture or HunyuanVideo, come as ready workflows: **Providers › ComfyUI › Get workflows**, under **Text to Video**, **Image to Video** and **First + Last Frame**. The Hub downloads
 all that one needs. [How it works](comfyui.md#get-workflows)
 
 On the right in the Playground are the settings: the shape, the seconds, the seed, steps and what should not be in it. Only what the model takes is shown.

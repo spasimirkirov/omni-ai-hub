@@ -11,6 +11,9 @@ import { Button, cx, Input, Link, Modal, Note, Tabs, Toast, Toggle, useParts } f
 import { useDownloads } from './working.ts';
 
 const size = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+/** What a workflow does, in the words people know from ComfyUI. */
+const TASKS: [string, string][] = [['text-to-image', 'Text to Image'], ['image-edit', 'Image Edit'], ['upscale', 'Upscale'], ['controlnet', 'ControlNet'], ['inpaint-outpaint', 'Inpaint + Outpaint'],
+  ['text-to-video', 'Text to Video'], ['image-to-video', 'Image to Video'], ['first-last-frame', 'First + Last Frame']];
 const TONES = { good: 'text-good', warn: 'text-warn', bad: 'text-bad' };
 /** Those that are being set up now, whatever page is open. */
 const going = new Set<string>();
@@ -104,7 +107,7 @@ function Card({ flow, job, folder, onSetUp }: { flow: ReadyFlow; job?: Job; fold
       <div className="flex flex-1 flex-col gap-1.5 p-3">
         <b className="truncate text-[15px]" title={flow.name}>{flow.name}</b>
         <p className="line-clamp-3 min-h-[60px] text-[13px] leading-5 text-muted" title={flow.about}>{flow.about}</p>
-        <p className="mt-auto flex justify-between gap-2 text-[12px]"><span className="text-muted">{flow.pictures ? `Works on ${flow.pictures === 1 ? 'a picture' : `${flow.pictures} pictures`}` : 'From words'}</span>
+        <p className="mt-auto flex justify-between gap-2 text-[12px]"><span className="text-muted">{TASKS.find(([id]) => id === flow.task)?.[1]}{flow.pictures > 1 && ` · ${flow.pictures} pictures`}</span>
           <span className={flow.missing ? TONES[tone] : 'text-good'}>{flow.missing ? `${fit} · ${flow.missing < flow.size ? 'about ' : ''}${size(flow.missing)}` : 'All files are here'}</span></p>
       </div>
       <div className="relative border-t border-line p-2">
@@ -120,7 +123,7 @@ function Card({ flow, job, folder, onSetUp }: { flow: ReadyFlow; job?: Job; fold
 /** Ready workflows of ComfyUI: choose one, press once, and it is a model of the Hub with all its files. */
 export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () => void }) {
   const [all, setAll] = useState<ReadyFlow[] | null>(null);
-  const [kind, setKind] = useState<'all' | 'words' | 'edit' | 'video'>('all');
+  const [kind, setKind] = useState('all');
   const [words, setWords] = useState('');
   const [fits, setFits] = useState(() => localStorage.getItem('flows-fit') !== 'no');
   const [chosen, setChosen] = useState<ReadyFlow | null>(null);
@@ -129,15 +132,15 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   const look = useCallback(() => api.readyList().then(setAll, (e) => setSaid({ tone: 'bad', text: api.errorText(e) })), []);
   useEffect(() => { void look(); }, [look]);
   const asked = words.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = (all ?? []).filter((f) => (kind === 'all' || (kind === 'video' ? f.video : !f.video && (kind === 'edit') === f.pictures > 0)) && (!fits || f.fit === 'fits' || f.have || !f.missing)
+  const list = (all ?? []).filter((f) => (kind === 'all' || f.task === kind) && (!fits || f.fit === 'fits' || f.have || !f.missing)
     && asked.every((w) => `${f.name} ${f.about} ${f.tags.join(' ')}`.toLowerCase().includes(w)));
   const { part, pager } = useParts(list, 24, `${kind}|${words}|${fits}`);
   return (
     <div className="flex flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
       <p className="max-w-[100ch] text-muted">Choose what you want to do. The Hub gets every file the workflow needs, puts it where ComfyUI looks for it, and makes a model of the workflow for your programs and the Playground.</p>
+      <Tabs label="What it does" value={kind} onChange={setKind} tabs={[['all', 'All'], ...TASKS.filter(([id]) => !all || all.some((f) => f.task === id))]} />
       <div className="flex flex-wrap items-center gap-2">
-        <Tabs label="What it does" value={kind} onChange={setKind} tabs={[['all', 'All'], ['words', 'Pictures from words'], ['edit', 'Change a picture'], ['video', 'Videos']]} />
         <Input aria-label="Search workflows" placeholder="Search: upscale, anime, Qwen, Wan…" className="!w-auto min-w-44 flex-1" value={words} onChange={(e) => setWords(e.target.value)} />
         <span className="flex items-center gap-2 text-[13px]" title="Hides those your graphics card cannot hold whole">Only what fits<Toggle label="Only what fits" on={fits} onChange={(on) => { setFits(on); localStorage.setItem('flows-fit', on ? 'yes' : 'no'); }} /></span>
       </div>

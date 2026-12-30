@@ -49,7 +49,9 @@ fn strange(flow: &Value, info: &Value) -> BTreeSet<String> {
 
 /// Something the Hub cannot give a workflow: only words and pictures go in.
 fn asks_for_more(flow: &Value) -> bool {
-    nodes(flow).into_iter().filter(|n| on(n)).any(|n| matches!(n["type"].as_str(), Some("LoadVideo" | "LoadAudio" | "LoadImageMask" | "Load3D" | "VHS_LoadVideo")))
+    // The second output of LoadImage is what was painted over by hand.
+    let painted = |n: &Value| n["type"] == "LoadImage" && n["outputs"][1]["links"].as_array().is_some_and(|l| !l.is_empty());
+    nodes(flow).into_iter().filter(|n| on(n)).any(|n| painted(n) || matches!(n["type"].as_str(), Some("LoadVideo" | "LoadAudio" | "LoadImageMask" | "Load3D" | "VHS_LoadVideo")))
 }
 
 pub fn pictures(flow: &Value) -> usize {
@@ -111,6 +113,8 @@ pub struct Ready {
     pub name: String,
     pub about: String,
     pub video: bool,
+    /// "text-to-image", "image-to-video"…
+    pub task: &'static str,
     pub tags: Vec<String>,
     /// How many pictures it needs.
     pub pictures: usize,
@@ -129,6 +133,22 @@ pub struct Ready {
 fn name_of(title: &str) -> String {
     let kept: String = title.replace(": ", " ").chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '-' }).take(60).collect();
     kept.trim_matches([' ', '.']).into()
+}
+
+/// What it does, one word for a list to choose by.
+fn task_of(video: bool, pictures: usize, tags: &[String]) -> &'static str {
+    let is = |any: &[&str]| tags.iter().any(|t| any.contains(&t.as_str()));
+    match (video, pictures) {
+        (true, 0) => "text-to-video",
+        (true, _) if is(&["FLF2V"]) => "first-last-frame",
+        (true, _) => "image-to-video",
+        (false, 0) => "text-to-image",
+        _ if is(&["Image Upscale"]) => "upscale",
+        _ if is(&["Inpainting", "Outpainting"]) => "inpaint-outpaint",
+        _ if is(&["Image Edit"]) => "image-edit",
+        _ if is(&["ControlNet", "Depth", "Pose Map"]) => "controlnet",
+        _ => "image-edit",
+    }
 }
 
 /// Where the Python of a ComfyUI keeps its packages.
@@ -184,9 +204,10 @@ pub fn list(packages: &[PathBuf]) -> Arc<Vec<Ready>> {
             name = name_of(id);
             names.insert(name.clone());
         }
+        let tags: Vec<String> = t["tags"].as_array().into_iter().flatten().chain(t["models"].as_array().into_iter().flatten()).filter_map(|t| Some(t.as_str()?.to_string())).collect();
         Some((t["usage"].as_u64().unwrap_or(0), Ready {
             id: id.into(), name, about: t["description"].as_str().unwrap_or_default().chars().take(400).collect(), video: kind == "video", pictures: pictures(&flow), size: t["size"].as_u64().unwrap_or(0), needs,
-            tags: t["tags"].as_array().into_iter().flatten().chain(t["models"].as_array().into_iter().flatten()).filter_map(|t| Some(t.as_str()?.to_string())).collect(), ..Default::default()
+            task: task_of(kind == "video", pictures(&flow), &tags), tags, ..Default::default()
         }))
     }).collect();
     all.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
@@ -376,6 +397,15 @@ mod tests {
     }
 
     #[test]
+    fn each_says_what_it_does_and_none_asks_for_a_painted_mask() {
+        let tags = |t: &[&str]| t.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!([task_of(false, 0, &tags(&["ControlNet"])), task_of(false, 1, &tags(&["Image Upscale"])), task_of(false, 2, &[]), task_of(true, 0, &[]), task_of(true, 1, &tags(&["Video"])), task_of(true, 2, &tags(&["FLF2V"]))],
+            ["text-to-image", "upscale", "image-edit", "text-to-video", "image-to-video", "first-last-frame"]);
+        let load = |mask: Value| json!({"nodes": [{"type": "LoadImage", "outputs": [{"links": [1]}, {"links": mask}]}]});
+        assert!(asks_for_more(&load(json!([2]))) && !asks_for_more(&load(json!(null))) && !asks_for_more(&load(json!([]))));
+    }
+
+    #[test]
     fn the_quick_way_is_turned_on_and_nothing_else() {
         let mut graph = json!({"1": {"class_type": "PrimitiveBoolean", "inputs": {"value": false}, "_meta": {"title": "Enable 4steps LoRA?"}}, "2": {"class_type": "PrimitiveBoolean", "inputs": {"value": false}, "_meta": {"title": "Boolean (Enable LoRA?)"}}});
         hurry(&mut graph);
@@ -412,6 +442,9 @@ mod tests {
         let start = std::time::Instant::now();
         let all = list(&packages);
         println!("{} in {:?}, {} videos, {} with pictures", all.len(), start.elapsed(), all.iter().filter(|r| r.video).count(), all.iter().filter(|r| r.pictures > 0).count());
+        let mut tasks = BTreeMap::<&str, Vec<&str>>::new();
+        for r in all.iter() { tasks.entry(r.task).or_default().push(&r.id) }
+        for (t, ids) in &tasks { println!("{t}: {} {:?}", ids.len(), &ids[..ids.len().min(7)]) }
         let mut bad = BTreeMap::<String, Vec<&str>>::new();
         let mut sized = 0;
         for r in all.iter() {

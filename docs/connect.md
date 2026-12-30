@@ -266,11 +266,12 @@ Your program cannot delete models: the user does that.
 ### Whole workflows of ComfyUI
 
 ComfyUI brings many ready workflows: upscale a picture, change its background, turn it into a video, and so on. The Hub sets one up with everything
-it needs, and then it is a model like any other. `GET /v1/hub/workflows?service=video&search=wan` lists those that can be had
-(`service` is `images` or `video`, both filters may be left out):
+it needs, and then it is a model like any other. `GET /v1/hub/workflows?task=image-to-video&search=wan` lists those that can be had.
+`service` is `images` or `video`; `task` is `text-to-image`, `image-edit`, `upscale`, `controlnet`, `inpaint-outpaint`, `text-to-video`, `image-to-video` or
+`first-last-frame`. Every filter may be left out:
 
 ```json
-{ "object": "list", "data": [{ "id": "comfyui/ready/video_wan2_2_14B_i2v", "name": "Wan 2.2 14B Image to Video", "about": "…", "service": "video", "tags": ["Image to Video", "Wan2.2"],
+{ "object": "list", "data": [{ "id": "comfyui/ready/video_wan2_2_14B_i2v", "name": "Wan 2.2 14B Image to Video", "about": "…", "service": "video", "task": "image-to-video", "tags": ["Image to Video", "Wan2.2"],
   "pictures": 1, "size": 38010460570, "missing": 9500000000, "fit": "slower", "have": false, "model": null }] }
 ```
 

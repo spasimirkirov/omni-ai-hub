@@ -87,7 +87,7 @@ export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; tex
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
 /** A workflow that comes with ComfyUI. */
-export interface ReadyFlow { id: string; name: string; about: string; video: boolean; tags: string[]; pictures: number; size: number; missing: number; fit: Fit; have: boolean }
+export interface ReadyFlow { id: string; name: string; about: string; video: boolean; task: string; tags: string[]; pictures: number; size: number; missing: number; fit: Fit; have: boolean }
 export type FlowSource = { from: 'ready'; id: string } | { from: 'saved'; name: string } | { from: 'file'; name: string; text: string };
 /** What a workflow needs, before anything is downloaded. `problem`: why it cannot be used. */
 export interface FlowPlan {

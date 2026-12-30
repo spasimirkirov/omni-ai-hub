@@ -13,12 +13,12 @@ program that asks for one.
 
 ## Get workflows
 
-The easiest way to new things: **Providers › ComfyUI › Get workflows** shows the workflows that come with ComfyUI, each with a picture and what it does: new pictures,
-changing a picture (upscale, background, light, colours…) and videos. Press **Set up**. You see every file it needs, which ones you have already and how much is
+The easiest way to new things: **Providers › ComfyUI › Get workflows** shows the workflows that come with ComfyUI, each with a picture and what it does. The tabs are
+**Text to Image**, **Image Edit**, **Upscale**, **ControlNet**, **Inpaint + Outpaint**, **Text to Video**, **Image to Video** and **First + Last Frame**. Press **Set up**. You see every file it needs, which ones you have already and how much is
 left to download. One press more, and the Hub gets them, checks each by its SHA-256, puts it where ComfyUI looks for it and makes a model of the workflow. Then it is
 in the Playground under **Model**, and programs can use it.
 
-- Before anything is downloaded the Hub makes sure that it can run the workflow. Paid ones, those that need nodes of other people and those that work on a sound or a video are not in the list.
+- Before anything is downloaded the Hub makes sure that it can run the workflow. Paid ones, those that need nodes of other people and those that work on a sound, a video or a mask painted by hand are not in the list.
 - **Only what fits** hides what is too big for your graphics card to hold whole. Turn it off to see all: those work too, but slower.
 - When a workflow has a quick way (a “4 steps” or “Lightning” LoRA), the Hub turns it on.
 - The files come from Hugging Face. When the makers want an account, the window says so: [sign in](#loras) once.

@@ -237,7 +237,7 @@ async fn lora_picture(State(state): State<Shared>, Query(q): Query<HashMap<Strin
     }
 }
 
-/// ?service=video&search=upscale: whole workflows that come with ComfyUI. Each is had by its id, as a model is.
+/// ?service=video&task=image-to-video&search=upscale: whole workflows that come with ComfyUI. Each is had by its id, as a model is.
 async fn workflows(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     let mut all = match state.comfy.get() {
         Some(comfy) => comfy.ready_ones().await,
@@ -245,6 +245,9 @@ async fn workflows(State(state): State<Shared>, Query(q): Query<HashMap<String, 
     };
     if let Some(service) = q.get("service") {
         all.retain(|r| r.video == (service == "video"));
+    }
+    if let Some(task) = q.get("task") {
+        all.retain(|r| r.task == task);
     }
     let words = q.get("search").map(|w| w.to_lowercase()).unwrap_or_default();
     all.retain(|r| { let text = format!("{} {} {}", r.name, r.about, r.tags.join(" ")).to_lowercase(); words.split_whitespace().all(|w| text.contains(w)) });
