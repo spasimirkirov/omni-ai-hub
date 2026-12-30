@@ -72,7 +72,8 @@ const CHAPTERS: Chapter[] = [
     tips: [
       'Playground, Pictures: press New for a new picture, or choose one you made or uploaded and say what should change. What was just made is chosen by itself, so you go on from it.',
       'Write as you talk, in your own language and with typos: “Write my prompt better first” lets your chat model correct it before the picture is made. Under the picture you can read what it wrote.',
-      'A LoRA teaches a model a style or a character. New ones are under Providers, ComfyUI, Get LoRAs. Many need a sign-in to Civitai: Providers, LoRAs.',
+      'A LoRA teaches a model a style or a character. New ones are under Providers, ComfyUI, Get LoRAs. Many need a sign-in to Civitai: Providers, LoRAs. Press a card there to read what its maker allows.',
+      'NSFW LoRAs are off. They need your Civitai account and your word that you are 18 or older.',
       'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
   },
   {

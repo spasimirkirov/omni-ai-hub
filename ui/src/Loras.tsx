@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from './api.ts';
 import type { Lora, LorasView } from './types.ts';
-import { Button, Card, Confirm, Input, Select, Toast, Toggle } from './ui.tsx';
+import { CivitaiCard } from './Civitai.tsx';
+import { Button, Card, Confirm, Input, Modal, Select, Toast, Toggle } from './ui.tsx';
 
 /** What the user has to know before those for adults are shown. */
 const ADULTS = <span className="flex flex-col gap-2">
@@ -9,6 +10,13 @@ const ADULTS = <span className="flex flex-col gap-2">
   <span>Many models refuse to work with them or make bad pictures, and online providers do not take them at all.</span>
   <span>Never use them for pictures of real people or of anybody under 18. The Hub uses them for new pictures only, not for changing a picture you give it.</span>
 </span>;
+
+/** Before those for adults: an account at Civitai, then the word of the user that they are 18. */
+export function AdultsAsk({ account, onClose, onOn }: { account: boolean; onClose: () => void; onOn: () => Promise<unknown> }) {
+  const [has, setHas] = useState(account);
+  if (!has) return <Modal title="Those for adults need your Civitai account" onClose={onClose}><p className="mb-4 text-muted">Sign in to Civitai, or save a key of yours. LoRAs for everybody need no account.</p><CivitaiCard onSaved={() => void api.lorasView().then((v) => setHas(v.account))} /></Modal>;
+  return <Confirm title="Only for adults" text={ADULTS} action="I am 18 or older, show them" onClose={onClose} onConfirm={async () => { await api.lorasAdults(true); await onOn(); }} />;
+}
 
 /** The LoRAs of the user's ComfyUI, those for the model in use first. */
 export default function Loras({ using }: { using: string }) {
@@ -36,7 +44,7 @@ export default function Loras({ using }: { using: string }) {
         <p className="max-w-[100ch] text-muted">Small files that teach a model a style, a character or a thing. One works only with the kind of model it was made for. Those that are on are added to every picture made with that model, also for your programs. Put new files in the folder: they appear here by themselves.</p>
         <div className="mt-4 flex items-center gap-3 border-t border-line pt-4">
           <Toggle label="Show LoRAs for adults" on={view.adults} onChange={(on) => (on ? setAsking(true) : run(api.lorasAdults(false)))} />
-          <span>Show LoRAs for adults (18+)<span className="block text-[13px] text-muted">{view.adults ? 'Turn it off and they are neither shown nor used.' : view.hidden ? `${view.hidden} ${view.hidden === 1 ? 'is' : 'are'} hidden.` : 'Off: they are neither shown nor used.'}</span></span>
+          <span>Show LoRAs for adults (18+)<span className="block text-[13px] text-muted">{view.adults ? 'Turn it off and they are neither shown nor used.' : view.hidden ? `${view.hidden} ${view.hidden === 1 ? 'is' : 'are'} hidden.` : 'Off: they are neither shown nor used. It needs your Civitai account.'}</span></span>
         </div>
       </Card>
       {!own.length && <Card><p className="text-muted">You have none yet. Download one for your model, for example from Hugging Face or Civitai, and put the file in the folder.</p></Card>}
@@ -67,7 +75,7 @@ export default function Loras({ using }: { using: string }) {
         );
       })}
       {helpers.length > 0 && <Card title="Helpers"><p className="text-[13px] text-muted">These only make a model faster. The Hub uses them by itself when they fit: {helpers.map((l) => l.id).join(', ')}.</p></Card>}
-      {asking && <Confirm title="Only for adults" text={ADULTS} action="I am 18 or older, show them" onClose={() => setAsking(false)} onConfirm={async () => { await api.lorasAdults(true); setAsking(false); await look(); }} />}
+      {asking && <AdultsAsk account={view.account} onClose={() => setAsking(false)} onOn={look} />}
     </div>
   );
 }

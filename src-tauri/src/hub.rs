@@ -1033,6 +1033,8 @@ struct LorasView {
     bases: Vec<(&'static str, &'static str)>,
     /// The user has said they are 18 and want them.
     adults: bool,
+    /// Those for adults can be turned on only with an account at Civitai.
+    account: bool,
     /// How many are not shown because of that.
     hidden: usize,
     folder: String,
@@ -1043,12 +1045,12 @@ struct LorasView {
 #[tauri::command]
 async fn loras_view(hub: State<'_, Hub>) -> Answer<LorasView> {
     let provider = hub.comfy_provider();
-    let adults = hub.store.config().adult_loras;
+    let adults = adult_loras(&hub)?;
     let mut loras = hub.comfy().loras(&provider).await;
     let before = loras.len();
     loras.retain(|l| adults || !l.adult);
     let models = provider.models.iter().filter(|m| !m.id.starts_with("workflow/")).map(|m| (m.id.clone(), crate::comfy_loras::base_of(&m.id))).collect();
-    Ok(LorasView { hidden: before - loras.len(), loras, bases: crate::comfy_loras::BASES.to_vec(), adults, folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
+    Ok(LorasView { account: at_civitai(&hub), hidden: before - loras.len(), loras, bases: crate::comfy_loras::BASES.to_vec(), adults, folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
 }
 
 #[tauri::command(async)]
@@ -1064,10 +1066,32 @@ fn lora_set(hub: State<'_, Hub>, id: String, chosen: crate::comfy_loras::Chosen)
 
 #[tauri::command(async)]
 fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
+    if on && !at_civitai(&hub) {
+        return Err("Sign in to Civitai first, or save a Civitai key.".into());
+    }
     hub.store.update(|config| {
         config.adult_loras = on;
         Ok(())
     })
+}
+
+/// Whether the user has an account at Civitai here: signed in, or with a key. One whose sign-in ran out still has it.
+fn at_civitai(hub: &Hub) -> bool {
+    let vault = hub.store.vault();
+    vault.get(crate::comfy_lora_shop::KEY).is_some() || crate::civitai_login::who(vault).is_some() || crate::civitai_login::has_ended(vault)
+}
+
+/// Those for adults: only for who said they are 18 and has an account at Civitai. Without the account they go off for everything.
+fn adult_loras(hub: &Hub) -> Answer<bool> {
+    let on = hub.store.config().adult_loras;
+    if on && !at_civitai(hub) {
+        hub.store.update(|config| {
+            config.adult_loras = false;
+            Ok(())
+        })?;
+        return Ok(false);
+    }
+    Ok(on)
 }
 
 fn civitai(hub: &Hub) -> crate::comfy_lora_shop::Site {
@@ -1114,13 +1138,14 @@ async fn civitai_save(hub: State<'_, Hub>, address: String, key: String, remove:
         config.civitai_address = if address == CIVITAI { String::new() } else { address };
         Ok(())
     })?;
+    adult_loras(&hub)?;
     Ok(said)
 }
 
 #[tauri::command]
-async fn lora_search(hub: State<'_, Hub>, from: String, base: String, words: String, newest: bool, next: String) -> Answer<crate::comfy_lora_shop::Page> {
-    let adults = hub.store.config().adult_loras;
-    crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &from, &base, &words, newest, &next, adults).await
+async fn lora_search(hub: State<'_, Hub>, mut wanted: crate::comfy_lora_shop::Wanted) -> Answer<crate::comfy_lora_shop::Page> {
+    wanted.adult = wanted.adult && adult_loras(&hub)?;
+    crate::comfy_lora_shop::search(&crate::engine::client(), &civitai(&hub), &wanted).await
 }
 
 /// The user signs in in the browser: nothing to copy.
@@ -1141,12 +1166,13 @@ async fn civitai_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
 #[tauri::command(async)]
 fn civitai_sign_out(hub: State<'_, Hub>) {
     crate::civitai_login::forget(hub.store.vault());
+    let _ = adult_loras(&hub);
 }
 
 /// Downloads one. It is not turned on: it would change every picture.
 #[tauri::command]
 async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -> Answer<String> {
-    let adults = hub.store.config().adult_loras;
+    let adults = adult_loras(&hub)?;
     let client = crate::engine::client();
     let mut site = civitai(&hub);
     // Who is signed in needs no key. When both are there the key is kept for the day the sign-in ends.

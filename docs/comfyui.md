@@ -18,12 +18,14 @@ which model it is for and shows it there; if it cannot tell, say so under **Chan
 with that kind of model, as strong as its slider says. **Open the folder** is where new ones go. Words a LoRA listens to are put before
 the prompt. They are not added to workflows of your own: a workflow says itself what it uses.
 
-LoRAs for adults (18+) are hidden and not used until you say that you are 18 and want them. The Hub knows them by their name and
+LoRAs for adults (18+) are hidden and not used until you sign in to Civitai (or save a key) and say that you are 18 and want them.
+Sign out, and they are off again. The Hub knows them by their name and
 notes, so it can miss one: mark it under **Change**. They are used for new pictures only, never for changing a picture you give, and
 many models refuse them. Do not make such pictures of real people or of anybody under 18.
 
 **Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and
-put in the folder of your ComfyUI. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
+put in the folder of your ComfyUI. **SFW** and **NSFW** choose what you see: SFW is on, NSFW is off every time you open the page. The row
+beside them shows only styles, characters, clothing and so on (Civitai only). Press a card for its words, its tags and all that its maker allows. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
 Civitai let only signed in people download: press **Sign in with Civitai** under **Providers › LoRAs**, or paste a free key there. The
 sign-in lets the Hub look at models and download them, nothing else; tick **Stay connected** on the page of Civitai, or it lasts an hour. Both are kept in the safe place of your system and sent only to
 Civitai; a key also to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
