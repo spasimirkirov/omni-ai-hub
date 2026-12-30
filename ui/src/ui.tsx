@@ -73,9 +73,10 @@ export const Card = ({ title, side, children, className }: { title?: ReactNode; 
   </section>
 );
 
-export function Screen({ title, about, side, children }: { title: string; about?: ReactNode; side?: ReactNode; children: ReactNode }) {
+/** `two`: its cards stand in two columns when the window is wide. */
+export function Screen({ title, about, side, two, children }: { title: string; about?: ReactNode; side?: ReactNode; two?: boolean; children: ReactNode }) {
   return (
-    <div className="mx-auto flex max-w-[1040px] flex-col gap-4 p-6">
+    <div className="flex flex-col gap-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold">{title}</h1>
@@ -83,7 +84,7 @@ export function Screen({ title, about, side, children }: { title: string; about?
         </div>
         <div className="flex items-center gap-2">{side}</div>
       </header>
-      {children}
+      {two ? <div className="grid items-start gap-4 min-[1300px]:grid-cols-2">{children}</div> : children}
     </div>
   );
 }
@@ -152,7 +153,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, []);
   return (
     <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
-      className={cx('m-auto max-h-[90vh] w-full overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/50', wide ? 'max-w-[860px]' : 'max-w-[480px]')}>
+      className={cx('m-auto max-h-[90vh] w-full overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/50', wide ? 'max-w-[1400px]' : 'max-w-[480px]')}>
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 className="text-[17px] font-semibold">{title}</h2>
         <button type="button" aria-label="Close" className="rounded px-2 text-muted hover:text-ink" onClick={onClose}>✕</button>

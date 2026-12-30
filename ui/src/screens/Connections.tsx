@@ -144,7 +144,7 @@ export default function Connections() {
   };
   const keyed = all.apps.filter((a) => !a.program);
   return (
-    <Screen title="Connections" about="The programs that use your models.">
+    <Screen title="Connections" about="The programs that use your models." two>
       {error && <Note tone="bad">{error}</Note>}
       <Programs onOpen={setOpen} onError={setError} />
       <Card title="Programs with a key">

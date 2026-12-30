@@ -189,17 +189,21 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
     } catch (e) { setState({ busy: false, error: api.errorText(e), shown: null }); }
   };
   return (
+    <div className="grid items-start gap-4 min-[1200px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
     <Card>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ready && !state.busy) void run(); }}>
         <Field label="Model">{(id) => <ModelSelect id={id} label="Model" value={model} onChange={setPicked} options={options} />}</Field>
         {fields(model)}
         <div className="flex gap-2"><Button look="main" type="submit" busy={state.busy} disabled={!ready}>Run</Button>{!audio && kind !== 'stt' && <Copy label="Copy as code" text={asCurl(base, path, body(model))} />}</div>
       </form>
-      <div className="mt-3" aria-live="polite">
+    </Card>
+    <Card title="Answer">
+      <div aria-live="polite">
         {state.error && <Note tone="bad">{state.error}</Note>}
-        {state.shown}
+        {state.shown ?? (!state.error && <p className="text-muted">{state.busy ? 'Working on it…' : 'It comes here.'}</p>)}
       </div>
     </Card>
+    </div>
   );
 }
 
@@ -223,7 +227,7 @@ function Pictures({ list, about, session }: { list: string[]; about: string; ses
     <>
       {list.map((b64, i) => {
         const type = b64.startsWith('/9j/') ? 'jpeg' : b64.startsWith('UklGR') ? 'webp' : 'png';
-        return <img key={i} src={`data:image/${type};base64,${b64}`} alt={about} className="mb-2 max-h-[50vh] rounded-lg" />;
+        return <img key={i} src={`data:image/${type};base64,${b64}`} alt={about} className="mb-2 max-h-[72vh] rounded-lg" />;
       })}
       {kept.paths.length > 0 && <p className="text-[13px] text-muted">Saved: <span className="select-text">{kept.paths.join(', ')}</span></p>}
       {kept.error && <Note tone="warn">{kept.error}</Note>}

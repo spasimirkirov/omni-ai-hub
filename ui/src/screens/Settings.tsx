@@ -21,7 +21,7 @@ export default function SettingsScreen() {
     setLooking(false);
   };
   return (
-    <Screen title="Settings">
+    <Screen title="Settings" two>
       {message && <Note tone={message.tone}>{message.text}</Note>}
       <Card title="Gateway">
         <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void run(api.setPort(Number(port) || 0), `Now at port ${port}. Change the address in your programs.`); }}>
@@ -75,7 +75,7 @@ export default function SettingsScreen() {
         <p className="text-muted">Keys are in the key store of your system. Your conversations, pictures and recordings are never saved. The rest of the setup is in</p>
         <code className="mt-1 block font-mono text-[13px] break-all select-text">{all.config_path}</code>
       </Card>
-      <p className="text-center text-[13px] text-muted">
+      <p className="self-end text-[13px] text-muted">
         Omni AI Hub is free and open source. <Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link> · <Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link>
       </p>
     </Screen>

@@ -108,7 +108,7 @@ export default function Tools() {
   if (!view) return <p role="status" className="p-6 text-muted">{error || 'Reading…'}</p>;
   const has = (id: string) => view.servers.some((s) => s.ready === id);
   return (
-    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it.">
+    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it." two>
       {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
       {view.servers.length > 0 && (
         <Card title="Yours">
