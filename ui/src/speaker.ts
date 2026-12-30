@@ -1,3 +1,5 @@
+import { sentences } from './chat.ts';
+
 /** How many sentences are made while one is playing. */
 const AHEAD = 2;
 
@@ -60,4 +62,30 @@ export class Speaker {
       if (sound !== null) await this.#play(sound, signal).catch((error) => { if (!this.#told) { this.#told = true; this.#onError(error); } });
     }
   }
+}
+
+/** Cuts growing answers into sentences. `at` says which answer the text is of. */
+export class Reader {
+  private at = -1;
+  private seen = 0;
+  private rest = '';
+  private readonly say: (sentence: string) => void;
+  constructor(say: (sentence: string) => void) { this.say = say; }
+  take(at: number, text: string) {
+    if (at !== this.at) {
+      this.end();
+      this.at = at;
+      this.seen = 0;
+    }
+    const [whole, rest] = sentences(this.rest + text.slice(this.seen), false);
+    this.seen = text.length;
+    this.rest = rest;
+    whole.forEach(this.say);
+  }
+  /** Nothing more is written: what is left is said too. */
+  end() {
+    sentences(this.rest, true)[0].forEach(this.say);
+    this.rest = '';
+  }
+  reset() { this.at = -1; this.seen = 0; this.rest = ''; }
 }

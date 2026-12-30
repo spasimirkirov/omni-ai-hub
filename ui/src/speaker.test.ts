@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Speaker } from './speaker.ts';
+import { Reader, Speaker } from './speaker.ts';
 
 const later = () => new Promise((r) => setTimeout(r, 1));
 
@@ -43,4 +43,18 @@ test('a sentence that cannot be made is told once and does not stop the others',
   speaker.say('bad'); speaker.say('bad'); speaker.say('good');
   await speaker.quiet();
   assert.deepEqual([played, errors.length], [['good'], 1]);
+});
+
+test('an answer is read sentence by sentence while it grows', () => {
+  const said: string[] = [];
+  const reader = new Reader((s) => said.push(s));
+  reader.take(1, 'Hello the');
+  reader.take(1, 'Hello there. How are');
+  reader.take(1, 'Hello there. How are');
+  assert.deepEqual(said, ['Hello there.']);
+  reader.take(3, 'I looked');
+  assert.deepEqual(said, ['Hello there.', 'How are'], 'what an answer before a tool ended with is not lost');
+  reader.end();
+  reader.end();
+  assert.deepEqual(said, ['Hello there.', 'How are', 'I looked']);
 });

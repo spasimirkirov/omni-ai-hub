@@ -11,6 +11,7 @@ import { choices, count, inUse, moment, money, seconds } from './logic.ts';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
+import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Service, ToolServer } from './types.ts';
 import { Button, Card, Confirm, cx, Field, Input, Modal, ModelSelect, Note, TextArea, Toggle } from './ui.tsx';
 
@@ -122,6 +123,25 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
   const first = inUse(all.uses, 'chat')[0];
   const options = choices(all.providers, all.aliases, 'chat').sort((a, b) => Number(b.id === first) - Number(a.id === first));
   const model = options.some((o) => o.id === chat.model) ? chat.model : options[0]?.id ?? '';
+  const preferred = (s: Service) => { const all_ = choices(all.providers, all.aliases, s); return all_.find((o) => o.id === inUse(all.uses, s)[0])?.id ?? all_[0]?.id ?? ''; };
+  const stt = preferred('stt');
+  const tts = preferred('tts');
+  // Said while an answer is still being written: it is sent after it.
+  const [heard, setHeard] = useState('');
+  const talk = useTalk({ stt, tts, onError: setError, onHeard: (said) => setHeard((h) => `${h} ${said}`.trim()) });
+  const [writingDown, setWritingDown] = useState(false);
+  const { release, hush } = talk;
+  useEffect(() => { if (!visible) { release(); hush(); } }, [visible]);
+  useEffect(() => {
+    if (!heard || busy) return;
+    setHeard('');
+    void send(heard);
+  }, [heard, busy]);
+  const missing = (s: 'stt' | 'tts') => setError(s === 'stt' ? 'No model for hearing is on yet. Turn one on under Hearing.' : 'No model for a voice is on yet. Turn one on under Voice.');
+  const dictated = async (file: File) => {
+    setWritingDown(true);
+    try { const said = await written(file, stt); if (said) setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said)); else setError('No words were heard.'); } catch (e) { setError(api.errorText(e)); } finally { setWritingDown(false); }
+  };
   const can = (s: Service) => !!options.find((o) => o.id === model)?.services.includes(s);
 
   const keep = async (c: Chat) => { try { await api.saveChat(c.id, { ...c, items: c.items.map(light) }); await refresh(); } catch (e) { setError(api.errorText(e)); } };
@@ -181,19 +201,22 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     return paths;
   };
 
-  const send = async () => {
-    if (!text.trim() || busy || !model) return;
-    const started: Chat = { ...chat, model, name: chat.name || nameOf(text), items: [...chat.items, { role: 'user', text: text.trim(), ...(images.length > 0 && { [can('vision') ? 'images' : 'unseen']: images }) }] };
+  /** `said`: what was heard; what is being typed stays. */
+  const send = async (said?: string) => {
+    const words = (said ?? text).trim();
+    if (!words || busy || !model) return;
+    const started: Chat = { ...chat, model, name: chat.name || nameOf(words), items: [...chat.items, { role: 'user', text: words, ...(images.length > 0 && { [can('vision') ? 'images' : 'unseen']: images }) }] };
     // A model that cannot see still may change the picture with a tool.
     const attached = images;
     let now = started;
     const put = (c: Chat) => { now = { ...c, changed: Date.now() }; setChat(now); };
     work.current = { stopped: false, stop: () => {} };
     put(started);
-    setText('');
+    if (said === undefined) setText('');
     setImages([]);
     setError('');
     setBusy(true);
+    talk.begin();
     await keep(now);
     const made = () => now.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).flatMap((c) => c.result?.made ?? []);
     let mine: ReturnType<typeof readyTools> = [];
@@ -252,12 +275,18 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
           setNote('');
           try { return said && said.status < 300 ? String((JSON.parse(said.text) as { choices: { message: { content: string } }[] }).choices[0]!.message.content) : ''; } catch { return ''; }
         },
-        onChange: (items, summary) => put({ ...now, items, summary }), stopped: () => work.current.stopped,
+        onChange: (items, summary) => {
+          put({ ...now, items, summary });
+          const at = items.length - 1;
+          const written = items[at];
+          if (at >= started.items.length && written?.role === 'assistant') talk.reader.take(at, written.text);
+        }, stopped: () => work.current.stopped,
       });
     } catch (e) {
       const problem = api.errorText(e);
       put({ ...now, items: now.items.at(-1)?.role === 'assistant' ? [...now.items.slice(0, -1), { ...(now.items.at(-1) as Answer), error: problem }] : [...now.items, { role: 'assistant', text: '', error: problem }] });
     }
+    if (work.current.stopped) talk.hush(); else talk.reader.end();
     setBusy(false);
     setNote('');
     setAsking(null);
@@ -313,6 +342,18 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
                 className={cx('rounded-full border px-2.5 py-0.5', on ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line text-muted hover:text-ink')}>{on && '✓ '}{s.name}</button>;
             })}
             <button type="button" className="px-2 py-0.5 text-muted hover:text-ink" onClick={() => go('tools')}>+ Add tools</button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]" role="group" aria-label="Voice in this chat">
+            <span className="text-muted">Voice:</span>
+            {stt ? <Microphone label={writingDown ? 'Writing it down…' : 'Dictate'} disabled={writingDown || talk.hands !== 'off'} onDone={(f) => void dictated(f)} onError={setError} /> : <Button onClick={() => missing('stt')}>Dictate</Button>}
+            {talk.hands === 'off'
+              ? <Button onClick={() => { if (!stt) return missing('stt'); if (!tts) return missing('tts'); talk.setReading(true); void talk.listen(); }}>Talk, hands free</Button>
+              : <Button look="danger" onClick={talk.release}>Stop listening</Button>}
+            {talk.hands !== 'off' && <span role="status" className={talk.hands === 'hearing' ? 'font-semibold text-accent' : 'text-muted'}>{{ starting: 'starting…', listening: 'listening, just speak', hearing: '● I hear you' }[talk.hands]}</span>}
+            <span className="flex-1" />
+            {talk.speaking && <Button onClick={talk.hush}>Stop talking</Button>}
+            {talk.reading && tts && <VoiceSelect model={tts} value={talk.voice} onChange={talk.setVoice} />}
+            <span className="text-muted">Read aloud</span><Toggle label="Read aloud" on={talk.reading} onChange={(on) => (tts ? talk.setReading(on) : missing('tts'))} />
           </div>
           {images.length > 0 && <div className="mt-2 flex gap-2">{images.map((src, i) => <button key={i} type="button" title="Remove" aria-label={`Remove picture ${i + 1}`} onClick={() => setImages(images.filter((_, n) => n !== i))}><img src={src} alt="" className="h-14 rounded" /></button>)}</div>}
           {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}

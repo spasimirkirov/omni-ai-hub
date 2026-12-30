@@ -61,6 +61,7 @@ leaves it running in the tray.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
+- **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
 - **Pictures without another program**, with Stable Diffusion run by the Hub: [how it works](docs/stable-diffusion.md).
 - **Pictures with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,

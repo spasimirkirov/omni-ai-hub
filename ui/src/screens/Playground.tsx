@@ -3,9 +3,10 @@ import type { ReactNode } from 'react';
 import * as api from '../api.ts';
 import { chatReader } from '../chat.ts';
 import ChatRoom from '../ChatRoom.tsx';
-import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS, wav } from '../logic.ts';
+import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from '../logic.ts';
 import { asCurl } from '../snippets.ts';
 import { useHub } from '../state.tsx';
+import { Microphone, VoiceSelect } from '../Voice.tsx';
 import type { Row, Service } from '../types.ts';
 import { Button, Card, Copy, Field, Input, ModelSelect, Note, Screen, Select, Tabs, TextArea } from '../ui.tsx';
 
@@ -259,71 +260,12 @@ function Images() {
   );
 }
 
-function VoiceSelect({ model, value, onChange }: { model: string; value: string; onChange: (v: string) => void }) {
-  const [voices, setVoices] = useState<{ id: string; name: string }[]>([]);
-  useEffect(() => {
-    let current = true;
-    setVoices([]);
-    if (model) api.ask({ path: `/audio/voices?model=${encodeURIComponent(model)}` }).then((a) => {
-      const list = parsed<{ data: { id: string; name: string }[] }>(a).data;
-      if (!current) return;
-      setVoices(list);
-      onChange(list[0]?.id ?? '');
-    }, () => {});
-    return () => { current = false; };
-  }, [model, onChange]);
-  return <Field label="Voice">{(id) => voices.length
-    ? <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>{voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select>
-    : <Input id={id} value={value} placeholder="Name of a voice" onChange={(e) => onChange(e.target.value)} />}</Field>;
-}
-
 function Speech() {
   const [text, setText] = useState('');
   const [voice, setVoice] = useState('');
   return <Single kind="tts" path="/audio/speech" ready={!!text.trim()} body={(model) => ({ model, input: text, ...(voice && { voice }) })}
     fields={(model) => <><VoiceSelect model={model} value={voice} onChange={setVoice} /><TextArea label="Text" placeholder="What should it say?" value={text} onChange={setText} /></>}
     show={(a) => <audio controls autoPlay src={`data:${a.contentType};base64,${a.base64}`} />} />;
-}
-
-/** Records until it is pressed again; at most five minutes. */
-function Microphone({ onDone, onError }: { onDone: (file: File) => void; onError: (text: string) => void }) {
-  const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
-  const [since, setSince] = useState(0);
-  useEffect(() => {
-    if (!recorder) return;
-    const timer = setInterval(() => setSince((s) => s + 1), 1000);
-    const end = setTimeout(() => recorder.stop(), 5 * 60_000);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(end);
-      // Leaving the page turns the microphone off.
-      recorder.stream.getTracks().forEach((t) => t.stop());
-    };
-  }, [recorder]);
-  const start = async () => {
-    onError('');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const made = new MediaRecorder(stream);
-      const parts: Blob[] = [];
-      made.ondataavailable = (e) => parts.push(e.data);
-      made.onstop = async () => {
-        setRecorder(null);
-        const context = new AudioContext({ sampleRate: 16000 });
-        try {
-          const sound = await context.decodeAudioData(await new Blob(parts).arrayBuffer());
-          onDone(new File([wav(sound.getChannelData(0), sound.sampleRate)], 'recording.wav', { type: 'audio/wav' }));
-        } catch { onError('Nothing was recorded.'); } finally { void context.close(); }
-      };
-      made.start();
-      setSince(0);
-      setRecorder(made);
-    } catch (e) {
-      const refused = e instanceof DOMException && e.name === 'NotAllowedError';
-      onError(refused ? 'The microphone is not allowed. Allow it for Omni AI Hub in the settings of your system.' : 'No microphone could be used.');
-    }
-  };
-  return recorder ? <Button look="danger" onClick={() => recorder.stop()}>Stop ({since} s)</Button> : <Button onClick={() => void start()}>Record</Button>;
 }
 
 function Hearing() {

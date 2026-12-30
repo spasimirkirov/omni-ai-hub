@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>To try your hearing models in the Playground. A recording is not saved.</string>
+  <string>To dictate and talk in the Playground. What you say goes to the hearing model you chose. A recording is not saved.</string>
 </dict>
 </plist>
