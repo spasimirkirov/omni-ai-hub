@@ -565,17 +565,26 @@ struct Offers {
 }
 
 #[tauri::command]
-async fn offers(hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
+async fn offers(app: AppHandle, hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
     let config = hub.store.config();
     let looks = config.providers.iter().map(|provider| {
         let (client, key) = (hub.state.client.clone(), hub.store.key(&provider.id));
+        let (comfy, app) = (hub.comfy().clone(), app.clone());
         async move {
-            let look = tokio::time::timeout(Duration::from_secs(12), list_models(&client, provider, &key)).await;
+            let ask = async {
+                // It has models while it rests too.
+                match if provider.preset == comfy::PRESET { comfy.models(provider).await } else { None } {
+                    Some(models) => Ok(models),
+                    None => list_models(&client, provider, &key).await,
+                }
+            };
+            let look = tokio::time::timeout(Duration::from_secs(12), ask).await;
             let (models, problem) = match look {
                 Ok(Ok(models)) => (models, None),
                 Ok(Err(error)) => (vec![], Some(error.message)),
                 Err(_) => (vec![], Some(format!("{} did not answer in time.", provider.name))),
             };
+            let _ = app.emit("looking", (&provider.id, match (models.len(), &problem) { (_, Some(_)) => "does not answer".into(), (1, _) => "1 model".into(), (n, _) => format!("{n} models") }));
             Offers { provider: provider.id.clone(), models, problem }
         }
     });
@@ -640,9 +649,12 @@ fn speech_language(hub: State<'_, Hub>, language: String) -> Answer<()> {
 }
 
 #[tauri::command]
-async fn comfy_view(hub: State<'_, Hub>) -> Answer<comfy::View> {
-    hub.comfy().notice_new().await;
-    Ok(hub.comfy().view(&hub.comfy_provider()).await)
+async fn comfy_view(app: AppHandle, hub: State<'_, Hub>) -> Answer<comfy::View> {
+    let view = hub.comfy().view(&hub.comfy_provider(), |step, found| drop(app.emit("looking", (step, found)))).await;
+    if view.running {
+        hub.comfy().notice_new().await;
+    }
+    Ok(view)
 }
 
 /// Uses the ComfyUI in this folder ("" = only one that runs already): starts it, and turns on what it can make.
@@ -656,20 +668,33 @@ async fn use_comfy(hub: &Hub, folder: &str) -> Answer<ProviderView> {
         "" => String::new(),
         named => comfy::recognise(std::path::Path::new(named)).ok_or("There is no ComfyUI in this folder. Choose the one that holds python_embeded, or main.py with its venv.")?.folder.display().to_string(),
     };
+    let mut provider = hub.comfy_provider();
+    // What another copy of ours has loaded is of no use to this one.
+    if hub.store.config().comfy_folder != folder {
+        hub.comfy().leave().await;
+    }
     hub.store.update(|config| {
-        config.comfy_folder = folder;
+        config.use_comfy(&folder);
         Ok(())
     })?;
-    let mut provider = hub.comfy_provider();
-    let mut offered = hub.offered(&provider, "").await?;
+    // Read from the disk when it rests: it is started when something is asked of it.
+    let mut offered = match hub.comfy().models(&provider).await {
+        Some(models) => models,
+        None => hub.offered(&provider, "").await?,
+    };
     // The first one is used for pictures when nothing was chosen.
     offered.sort_by_key(|m| crate::comfy_recipes::rank(&m.id));
-    for model in offered {
-        if !provider.models.iter().any(|m| m.id == model.id) {
-            provider.models.push(ModelEntry { id: model.id, services: model.services, ..Default::default() });
-        }
+    // Only the first time: afterwards the user has said what is on, and only what is new comes on.
+    if provider.models.is_empty() {
+        provider.models = offered.iter().map(|m| ModelEntry { id: m.id.clone(), services: m.services.clone(), ..Default::default() }).collect();
     }
-    hub.save_provider(provider, &KeyChange::Keep, "")
+    let there: Vec<_> = offered.into_iter().map(|m| (m.id, m.services)).collect();
+    let saved = hub.save_provider(provider, &KeyChange::Keep, "")?;
+    hub.store.update(|config| {
+        config.comfy_has(&there);
+        Ok(())
+    })?;
+    Ok(hub.store.provider(&saved.provider.id).map_or(saved, |p| hub.view(&p, &[])))
 }
 
 #[tauri::command]
@@ -843,15 +868,41 @@ fn tool_call_stop(hub: State<'_, Hub>, call: u32) {
 }
 
 /// A workflow of the user becomes a model like the others.
-#[tauri::command(async)]
-fn comfy_save_workflow(hub: State<'_, Hub>, name: String, text: String) -> Answer<()> {
-    let id = format!("workflow/{}", hub.comfy().save_workflow(&name, &text)?);
+#[tauri::command]
+async fn comfy_save_workflow(hub: State<'_, Hub>, name: String, text: String) -> Answer<()> {
+    let name = hub.comfy().add_workflow(&hub.comfy_provider(), &name, &text).await?;
+    turn_on_workflow(&hub, &name)
+}
+
+/// One that is saved in ComfyUI becomes a model too.
+#[tauri::command]
+async fn comfy_take_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
+    let name = hub.comfy().take_workflow(&hub.comfy_provider(), &name).await?;
+    turn_on_workflow(&hub, &name)
+}
+
+fn turn_on_workflow(hub: &Hub, name: &str) -> Answer<()> {
+    let id = format!("workflow/{name}");
+    let services = hub.comfy().own_models().into_iter().find(|m| m.id == id).map_or_else(|| vec!["images".into()], |m| m.services);
     let mut provider = hub.comfy_provider();
     if !provider.models.iter().any(|m| m.id == id) {
-        provider.models.push(ModelEntry { id, services: vec!["images".into()], ..Default::default() });
+        provider.models.push(ModelEntry { id, services, ..Default::default() });
         hub.save_provider(provider, &KeyChange::Keep, "")?;
     }
     Ok(())
+}
+
+/// Looks through the disks for copies of ComfyUI, and says how many there are.
+#[tauri::command]
+async fn comfy_search(hub: State<'_, Hub>) -> Answer<usize> {
+    Ok(hub.comfy().search().await.len())
+}
+
+/// ComfyUI's own window, in the browser.
+#[tauri::command]
+async fn comfy_open(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
+    let address = hub.comfy().open(&hub.comfy_provider()).await.map_err(|e| e.message)?;
+    app.opener().open_url(address, None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"))
 }
 
 #[tauri::command(async)]
@@ -1475,7 +1526,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

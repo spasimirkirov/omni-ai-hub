@@ -9,6 +9,7 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::comfy_flows::{self, Saved};
 use crate::comfy_get::{self, Downloads};
 use crate::comfy_recipes::{self as recipes, Files, Wish};
 use crate::config::{host_kind, HostKind, Provider};
@@ -50,6 +51,31 @@ impl Copy {
         }
         let shared = self.folder.parent().and_then(Path::parent).map(|p| p.join("ComfyUI-Shared/models")).filter(|p| self.kind == "desktop" && p.is_dir());
         shared.unwrap_or_else(|| self.main.with_file_name("models"))
+    }
+
+    /// What is on the disk, whether it runs or not.
+    fn files(&self) -> Files {
+        crate::comfy_disk::files(&self.model_folders(), &self.settings())
+    }
+
+    fn model_folders(&self) -> [PathBuf; 2] {
+        [self.models(), self.main.with_file_name("models")]
+    }
+
+    fn settings(&self) -> Vec<PathBuf> {
+        let mut settings = vec![self.main.with_file_name("extra_model_paths.yaml")];
+        settings.extend(self.args.iter().skip_while(|a| *a != "--extra-model-paths-config").nth(1).map(PathBuf::from));
+        settings
+    }
+
+    /// Where its own window saves workflows.
+    fn flows(&self) -> PathBuf {
+        let home = if self.kind == "old_desktop" { self.folder.clone() } else { self.main.parent().unwrap_or(&self.folder).to_path_buf() };
+        home.join("user/default/workflows")
+    }
+
+    fn saved(&self) -> Vec<Saved> {
+        comfy_flows::saved(&self.flows(), &crate::comfy_disk::names(&self.model_folders(), &self.settings()))
     }
 }
 
@@ -134,14 +160,20 @@ fn desktop_data() -> Option<PathBuf> {
     Some(dir.join("Comfy Desktop"))
 }
 
-/// The places where people keep it. Only names are looked at, nothing is read in depth.
-pub fn find_copies() -> Vec<Copy> {
+/// Those that say themselves where they are: nothing is searched for.
+fn installed() -> Vec<Copy> {
     let mut found: Vec<Copy> = desktop_data().map(|d| of_desktop(&d)).unwrap_or_default();
     // Its newer version on Linux.
     if let (true, Some(home)) = (cfg!(target_os = "linux"), std::env::var_os("HOME")) {
         found.extend(of_desktop(&PathBuf::from(home).join(".local/share/comfyui-desktop-2")));
     }
     found.extend(old_places().and_then(|(program, data)| find_old(&program, &data)));
+    found
+}
+
+/// The places where people keep it. Only names are looked at, nothing is read in depth.
+pub fn find_copies() -> Vec<Copy> {
+    let mut found = installed();
     let mut places: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from) {
         places.extend(["", "Desktop", "Downloads", "Documents"].map(|d| home.join(d)));
@@ -172,6 +204,8 @@ struct Up {
     process: Running,
     port: u16,
     asked: Instant,
+    /// The user works in its window: it is not ended by itself.
+    open: bool,
 }
 
 pub struct Comfy {
@@ -189,20 +223,43 @@ pub struct View {
     copies: Vec<Copy>,
     /// The one the Hub starts.
     folder: String,
-    running: bool,
+    pub running: bool,
     /// Started by the Hub.
     ours: bool,
     version: String,
+    /// What it can make, asked from it or read from the disk.
+    models: Vec<OfferedModel>,
     /// Models that lack a file, and which.
     missing: Vec<(String, &'static str)>,
-    workflows: Vec<String>,
+    workflows: Vec<Flow>,
+    /// Workflows saved in the window of the chosen copy.
+    saved: Vec<Saved>,
     /// Sets of files that can be downloaded.
     sets: Vec<comfy_get::Offer>,
     jobs: Vec<comfy_get::JobView>,
 }
 
+/// A workflow the Hub runs as a model.
+#[derive(Serialize)]
+pub struct Flow {
+    name: String,
+    kind: &'static str,
+}
+
 fn base(provider: &Provider) -> &str {
     provider.base_url.trim_end_matches('/').trim_end_matches("/v1").trim_end_matches('/')
+}
+
+/// Does anything listen there? On this computer Windows lets one wait two seconds for a "no".
+async fn listens(base: &str) -> bool {
+    let Ok(url) = url::Url::parse(base) else { return false };
+    if host_kind(&url) != HostKind::Loopback {
+        return true;
+    }
+    let port = url.port_or_known_default().unwrap_or(8188);
+    let knock = |host: &'static str| async move { tokio::time::timeout(Duration::from_millis(250), tokio::net::TcpStream::connect((host, port))).await.is_ok_and(|r| r.is_ok()) };
+    let (four, six) = tokio::join!(knock("127.0.0.1"), knock("::1"));
+    four || six
 }
 
 async fn get(client: &reqwest::Client, url: String) -> Option<Value> {
@@ -211,6 +268,9 @@ async fn get(client: &reqwest::Client, url: String) -> Option<Value> {
 }
 
 async fn files(client: &reqwest::Client, base: &str) -> Option<Files> {
+    if !listens(base).await {
+        return None;
+    }
     let folder = |name: &'static str| async move {
         let list = get(client, format!("{base}/models/{name}")).await?;
         Some(list.as_array()?.iter().filter_map(|f| f.as_str().map(String::from)).collect::<Vec<_>>())
@@ -222,7 +282,11 @@ async fn files(client: &reqwest::Client, base: &str) -> Option<Files> {
 /// What a running ComfyUI can make pictures with.
 pub async fn list_models(client: &reqwest::Client, provider: &Provider) -> Result<Vec<OfferedModel>, UpstreamError> {
     let files = files(client, base(provider)).await.ok_or_else(|| no("ComfyUI does not answer. Start it, or show the Hub its folder.", "provider_unreachable"))?;
-    Ok(recipes::offered(&files).0.into_iter().map(|id| offer(id, false)).chain(recipes::films(&files).into_iter().map(|id| offer(id, true))).collect())
+    Ok(offered(&files))
+}
+
+fn offered(files: &Files) -> Vec<OfferedModel> {
+    recipes::offered(files).0.into_iter().map(|id| offer(id, false)).chain(recipes::films(files).into_iter().map(|id| offer(id, true))).collect()
 }
 
 pub fn offer(id: String, video: bool) -> OfferedModel {
@@ -274,11 +338,41 @@ impl Comfy {
 
     /// The user's own workflows, as models.
     pub fn own_models(&self) -> Vec<OfferedModel> {
-        self.workflows().into_iter().map(|w| offer(format!("{OWN}{w}"), false)).collect()
+        self.flows().into_iter().map(|f| offer(format!("{OWN}{}", f.name), f.kind == "video")).collect()
+    }
+
+    fn read_workflow(&self, name: &str) -> Result<Value, String> {
+        let text = std::fs::read(self.dir.join("workflows").join(format!("{name}.json"))).map_err(|e| e.to_string())?;
+        Ok(serde_json::from_slice(&text).unwrap_or_default())
+    }
+
+    fn flows(&self) -> Vec<Flow> {
+        self.workflows().into_iter().map(|name| Flow { kind: comfy_flows::kind(&self.read_workflow(&name).unwrap_or_default()), name }).collect()
+    }
+
+    /// One that is saved in ComfyUI becomes a model. Gives its name.
+    pub async fn take_workflow(&self, provider: &Provider, name: &str) -> Result<String, String> {
+        let copy = self.chosen().await.ok_or("Choose your ComfyUI first")?;
+        let flow = comfy_flows::open(&copy.flows(), name).ok_or("This workflow is not there any more")?;
+        self.add_workflow(provider, name, &flow.to_string()).await
+    }
+
+    /// One from its window is rewritten for programs first; only ComfyUI itself knows the fields of its nodes, so it is started.
+    pub async fn add_workflow(&self, provider: &Provider, name: &str, text: &str) -> Result<String, String> {
+        let flow: Value = serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?;
+        if !comfy_flows::is_from_the_window(&flow) {
+            return self.save_workflow(name, text);
+        }
+        self.ready(provider).await.map_err(|e| e.message)?;
+        let info = get(&self.client, format!("{}/object_info", base(provider))).await.ok_or("ComfyUI stopped answering.")?;
+        self.save_workflow(name, &comfy_flows::for_programs(&flow, &info)?.to_string())
     }
 
     pub fn save_workflow(&self, name: &str, text: &str) -> Result<String, String> {
         let workflow: Value = serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?;
+        if matches!(comfy_flows::kind(&workflow), "audio" | "3d") {
+            return Err("The Hub runs workflows that make pictures or videos. This one makes something else.".into());
+        }
         recipes::fill_in(&workflow, &Wish { prompt: "test".into(), width: 1024, height: 1024, ..Default::default() })?;
         let name: String = name.trim().trim_end_matches(".json").chars().map(|c| if c.is_alphanumeric() || "-_ ".contains(c) { c } else { '-' }).take(60).collect();
         let name = name.trim().to_string();
@@ -286,7 +380,7 @@ impl Comfy {
             return Err("Give it a name".into());
         }
         let dir = self.dir.join("workflows");
-        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{name}.json")), text)).map_err(|e| format!("It could not be saved: {e}"))?;
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{name}.json")), workflow.to_string())).map_err(|e| format!("It could not be saved: {e}"))?;
         Ok(name)
     }
 
@@ -297,6 +391,9 @@ impl Comfy {
     }
 
     async fn stats(&self, base: &str) -> Option<Value> {
+        if !listens(base).await {
+            return None;
+        }
         get(&self.client, format!("{base}/system_stats")).await.filter(|s| s["system"]["comfyui_version"].is_string() || s["system"]["comfy_version"].is_string())
     }
 
@@ -313,25 +410,102 @@ impl Comfy {
 
     pub async fn get_pack(&self, provider: &Provider, pack: &comfy_get::Pack) -> Result<String, String> {
         let models = self.models_folder().ok_or("Choose the folder of your ComfyUI first, so the Hub knows where the files go.")?;
-        let seen = files(&self.client, base(provider)).await;
+        let seen = self.seen(provider).await;
         self.downloads.get(pack, seen.as_ref(), &models).await?;
         Ok(recipes::id_of(&pack.files[0].name))
     }
 
-    pub async fn view(&self, provider: &Provider) -> View {
+    /// The installed ones and those that are known already. The disks are searched only by `search`, or when there is none.
+    async fn copies(&self) -> Vec<Copy> {
+        let config = self.store.config();
+        let known: Vec<String> = std::iter::once(&config.comfy_folder).chain(&config.comfy_places).filter(|f| !f.is_empty()).cloned().collect();
+        let mut found = tokio::task::spawn_blocking(move || {
+            let mut found = installed();
+            for copy in known.iter().filter_map(|f| recognise(Path::new(f))) {
+                if !found.iter().any(|f| f.folder == copy.folder) {
+                    found.push(copy);
+                }
+            }
+            found
+        }).await.unwrap_or_default();
+        if found.is_empty() {
+            found = self.search().await;
+        }
+        found
+    }
+
+    /// Looks through the usual places on all disks, and remembers what is there.
+    pub async fn search(&self) -> Vec<Copy> {
+        let found = tokio::task::spawn_blocking(find_copies).await.unwrap_or_default();
+        let new: Vec<String> = found.iter().map(|c| c.folder.display().to_string()).filter(|f| !self.store.config().comfy_places.contains(f)).collect();
+        if !new.is_empty() {
+            let _ = self.store.update(|config| {
+                config.comfy_places.extend(new.clone());
+                Ok(())
+            });
+        }
+        found
+    }
+
+    /// The chosen copy; one from Comfy Desktop also knows where its models are.
+    async fn chosen(&self) -> Option<Copy> {
+        let folder = PathBuf::from(&self.store.config().comfy_folder);
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
+        self.copies().await.into_iter().find(|c| c.folder == folder).or_else(|| recognise(&folder))
+    }
+
+    /// The model files, from ComfyUI when it runs and else from the disk. It is not started for this.
+    async fn seen(&self, provider: &Provider) -> Option<Files> {
+        match files(&self.client, base(provider)).await {
+            None => self.on_disk().await,
+            files => files,
+        }
+    }
+
+    async fn on_disk(&self) -> Option<Files> {
+        let copy = self.chosen().await?;
+        tokio::task::spawn_blocking(move || copy.files()).await.ok()
+    }
+
+    /// What it can make, running or not.
+    pub async fn models(&self, provider: &Provider) -> Option<Vec<OfferedModel>> {
+        Some(offered(&self.seen(provider).await?).into_iter().chain(self.own_models()).collect())
+    }
+
+    /// `say` hears each step as it is done, and what it found.
+    pub async fn view(&self, provider: &Provider, say: impl Fn(&'static str, String)) -> View {
         let base = base(provider);
-        let stats = self.stats(base).await;
-        let seen = match &stats {
-            Some(_) => files(&self.client, base).await,
-            None => None,
+        let version = |s: &Value| s["system"]["comfyui_version"].as_str().unwrap_or_default().to_string();
+        let copies = async {
+            let copies = self.copies().await;
+            say("copies", match copies.len() { 0 => "none found".into(), 1 => "1 found".into(), n => format!("{n} found") });
+            copies
         };
+        let stats = async {
+            let stats = self.stats(base).await;
+            say("running", stats.as_ref().map_or("not now, it starts when it is needed".into(), |s| format!("it runs, version {}", version(s))));
+            stats
+        };
+        let (copies, stats) = tokio::join!(copies, stats);
+        let seen = if stats.is_some() { self.seen(provider).await } else { self.on_disk().await };
+        let models: Vec<_> = seen.iter().flat_map(offered).chain(self.own_models()).collect();
+        say("models", match models.len() { 1 => "1 model".into(), n => format!("{n} models") });
         let missing = seen.as_ref().map(|f| recipes::offered(f).1).unwrap_or_default();
-        let models = self.models_folder();
-        let sets = tokio::task::spawn_blocking(move || comfy_get::offers(seen.as_ref(), models.as_deref(), &machine::look())).await.unwrap_or_default();
+        let saved = match self.chosen().await {
+            Some(copy) => tokio::task::spawn_blocking(move || copy.saved()).await.unwrap_or_default(),
+            None => vec![],
+        };
+        let flows = self.flows();
+        say("workflows", format!("{} in ComfyUI, {} in the Hub", saved.len(), flows.len()));
+        let folder = self.models_folder();
+        let sets = tokio::task::spawn_blocking(move || comfy_get::offers(seen.as_ref(), folder.as_deref(), &machine::look())).await.unwrap_or_default();
+        say("sets", format!("{} of {} are here", sets.iter().filter(|s| s.missing == 0).count(), sets.len()));
         View {
-            copies: tokio::task::spawn_blocking(find_copies).await.unwrap_or_default(), folder: self.store.config().comfy_folder.clone(), running: stats.is_some(),
-            ours: self.up.lock().await.as_mut().is_some_and(|u| u.process.ended().is_none()), missing, workflows: self.workflows(), sets, jobs: self.downloads.view(),
-            version: stats.and_then(|s| s["system"]["comfyui_version"].as_str().map(String::from)).unwrap_or_default(),
+            copies, folder: self.store.config().comfy_folder.clone(), running: stats.is_some(),
+            ours: self.up.lock().await.as_mut().is_some_and(|u| u.process.ended().is_none()), models, missing, workflows: flows, saved, sets, jobs: self.downloads.view(),
+            version: stats.as_ref().map(version).unwrap_or_default(),
         }
     }
 
@@ -368,9 +542,7 @@ impl Comfy {
             return Err(no("The ComfyUI on the other computer does not answer.", "comfyui_not_running"));
         }
         // One from Comfy Desktop also knows where its models are.
-        let named = PathBuf::from(&folder);
-        let copy = tokio::task::spawn_blocking(move || find_copies().into_iter().find(|c| c.folder == named).or_else(|| recognise(&named))).await.ok().flatten();
-        let copy = copy.ok_or_else(|| no(format!("There is no ComfyUI in {folder} any more"), "comfyui_not_running"))?;
+        let copy = self.chosen().await.ok_or_else(|| no(format!("There is no ComfyUI in {folder} any more"), "comfyui_not_running"))?;
         up.take();
         let port = url.port_or_known_default().unwrap_or(8188);
         let _ = std::fs::create_dir_all(&self.dir);
@@ -388,14 +560,13 @@ impl Comfy {
                 return Err(no(format!("ComfyUI did not start. The end of its log ({}):\n{}", log.display(), tail(&log)), "comfyui_not_running"));
             }
             if self.stats(base).await.is_some() {
-                *up = Some(Up { process, port, asked: Instant::now() });
+                *up = Some(Up { process, port, asked: Instant::now(), open: false });
                 return Ok(());
             }
         }
         Err(no(format!("ComfyUI did not answer in {} seconds.\n{}", START.as_secs(), tail(&log)), "comfyui_not_running"))
     }
 
-    /// Is less than half of the graphics card free?
     /// Ends the copy the Hub started. One the user started is only asked to free its memory.
     pub async fn rest(&self, provider: Option<&Provider>) {
         if self.up.lock().await.take().is_none() {
@@ -403,6 +574,20 @@ impl Comfy {
                 self.free(provider).await;
             }
         }
+    }
+
+    /// Ends ours: another copy is to be used from now on.
+    pub async fn leave(&self) {
+        self.up.lock().await.take();
+    }
+
+    /// Starts it for the user's own work in it, and gives its address.
+    pub async fn open(&self, provider: &Provider) -> Result<String, UpstreamError> {
+        self.ready(provider).await?;
+        if let Some(up) = self.up.lock().await.as_mut() {
+            up.open = true;
+        }
+        Ok(base(provider).to_string())
     }
 
     pub async fn free(&self, provider: &Provider) {
@@ -430,7 +615,7 @@ impl Comfy {
     pub async fn rest_when_idle(&self, minutes: u64) {
         let idle = !self.is_working();
         let mut up = self.up.lock().await;
-        if idle && minutes > 0 && up.as_ref().is_some_and(|u| u.asked.elapsed() > Duration::from_secs(minutes * 60)) {
+        if idle && minutes > 0 && up.as_ref().is_some_and(|u| !u.open && u.asked.elapsed() > Duration::from_secs(minutes * 60)) {
             info!("ComfyUI on port {} ends: nobody asks for it", up.as_ref().map_or(0, |u| u.port));
             up.take();
         }
@@ -480,11 +665,13 @@ impl Comfy {
         }
         let wrong = |message: String| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");
         let graph = match model.strip_prefix(OWN) {
-            Some(_) if wish.frames > 0 => return Err(wrong("Your own workflows make pictures here, not videos".into())),
             Some(name) => {
                 let name = self.workflows().into_iter().find(|w| w == name).ok_or_else(|| wrong(format!("There is no workflow \"{name}\" any more")))?;
-                let text = std::fs::read_to_string(self.dir.join("workflows").join(format!("{name}.json"))).map_err(|e| wrong(e.to_string()))?;
-                recipes::fill_in(&serde_json::from_str(&text).unwrap_or_default(), &wish).map_err(wrong)?
+                let flow = self.read_workflow(&name).map_err(wrong)?;
+                if (comfy_flows::kind(&flow) == "video") != (wish.frames > 0) {
+                    return Err(wrong(format!("The workflow \"{name}\" makes {}", if wish.frames > 0 { "pictures, not videos" } else { "videos, not pictures" })));
+                }
+                recipes::fill_in(&flow, &wish).map_err(wrong)?
             }
             None => {
                 let files = files(&self.client, base).await.ok_or_else(|| no("ComfyUI stopped answering.", "comfyui_error"))?;
@@ -546,7 +733,8 @@ type Address = [(&'static str, String); 3];
 fn pictures_in(outputs: &Value, wanted: &str) -> Vec<Address> {
     let mut found = Vec::new();
     for node in outputs.as_object().into_iter().flat_map(|o| o.values()) {
-        for picture in node["images"].as_array().into_iter().flatten().filter(|p| p["type"] == wanted) {
+        // Some nodes of others call their videos "gifs".
+        for picture in ["images", "gifs", "video"].iter().flat_map(|k| node[*k].as_array().into_iter().flatten()).filter(|p| p["type"] == wanted) {
             found.push(["filename", "subfolder", "type"].map(|k| (k, picture[k].as_str().unwrap_or("").to_string())));
         }
     }

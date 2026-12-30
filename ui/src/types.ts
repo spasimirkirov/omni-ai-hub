@@ -78,9 +78,12 @@ export interface ToolDraft { name: string; runs: string; secrets: string[] }
 export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
+export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 export interface ComfyView {
-  copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; missing: [string, string][]; workflows: string[];
+  copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; models: OfferedModel[]; missing: [string, string][];
+  /** Those the Hub runs, and those saved in the window of the chosen copy. */
+  workflows: { name: string; kind: string }[]; saved: SavedFlow[];
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }

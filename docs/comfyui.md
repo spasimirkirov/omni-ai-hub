@@ -3,11 +3,13 @@
 **Providers › ComfyUI.** The Hub makes pictures with your own [ComfyUI](https://www.comfy.org/), for every
 program that asks for one.
 
-1. The Hub looks for the copies on this computer: **Comfy Desktop** (new and old), the **portable** one, or one installed by hand (with a
-   `venv`). Press **Use this one**, or type the folder of another.
-2. The models it can use are turned on. What you add to ComfyUI later is turned on by itself while it runs. Under **Get a model** there are more: each says how big it is and whether it fits this
-   computer. The files are checked and put in ComfyUI's own models folder; nothing that is there is replaced.
-3. Choose the one in use under **Pictures**, or let programs ask for it by its name.
+1. **Portable** or **Installed**, at the top: press the one you use. Comfy Desktop is found by itself. For a portable copy press
+   **Search my disks** once, or show its folder; the Hub remembers it.
+2. **Models** shows what is on the disk, also while ComfyUI rests. The first time all of them are turned on; what you add later is
+   turned on by itself.
+3. **Get models** has more: each says how big it is and whether it fits this computer. The files are checked and put in ComfyUI's
+   own models folder; nothing that is there is replaced.
+4. Choose the one in use under **Pictures**, or let programs ask for it by its name.
 
 ComfyUI does not have to run: the Hub starts it without a window at the first picture and ends it after 15 quiet minutes. One
 that you started yourself is used as it is and never closed. When less than half of the graphics card is free, the language
@@ -30,9 +32,14 @@ The pictures are kept in a folder for each chat: **Open Generated Images**. [Vid
 
 ## Your own workflow
 
-In ComfyUI choose **File › Export Workflow (API)**, then **Add a workflow** in the Hub. It becomes the model
-`comfyui/workflow/<name>`. The Hub finds where the prompt, the size, the seed and the pictures go. To say it yourself write
-`%prompt%`, `%negative%`, `%width%`, `%height%` or `%seed%` in the workflow.
+**UI workflows** lists what you have saved in ComfyUI, with the files that are missing on this computer. **Open ComfyUI** opens it
+in your browser. **Use in the Hub** makes a model of a workflow for pictures or videos: `comfyui/workflow/<name>`, under **Image
+workflows** or **Video workflows**. When you change it in ComfyUI later, delete it in the Hub and take it again.
+
+A file works too: **Add a file** takes a workflow saved from ComfyUI in either form (**Save** or **Export (API)**).
+
+The Hub finds where the prompt, the size, the seed and the pictures go. To say it yourself write `%prompt%`, `%negative%`,
+`%width%`, `%height%` or `%seed%` in the workflow.
 
 ## For programs
 
@@ -47,4 +54,4 @@ In ComfyUI choose **File › Export Workflow (API)**, then **Add a workflow** in
 A link to a picture is refused: send the picture itself. Masks are not supported. FLUX.2 Klein keeps the shape of the first
 picture and does not follow `size`: send the picture in the shape you want.
 
-Tried so far: against a server that answers as ComfyUI 0.43 does. The workflows follow ComfyUI's own templates.
+The workflows follow ComfyUI's own templates.

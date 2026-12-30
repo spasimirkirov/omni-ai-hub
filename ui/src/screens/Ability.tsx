@@ -1,12 +1,13 @@
 import { Play, Plus, Star } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as api from '../api.ts';
 import type { AbilityLine } from '../logic.ts';
 import { abilityLines, can, choices, inUse, SERVICE_LABELS, troublesHere } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
+import { useLooking } from '../looking.ts';
 import { useHub } from '../state.tsx';
 import type { Offers, Service } from '../types.ts';
-import { Button, Card, cx, Field, Input, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
+import { Button, Card, cx, Field, Input, Loading, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const ABOUT: Record<Service, string> = {
   chat: 'Who talks with you in your programs.', vision: 'Who looks at the pictures your programs send.', reasoning: '',
@@ -19,22 +20,20 @@ const SHOWN = 60;
 
 /** What the providers offer, asked again after five minutes or when a provider changed. */
 let known: { of: string; at: number; offers: Offers[] } | null = null;
-function useOffers(): { offers: Offers[]; busy: boolean } {
+function useOffers(): { offers: Offers[]; busy: boolean; first: boolean; found: Record<string, string> } {
   const { all } = useHub();
   const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint, p.preset === 'comfyui' && p.models.length]));
   const [offers, setOffers] = useState<Offers[]>(known?.offers ?? []);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  const found = useLooking(() => {
     if (known?.of === of && Date.now() - known.at < 5 * 60_000) return setOffers(known.offers);
-    let current = true;
     setBusy(true);
-    api.offers().then((found) => {
-      known = { of, at: Date.now(), offers: found };
-      if (current) setOffers(found);
-    }, () => {}).finally(() => current && setBusy(false));
-    return () => { current = false; };
-  }, [of]);
-  return { offers, busy };
+    api.offers().then((list) => {
+      known = { of, at: Date.now(), offers: list };
+      setOffers(list);
+    }, () => { known ??= { of, at: 0, offers: [] }; }).finally(() => setBusy(false));
+  }, of);
+  return { offers, busy, first: !known && all.providers.length > 0, found };
 }
 
 const Place = ({ local }: { local: boolean }) =>
@@ -57,7 +56,7 @@ function TakesOver({ line, others, onChoose, onClose }: { line: AbilityLine; oth
 
 export default function Ability({ ability }: { ability: Service }) {
   const { all, presets, reload, go } = useHub();
-  const { offers, busy } = useOffers();
+  const { offers, busy, first: looking, found } = useOffers();
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [leaving, setLeaving] = useState<AbilityLine | null>(null);
@@ -93,6 +92,13 @@ export default function Ability({ ability }: { ability: Service }) {
   const addable = presets.filter((p) => order.includes(p.category) && p.services.includes(ability) && !all.providers.some((x) => x.preset === p.id))
     .sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category) || a.services.length - b.services.length).slice(0, 6);
   const blind = ability === 'vision' && !own && !!chosen[0] && !first;
+  if (looking) {
+    return (
+      <Screen title={label} about={ABOUT[ability]}>
+        <Loading steps={all.providers.map((p) => [p.id, `Asking ${p.name} for its models`])} found={found} />
+      </Screen>
+    );
+  }
   return (
     <Screen title={label} about={ABOUT[ability]}>
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}

@@ -106,6 +106,20 @@ export const Card = ({ title, side, children, className }: { title?: ReactNode; 
 );
 
 /** `two`: its cards stand in two columns when the window is wide. */
+/** What is being looked at, step by step, until the page can be shown whole. `found`: what the finished ones gave. */
+export function Loading({ steps, found }: { steps: [string, string][]; found: Record<string, string> }) {
+  return (
+    <ul role="status" aria-label="Loading" className="divide-y divide-line rounded-2xl border border-line bg-panel px-5">
+      {steps.map(([id, text]) => (
+        <li key={id} className="flex h-12 items-center gap-3">
+          {found[id] !== undefined ? <Check size={16} aria-hidden className="shrink-0 text-good" /> : <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden />}
+          <span className="flex-1">{text}</span><span className="text-[13px] text-muted">{found[id]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Screen({ title, about, side, two, children }: { title: string; about?: ReactNode; side?: ReactNode; two?: boolean; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-5 px-8 py-7">

@@ -489,6 +489,7 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
                     "%width%" => Some(json!(wish.width)),
                     "%height%" => Some(json!(wish.height)),
                     "%seed%" => Some(json!(wish.seed)),
+                    "%frames%" => Some(json!(wish.frames)),
                     _ => None,
                 };
                 *value = exact.unwrap_or_else(|| json!(text.replace("%prompt%", &wish.prompt).replace("%negative%", wish.negative.as_deref().unwrap_or(""))));
@@ -505,6 +506,10 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
         if class.starts_with("Empty") && class.contains("Latent") && inputs.get("width").is_some_and(Value::is_number) && inputs.get("height").is_some_and(Value::is_number) {
             inputs.insert("width".into(), json!(wish.width));
             inputs.insert("height".into(), json!(wish.height));
+        }
+        // How long a video is: "length" beside its size, or in the node that makes room for it.
+        if wish.frames > 0 && inputs.get("length").is_some_and(Value::is_number) && inputs.contains_key("width") {
+            inputs.insert("length".into(), json!(wish.frames));
         }
         if !marked {
             if let Some((_, key)) = text_nodes.0.iter().find(|(n, _)| n == id) {

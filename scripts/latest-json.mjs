@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+// Windows must be there; the others only when they are built.
 // The names the updater looks for, and what our files for them end with.
 const PLATFORMS = {
   'windows-x86_64': '_x64-setup.exe', 'linux-x86_64': '_amd64.AppImage', 'linux-x86_64-deb': '_amd64.deb', 'darwin-aarch64': '.app.tar.gz',
@@ -15,6 +16,7 @@ export function latestJson({ version, repo, names, read, date }) {
   for (const [platform, ending] of Object.entries(PLATFORMS)) {
     const files = names.filter((n) => n.endsWith(ending));
     if (files.length > 1) throw new Error(`${platform}: more than one file ends with ${ending}`);
+    if (!files.length && platform !== 'windows-x86_64' && !names.some((n) => n.endsWith(`${ending}.sig`))) continue;
     if (!files.length || !names.includes(`${files[0]}.sig`)) throw new Error(`${platform}: the file or its signature is missing (${ending})`);
     platforms[platform] = {
       signature: read(`${files[0]}.sig`).trim(),

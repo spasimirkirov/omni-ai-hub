@@ -11,11 +11,11 @@ Ollama · LM Studio ────────────────────
 any OpenAI-compatible server ─────────────┘                    └─ your apps
 ```
 
-**[Download](https://github.com/spasimirkirov/omni-ai-hub/releases/latest)** for Windows (`setup.exe`), macOS on
-Apple Silicon (`.dmg`) or Linux (`.AppImage`, `.deb`).
+**[Download](https://github.com/spasimirkirov/omni-ai-hub/releases/latest)** for Windows (`setup.exe`).
+For macOS on Apple Silicon and for Linux the last one is [0.9.2](https://github.com/spasimirkirov/omni-ai-hub/releases/tag/v0.9.2).
 
-> **An early version.** It is used on Windows. Linux and macOS are built and tested automatically, but not yet
-> used by people: please [tell us](https://github.com/spasimirkirov/omni-ai-hub/issues) what does not work.
+> **An early version.** It is used on Windows. Linux and macOS wait for now: 0.9.2 was built for them, but not yet
+> used by people. Please [tell us](https://github.com/spasimirkirov/omni-ai-hub/issues) what does not work.
 
 ## Open source, not signed yet
 
@@ -132,6 +132,8 @@ npm run ui:build                                      # also checks the types
 cargo test --manifest-path src-tauri/Cargo.toml       # the gateway
 cargo build --manifest-path src-tauri/Cargo.toml
 npm run test:contract                                 # the built program, from start to stop
+
+build-windows.cmd                                     # the Windows installer, in the folder installers
 ```
 
 Set `OMNI_HUB_HOME` to an empty folder to try things without touching your own setup and keys.

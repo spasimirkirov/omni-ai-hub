@@ -1,7 +1,8 @@
-import { Blocks, KeyRound } from 'lucide-react';
+import { Activity, Blocks, KeyRound, Layers, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
-import Comfy from '../Comfy.tsx';
+import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide } from '../Comfy.tsx';
+import type { ComfyTab } from '../Comfy.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
@@ -11,12 +12,26 @@ import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toast, Toggle, useSwitched } from '../ui.tsx';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
   ['unofficial', 'Free voices, no account, unofficial'],
 ];
+
+/** What was added, by what it is for. The first that fits: an account that talks and draws too is under language models. */
+const FOR: [string, Service[]][] = [
+  ['Language models', ['chat', 'vision', 'reasoning', 'decision', 'embeddings', 'rerank']], ['Pictures and videos', ['images', 'video']], ['Voices', ['tts']], ['Hearing', ['stt']],
+];
+function byUse(providers: Provider[], presetOf: (id: string) => Preset): [string, Provider[]][] {
+  const place = (p: Provider) => {
+    const preset = presetOf(p.preset);
+    // One's own server can be anything: what is on there says it.
+    const does = preset.category === 'custom' && p.models.length ? p.models.flatMap((m) => m.services) : preset.services;
+    return FOR.findIndex(([, services]) => services.some((s) => does.includes(s)));
+  };
+  return FOR.map(([title], n): [string, Provider[]] => [title, providers.filter((p) => Math.max(0, place(p)) === n)]).filter(([, list]) => list.length > 0);
+}
 
 const KINDS: Service[] = ['chat', 'vision', 'images', 'video', 'tts', 'stt', 'decision', 'embeddings', 'rerank'];
 
@@ -159,12 +174,21 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const [changing, setChanging] = useState('');
   const [state, setState] = useState<{ busy: '' | 'load' | 'save'; tone: 'good' | 'bad'; text: string }>({ busy: '', tone: 'good', text: '' });
 
+  const isComfy = preset.id === 'comfyui';
+  const own = preset.category === 'own';
+  const mine = useComfy(isComfy, (p) => (p && !provider ? onAdded(p) : void reload()));
+  const [side, setSide] = useSide(mine.view);
+  const [tab, setTab] = useState<ComfyTab | 'connection' | 'now'>(provider && !provider.key_missing ? 'models' : isComfy ? 'setup' : 'connection');
+  // Its models come from the disk by themselves. The same list again changes nothing.
+  const has = isComfy ? JSON.stringify(mine.view?.models ?? []) : '';
+  useEffect(() => { const list = has ? JSON.parse(has) as OfferedModel[] : []; if (list.length) setOffered(list); }, [has]);
+
   const allowed = useMemo(() => allowedServices(preset.services), [preset]);
   const joined = joinBaseUrl(place);
   // ComfyUI gets models while this page is open: they are saved already.
-  const comfy = preset.id === 'comfyui' ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
+  const comfy = isComfy ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
-  const { all: lines, shown, tabs } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
+  const { all: lines, shown, tabs: which } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
     (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
   const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
@@ -200,19 +224,9 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
   const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }) });
   const unofficial = preset.category === 'unofficial';
-  const own = preset.category === 'own';
   const fixed = preset.category === 'cloud' || unofficial;
 
-  return (
-    <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
-      side={<><Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
-      {preset.id === 'comfyui' && <Comfy onUsed={(p) => (p && !provider ? onAdded(p) : void reload())} />}
-      {own && <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => onAdded(await api.quickAdd(preset.id, '')) })} />}
-      {provider?.preset === 'basalt' && <EngineLive name={provider.name} look={live} />}
-      {state.text && <Toast tone={state.tone} onClose={() => setState({ ...state, text: '' })}>{state.text}</Toast>}
-      {preset.warning && <Note tone="warn">{preset.warning}</Note>}
-      {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
-      {(!own || provider) && <>
+  const connection = (
       <Card>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
@@ -241,13 +255,15 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
           </div>
         )}
       </Card>
+  );
+  const list = (
       <Card title={`Models (${models.length} on)`} side={<>
         <Button onClick={() => setDialog('manual')}>Add by hand</Button>
-        <Button look={offered ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered ? 'Load again' : 'Test and load models'}</Button>
+        {!mine.view?.models.length && <Button look={offered ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered ? 'Load again' : 'Test and load models'}</Button>}
       </>}>
         {lines.length > 0 && (
           <div className="mb-2 flex gap-2">
-            {tabs}
+            {which}
             <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
             <Select aria-label="Kind" className="!w-44" value={kind} onChange={(e) => setKind(e.target.value as Service | '')}>
               <option value="">Every kind</option>{allowed.map((s) => <option key={s} value={s}>{SERVICE_LABELS[s]}</option>)}
@@ -255,13 +271,14 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
           </div>
         )}
         {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those your programs may use.</p>}
+        {isComfy && !!mine.view?.missing.length && <p className="mb-2 text-[13px] text-warn">! {mine.view.missing.map(([id, name]) => `${id} also needs ${name}`).join('; ')}.</p>}
         <ul>
           {shown.slice(0, SHOWN).map((l) => (
             <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
               <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
               <span className="min-w-[200px] flex-1 truncate" title={l.id}>{l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
                 {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
-                {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">not in the list any more</span>}</span>
+                {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}</span>
               {changing === l.id && l.on
                 ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
                 : <Chips services={l.services} />}
@@ -274,9 +291,46 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
         {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
         {lines.length > 0 && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
-      </>}
+  );
+  const remove = (
+    <>
       {provider && <div className="flex gap-2"><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button>
         {(preset.category === 'cloud' || preset.id.endsWith('-local')) && <Button look="quiet" onClick={onAnother}>Add another {preset.name}, with its own key or address</Button>}</div>}
+    </>
+  );
+  const title = provider?.name ?? `Add ${preset.name}`;
+  if (isComfy && !mine.view) {
+    return (
+      <Screen title={title} about={preset.description} side={<Button onClick={onDone}>Back</Button>}>
+        {mine.error ? <Note tone="bad" side={<Button onClick={() => { mine.setError(''); void mine.look(); }}>Look again</Button>}>{mine.error}</Note> : <Loading steps={COMFY_STEPS} found={mine.found} />}
+      </Screen>
+    );
+  }
+  const tabs = isComfy ? comfyTabs(mine.view!, models.length)
+    : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(provider?.preset === 'basalt' ? [{ id: 'now' as const, title: 'Now', icon: Activity }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
+  return (
+    <Screen title={title} about={preset.description}
+      side={<>{isComfy && <ComfySwitch comfy={mine} side={side} onSide={(s) => { setSide(s); setTab('setup'); }} />}<Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
+      {isComfy && <ComfyError comfy={mine} />}
+      {state.text && <Toast tone={state.tone} onClose={() => setState({ ...state, text: '' })}>{state.text}</Toast>}
+      {preset.warning && <Note tone="warn">{preset.warning}</Note>}
+      {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
+      {own ? <>
+        <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => onAdded(await api.quickAdd(preset.id, '')) })} />
+        {provider && <>{connection}{list}{remove}</>}
+      </> : isComfy || provider ? (
+        <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>
+          <div className="flex flex-col gap-4 pt-3">
+            {tab === 'models' && list}
+            {tab === 'now' && provider && <EngineLive name={provider.name} look={live} />}
+            {tab === 'connection' && <>{connection}{remove}</>}
+            {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
+            {tab === 'get' && <ComfyGet comfy={mine} />}
+            {(tab === 'image' || tab === 'video') && <ComfyFlows key={tab} comfy={mine} video={tab === 'video'} />}
+            {tab === 'saved' && <ComfySaved comfy={mine} />}
+          </div>
+        </Tabs>
+      ) : <>{connection}{list}</>}
       {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
       {dialog === 'delete' && provider && (
         <Confirm title={`Delete ${provider.name}?`} text="Its key and its model choices are deleted here. Your account with the provider stays." action="Delete"
@@ -300,7 +354,11 @@ export default function Providers({ wanted, chosen }: { wanted: Service | null; 
       <Tabs label="What do you need?" open={tab} onOpen={setTab}
         tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, { id: 'key', title: 'BYOK', icon: KeyRound }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] }))]}>
         {tab === 'yours' ? (all.providers.length > 0
-          ? <ul className={CARDS}>{all.providers.map((p) => <li key={p.id}><Added provider={p} onOpen={() => look(p)} /></li>)}</ul>
+          ? <div className="flex flex-col gap-6 pt-3">{byUse(all.providers, presetOf).map(([title, list]) => (
+            <section key={title}>
+              <h2 className="mb-2 font-semibold text-muted">{title}</h2>
+              <ul className={CARDS}>{list.map((p) => <li key={p.id}><Added provider={p} onOpen={() => look(p)} /></li>)}</ul>
+            </section>))}</div>
           : <p className="text-muted">None yet. Bring your own key under BYOK, or look under what you need.</p>)
           : tab === 'key' ? <>
             <p className="mb-4 text-muted">Bring your own key: from an account you have with a provider. It is kept in the key store of your system.</p>

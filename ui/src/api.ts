@@ -35,6 +35,9 @@ export const doings = () => invoke<Doing[]>('doings');
 export const loadModel = (ability: Service, model: string) => invoke<void>('load_model', { ability, model });
 export const status = () => invoke<Status>('status');
 export const unload = (engine: string, id: string) => invoke<void>('unload', { engine, id });
+export const comfySearch = () => invoke<number>('comfy_search');
+export const comfyOpen = () => invoke<void>('comfy_open');
+export const comfyTakeWorkflow = (name: string) => invoke<void>('comfy_take_workflow', { name });
 export const comfyRest = () => invoke<void>('comfy_rest');
 /** Ends when the files are there: `comfyView` tells how far it is. Gives the name of the new model. */
 export const comfyGet = (id: string) => invoke<string>('comfy_get', { id });

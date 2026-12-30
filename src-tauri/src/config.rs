@@ -476,6 +476,8 @@ pub struct Config {
     pub tools: Vec<ToolServer>,
     /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
     pub comfy_folder: String,
+    /// Copies that were found once or shown by the user: the disks need not be searched again.
+    pub comfy_places: Vec<String>,
     /// Where the voices and the hearing of speech.rs run: "cpu", "cuda" or "gpu".
     pub runs_on: crate::speech::RunsOn,
     /// What people speak to Whisper: "bg"; empty = found out from the recording.
@@ -488,7 +490,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 13] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "runs_on", "hearing_language", "comfy_seen", "pending_keys"];
+const KNOWN_FIELDS: [&str; 14] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "comfy_seen", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -511,6 +513,7 @@ impl Config {
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
             comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
+            comfy_places: list(data, "comfy_places"),
             runs_on: data.get("runs_on").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default(),
             hearing_language: data.get("hearing_language").and_then(Value::as_str).unwrap_or_default().into(),
             comfy_seen: list(data, "comfy_seen"),
@@ -539,6 +542,9 @@ impl Config {
         if !self.comfy_folder.is_empty() {
             map.insert("comfy_folder".into(), self.comfy_folder.clone().into());
         }
+        if !self.comfy_places.is_empty() {
+            map.insert("comfy_places".into(), serde_json::to_value(&self.comfy_places).unwrap_or_default());
+        }
         if !self.runs_on.is_empty() {
             map.insert("runs_on".into(), serde_json::to_value(&self.runs_on).unwrap_or_default());
         }
@@ -552,6 +558,16 @@ impl Config {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());
         }
         Value::Object(map)
+    }
+
+    /// The copy in use from now on. The one before stays known: the user can go back to it.
+    pub fn use_comfy(&mut self, folder: &str) {
+        let before = std::mem::replace(&mut self.comfy_folder, folder.into());
+        for place in [before.as_str(), folder] {
+            if !place.is_empty() && !self.comfy_places.iter().any(|p| p == place) {
+                self.comfy_places.push(place.into());
+            }
+        }
     }
 
     /// Turns on what ComfyUI has got since the last look. True when there was something new.
@@ -697,6 +713,15 @@ mod tests {
             preset: "custom".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_copy_of_comfyui_used_before_stays_known() {
+        let mut config = Config { comfy_folder: "D:\\portable".into(), ..Default::default() };
+        config.use_comfy("C:\\installed");
+        config.use_comfy("D:\\portable");
+        let config = Config::parse(&config.to_json());
+        assert_eq!((config.comfy_folder.as_str(), config.comfy_places.len()), ("D:\\portable", 2));
     }
 
     #[test]

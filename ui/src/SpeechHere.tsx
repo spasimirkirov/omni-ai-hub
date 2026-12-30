@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import * as api from './api.ts';
 import { gigabytes } from './live.ts';
 import type { SpeechView } from './types.ts';
-import { Button, Card, Field, Note, Select } from './ui.tsx';
+import { Button, Card, Field, Loading, Note, Select } from './ui.tsx';
 
 const names = new Intl.DisplayNames(['en'], { type: 'language' });
 /** The ones Whisper knows best. A program may ask for any other. */
@@ -23,7 +23,7 @@ export function SpeechHere({ engine, name, onAdd }: { engine: string; name: stri
     const timer = setInterval(() => void look(), 700);
     return () => clearInterval(timer);
   }, [look, state.busy]);
-  if (!view) return state.error ? <Note tone="bad">{state.error}</Note> : null;
+  if (!view) return state.error ? <Note tone="bad">{state.error}</Note> : <Loading steps={[['here', `Looking for ${name} on this computer`]]} found={{}} />;
   const device = picked || view.runs_on;
   // Not added yet: the language of this computer is a good guess, and it is seen.
   const language = spoken ?? (view.language || (onAdd ? mine() : ''));
