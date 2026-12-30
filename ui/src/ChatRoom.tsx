@@ -568,7 +568,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       {makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && !fresh_} like="" free
         top={makes.length > 1 && <Tabs wide label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }}
-        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-chat', on ? 'yes' : 'no'); }, what: 'the model and LoRAs that fit', about: 'The chat model knows what your ComfyUI has and takes what fits what you ask for, with the trigger words. What you choose here yourself stays. A LoRA for adults is never taken by itself.' }} />}
+        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-chat', on ? 'yes' : 'no'); }, what: 'the model and LoRAs that fit', about: 'The chat model knows what your ComfyUI has and takes what fits what you ask for, with the trigger words. What you choose here yourself stays. Before a LoRA for adults it asks you each time.' }} />}
     </div>
     </Enlarge>
   );

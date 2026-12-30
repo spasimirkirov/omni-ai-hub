@@ -107,13 +107,29 @@ pub fn loras(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(String, Option<Pa
     all.into_iter().collect()
 }
 
+fn dirs_of(folder: &str, models: &[PathBuf], more: &[(String, PathBuf)]) -> Vec<PathBuf> {
+    let own = models.iter().flat_map(|m| [folder, "unet", "clip"].into_iter().filter(|f| today(f) == folder).map(|f| m.join(f)));
+    own.chain(more.iter().filter(|(name, _)| name == folder).map(|(_, dir)| dir.clone())).collect()
+}
+
 fn in_folder(folder: &str, models: &[PathBuf], more: &[(String, PathBuf)]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    let own = models.iter().flat_map(|m| [folder, "unet", "clip"].into_iter().filter(|f| today(f) == folder).map(|f| m.join(f)));
-    for dir in own.chain(more.iter().filter(|(name, _)| name == folder).map(|(_, dir)| dir.clone())) {
+    for dir in dirs_of(folder, models, more) {
         walk(&dir, &dir, 0, &mut found);
     }
     found
+}
+
+/// The whole models, each with where it lies. One that is there twice comes twice.
+pub fn models_at(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let more = named(settings);
+    let mut all = std::collections::BTreeMap::new();
+    for dir in ["checkpoints", "diffusion_models"].iter().flat_map(|f| dirs_of(f, models, &more)) {
+        let mut found = BTreeSet::new();
+        walk(&dir, &dir, 0, &mut found);
+        all.extend(found.into_iter().map(|name| (dir.join(&name), name)));
+    }
+    all.into_iter().map(|(path, name)| (name, path)).collect()
 }
 
 /// What lies in each of these folders, without the folders inside them.

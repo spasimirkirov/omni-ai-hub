@@ -28,6 +28,16 @@ in the Playground under **Model**, and programs can use it.
 whose addresses are written in it. A picture (`.png`) that ComfyUI saved holds its workflow and works too. If it needs nodes you do not have, the Hub names them and shows their
 page; it does not install them, because they are programs of other people. Get them in ComfyUI, under **Manager**.
 
+## Video packs
+
+**Providers › ComfyUI › Video packs** joins a video model with LoRAs that go with it: camera moves, effects, movement, styles, and for adults those from words. What is inside is
+looked up in Civitai when you open a pack. Take away what you do not want and press **Download**; what you have already is not downloaded again.
+
+## Delete a model
+
+**Delete** beside a model under **Models** removes its files from the disk for good, together with the LoRAs only it can use. The whole list is shown first, with sizes. When another
+model you have can use the same LoRAs, they stay. Text encoders and VAEs stay too.
+
 ## LoRAs
 
 **Providers › ComfyUI › LoRAs** lists the small files that teach a model a style, a character or a thing. The Hub reads from each file
@@ -37,7 +47,7 @@ the prompt. They are not added to workflows of your own: a workflow says itself 
 
 LoRAs for adults (18+) are hidden and not used until you sign in to Civitai (or save a key) and say that you are 18 and want them.
 Sign out, and they are off again. The Hub knows them by their name and
-notes, so it can miss one: mark it under **Change**. They are used for new pictures only, never for changing a picture you give, and
+notes, so it can miss one: mark it under **Change**. In the chat the model may choose one, but asks you each time. They are used for new pictures only, never for changing a picture you give, and
 many models refuse them. Do not make such pictures of real people or of anybody under 18.
 
 **Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and

@@ -1237,8 +1237,8 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
             let _ = hub.comfy().keep_lora_picture(&lora, &raw);
         }
     }
-    // What the file itself says counts more than the shelf it was on.
-    let known = hub.comfy().loras(&provider).await.into_iter().find(|l| l.id == lora).is_some_and(|l| !l.base.is_empty());
+    // What the file itself says counts more than the shelf it was on. The two Wan 14B look the same inside.
+    let known = hub.comfy().loras(&provider).await.into_iter().find(|l| l.id == lora).is_some_and(|l| !l.base.is_empty() && !(l.base == "wan-14b" && base == "wan-14b-t2v"));
     hub.store.update(|config| {
         let said = config.loras.entry(lora.clone()).or_default();
         said.words = Some(chosen.words).filter(|w| !w.is_empty()).or(said.words.take());
@@ -1280,6 +1280,28 @@ fn loras_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     let folder = hub.comfy().loras_folder().ok_or("Choose your ComfyUI under Setup first.")?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     app.opener().open_path(folder.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// What would go with a model. The names of LoRAs for adults stay hidden while those are off.
+#[tauri::command]
+async fn comfy_model_files(hub: State<'_, Hub>, id: String) -> Answer<comfy::ModelFiles> {
+    let provider = hub.comfy_provider();
+    let mut going = hub.comfy().files_of(&provider, &id).await?;
+    if !adult_loras(&hub)? {
+        let hidden: Vec<String> = hub.comfy().loras(&provider).await.into_iter().filter(|l| l.adult).map(|l| l.file).collect();
+        for file in going.files.iter_mut().filter(|f| f.lora && hidden.contains(&f.name)) {
+            file.name = "A hidden one, for adults".into();
+        }
+    }
+    Ok(going)
+}
+
+#[tauri::command]
+async fn comfy_model_delete(hub: State<'_, Hub>, id: String, paths: Vec<String>) -> Answer<()> {
+    hub.comfy().delete_model(&hub.comfy_provider(), &id, &paths).await?;
+    let mut provider = hub.comfy_provider();
+    provider.models.retain(|m| m.id != id);
+    hub.save_provider(provider, &KeyChange::Keep, "").map(drop)
 }
 
 #[tauri::command(async)]
@@ -2077,7 +2099,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers,
             context_size, ready_list, ready_picture, workflow_plan, workflow_set_up, model_options, lora_picture, lora_picture_set,
             address_look, address_get,
-            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

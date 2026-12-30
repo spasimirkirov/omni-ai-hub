@@ -1,4 +1,4 @@
-import { Blend, FolderSearch, Image, Layers, Download, PanelsTopLeft, Settings2, Video, Workflow } from 'lucide-react';
+import { Blend, Clapperboard, FolderSearch, Image, Layers, Download, PanelsTopLeft, Settings2, Video, Workflow } from 'lucide-react';
 import { useDownloads } from './working.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -9,15 +9,15 @@ import { useLooking } from './looking.ts';
 import { download, Progress } from './Progress.tsx';
 import SetUp, { flowIn } from './GetWorkflows.tsx';
 import type { FlowSource } from './types.ts';
-import type { ComfyView, Provider, SavedFlow } from './types.ts';
-import { Button, Card, Confirm, cx, Input, Link, Note, Toast } from './ui.tsx';
+import type { ComfyView, ModelFiles, Provider, SavedFlow } from './types.ts';
+import { Button, Card, Confirm, cx, Input, Link, Modal, Note, Toast, Toggle } from './ui.tsx';
 
 const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', old_desktop: 'Comfy Desktop, the first one', folder: 'Installed by hand' };
 export const COMFY_STEPS: [string, string][] = [
   ['copies', 'Looking for your ComfyUI'], ['running', 'Asking whether it runs'], ['models', 'Reading its model files'],
   ['workflows', 'Reading its workflows'], ['sets', 'Comparing with what can be downloaded'],
 ];
-export type ComfyTab = 'setup' | 'ready' | 'models' | 'get' | 'loras' | 'getloras' | 'image' | 'video' | 'saved';
+export type ComfyTab = 'setup' | 'ready' | 'packs' | 'models' | 'get' | 'loras' | 'getloras' | 'image' | 'video' | 'saved';
 type Side = 'portable' | 'installed';
 const sideOf = (kind: string): Side => (kind === 'portable' ? 'portable' : 'installed');
 
@@ -57,7 +57,7 @@ export type ComfyState = ReturnType<typeof useComfy>;
 export function comfyTabs(view: ComfyView, on: number) {
   const flows = (kind: string) => view.workflows.filter((w) => (w.kind === 'video') === (kind === 'video')).length;
   return [
-    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
+    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'packs' as const, title: 'Video packs', icon: Clapperboard }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
     { id: 'loras' as const, title: 'LoRAs', icon: Blend }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
     { id: 'image' as const, title: 'Image workflows', icon: Image, count: flows('image') }, { id: 'video' as const, title: 'Video workflows', icon: Video, count: flows('video') },
     { id: 'saved' as const, title: 'UI workflows', icon: PanelsTopLeft, count: view.saved.length },
@@ -135,6 +135,36 @@ export function ComfySetup({ comfy, side }: { comfy: ComfyState; side: Side }) {
       {view.running && !view.ours && view.folder && <p className="mt-3 text-[13px] text-warn">! The one that runs now was not started by the Hub. It answers until you close it, whichever is chosen here.</p>}
       <p className="mt-3 text-[13px] text-muted">Nothing to start: the Hub starts it without a window when a picture is asked for, and ends it after 15 quiet minutes.</p>
     </Card>
+  );
+}
+
+/** Deletes a model from the disk, with the LoRAs that only it uses. Every file is shown first. */
+export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
+  const [going, setGoing] = useState<ModelFiles | null>(null);
+  const [error, setError] = useState('');
+  const [loras, setLoras] = useState(true);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.comfyModelFiles(id).then(setGoing, (e) => setError(api.errorText(e))); }, [id]);
+  const its = going?.files.filter((f) => f.lora) ?? [];
+  const files = going?.files.filter((f) => !f.lora || loras) ?? [];
+  const go = () => { setBusy(true); setError(''); api.comfyModelDelete(id, files.map((f) => f.path)).then(() => { onDone(); onClose(); }, (e) => { setError(api.errorText(e)); setBusy(false); }); };
+  return (
+    <Modal title={`Delete ${name}?`} onClose={onClose}>
+      <div className="flex min-h-32 flex-col gap-3">
+        {!going && !error && <p role="status" className="m-auto text-muted">Looking for its files…</p>}
+        {error && <Note tone="bad">{error}</Note>}
+        {going && <>
+          <p className="text-muted">These files are deleted from your disk for good, not put in the Recycle Bin:</p>
+          <ul className="max-h-60 divide-y divide-line overflow-y-auto text-[13px]">{files.map((f) => <li key={f.path} className="flex gap-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>{f.lora && <span className="text-muted">LoRA</span>}<span className="tabular-nums text-muted">{gigabytes(f.size)}</span></li>)}</ul>
+          {its.length > 0 && <div className="flex items-center gap-3"><span className="flex-1">Its LoRAs too ({its.length})</span><Toggle label="Its LoRAs too" on={loras} onChange={setLoras} /></div>}
+          {going.shared.length > 0 && <p className="text-[13px] text-muted">Its LoRAs stay, because {going.shared.join(', ')} can use them too.</p>}
+          {going.workflows.length > 0 && <p className="text-[13px] text-warn">! These workflows need it and will stop working: {going.workflows.join(', ')}.</p>}
+          <p className="text-[13px] text-muted">Its text encoder and VAE stay: other models may use them.</p>
+        </>}
+      </div>
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button>
+        <Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete{files.length > 0 && `, ${gigabytes(files.reduce((sum, f) => sum + f.size, 0))}`}</Button></div>
+    </Modal>
   );
 }
 

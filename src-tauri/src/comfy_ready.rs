@@ -229,8 +229,9 @@ fn share(need: &Need) -> u64 {
 pub fn offers(packages: &[PathBuf], there: &BTreeSet<String>, have: &[String], machine: &Machine) -> Vec<Ready> {
     list(packages).iter().map(|r| {
         let lacking: u64 = r.needs.iter().filter(|n| !there.contains(&n.name)).map(share).sum();
-        // The biggest file is mostly over half of all.
-        Ready { missing: r.size / r.needs.iter().map(share).sum::<u64>().max(1) * lacking, fit: fit_size(r.size * 6 / 10, machine), have: have.contains(&r.name), ..r.clone() }
+        // The parts are loaded one after another, also when there are two big ones.
+        let one = r.size / r.needs.iter().map(share).sum::<u64>().max(1);
+        Ready { missing: one * lacking, fit: fit_size(one * r.needs.iter().map(share).max().unwrap_or(0), machine), have: have.contains(&r.name), ..r.clone() }
     }).collect()
 }
 

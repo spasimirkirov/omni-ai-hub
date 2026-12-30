@@ -132,8 +132,10 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   const look = useCallback(() => api.readyList().then(setAll, (e) => setSaid({ tone: 'bad', text: api.errorText(e) })), []);
   useEffect(() => { void look(); }, [look]);
   const asked = words.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = (all ?? []).filter((f) => (kind === 'all' || f.task === kind) && (!fits || f.fit === 'fits' || f.have || !f.missing)
+  const right = (all ?? []).filter((f) => (kind === 'all' || f.task === kind)
     && asked.every((w) => `${f.name} ${f.about} ${f.tags.join(' ')}`.toLowerCase().includes(w)));
+  const list = right.filter((f) => !fits || f.fit === 'fits' || f.have || !f.missing);
+  const slower = right.filter((f) => !list.includes(f) && f.fit === 'slower').length;
   const { part, pager } = useParts(list, 24, `${kind}|${words}|${fits}`);
   return (
     <div className="flex flex-col gap-4">
@@ -150,6 +152,7 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
         : !all.length ? <p className="py-6 text-center text-muted">This ComfyUI brings no workflows the Hub can read. Update ComfyUI and look again.</p>
         : !list.length && <p className="py-6 text-center text-muted">Nothing like this. Try other words{fits ? ', or turn off “Only what fits”' : ''}.</p>}
       {pager}
+      {slower > 0 && <Note side={<Button onClick={() => { setFits(false); localStorage.setItem('flows-fit', 'no'); }}>Show them too</Button>}>{slower} more {slower === 1 ? 'is' : 'are'} bigger than your graphics card. They work, but slower: a part waits in the memory of the computer.</Note>}
       {chosen && <SetUp source={{ from: 'ready', id: chosen.id }} onClose={() => setChosen(null)} onError={(text) => { setSaid({ tone: 'bad', text }); void look(); }}
         onDone={() => { setSaid({ tone: 'good', text: `${chosen.name} is ready. Choose it in the Playground, under Model.` }); void look(); onDone(); }} />}
     </div>

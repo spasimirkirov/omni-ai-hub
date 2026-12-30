@@ -109,7 +109,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
 }
 
 /** The first picture; a press shows all, bigger. Those for adults are blurred until the eye is pressed. */
-function Pictures({ lora, blur, onOpen }: { blur: boolean; lora: FoundLora; onOpen: () => void }) {
+export function Pictures({ lora, blur, onOpen }: { blur: boolean; lora: FoundLora; onOpen: () => void }) {
   const [veiled, setVeiled] = useState(lora.adult && blur);
   useEffect(() => setVeiled(lora.adult && blur), [lora.adult, blur]);
   return (

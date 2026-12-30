@@ -252,6 +252,46 @@ pub fn mine(config: &crate::config::Config) -> Option<&Provider> {
     config.providers.iter().find(|p| p.preset == PRESET && p.is_here())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelFile {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub lora: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ModelFiles {
+    pub files: Vec<ModelFile>,
+    /// Other models that can use its LoRAs: then they stay.
+    pub shared: Vec<String>,
+    /// Workflows of the user that need the model.
+    pub workflows: Vec<String>,
+}
+
+/// The files of a model, both halves of a big Wan, and the LoRAs nothing else can use.
+fn goes_with(model: &str, whole: &[(String, PathBuf)], loras: &[crate::comfy_loras::Lora], flows: &[(String, String)]) -> ModelFiles {
+    let id = |name: &str| recipes::id_of(name);
+    let other_half = model.replace("high_noise", "low_noise");
+    let (its, others): (Vec<_>, Vec<_>) = whole.iter().partition(|(name, _)| id(name) == model || id(name) == other_half);
+    let one = |name: &str, path: &Path, lora| ModelFile { name: name.into(), path: path.display().to_string(), size: path.metadata().map_or(0, |m| m.len()), lora };
+    let mut files: Vec<ModelFile> = its.iter().map(|(name, path)| one(name, path, false)).collect();
+    let last = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
+    let workflows = flows.iter().filter(|(text, _)| its.iter().any(|(name, _)| text.contains(&last(name)))).map(|(_, name)| name.clone()).collect();
+    let mut shared = vec![];
+    if let Some(base) = crate::comfy_loras::surely(model).filter(|_| !files.is_empty()) {
+        let fit: Vec<_> = loras.iter().filter(|l| l.base == base).filter_map(|l| Some(one(&l.file, l.path.as_deref()?, true))).collect();
+        shared = others.iter().map(|(name, _)| id(name)).filter(|m| crate::comfy_loras::base_of(m) == base).collect();
+        shared.dedup();
+        if fit.is_empty() {
+            shared.clear();
+        } else if shared.is_empty() {
+            files.extend(fit);
+        }
+    }
+    ModelFiles { files, shared, workflows }
+}
+
 pub fn is_mine(config: &crate::config::Config, provider: &Provider) -> bool {
     mine(config).map_or_else(|| provider.is_here(), |p| p.id == provider.id)
 }
@@ -483,6 +523,48 @@ impl Comfy {
         // Only a name from our own list, never a path.
         let name = self.workflows().into_iter().find(|w| w == name).ok_or("There is no such workflow")?;
         std::fs::remove_file(self.dir.join("workflows").join(format!("{name}.json"))).map_err(|e| e.to_string())
+    }
+
+    /// All that goes with a model when it is deleted, and why something stays.
+    pub async fn files_of(&self, provider: &Provider, model: &str) -> Result<ModelFiles, String> {
+        let copy = if self.is_mine(provider) { self.chosen().await } else { None }.ok_or("Choose the folder of your ComfyUI under Setup first.")?;
+        let whole = tokio::task::spawn_blocking(move || crate::comfy_disk::models_at(&copy.model_folders(), &copy.settings())).await.map_err(|e| e.to_string())?;
+        let flows = self.workflows().into_iter().filter_map(|name| Some((self.read_workflow(&name).ok()?.to_string(), name))).collect::<Vec<_>>();
+        Ok(goes_with(model, &whole, &self.loras(provider).await, &flows))
+    }
+
+    /// `paths`: what the user has seen and agreed to. Nothing else is touched, whatever is there now.
+    pub async fn delete_model(&self, provider: &Provider, model: &str, paths: &[String]) -> Result<Vec<String>, String> {
+        if self.is_working() {
+            return Err("ComfyUI is making a picture or a video now. Delete it when that is ready.".into());
+        }
+        if self.downloads.view().iter().any(|j| j.problem.is_none()) {
+            return Err("Something is being downloaded for ComfyUI now. Delete it when that is ready.".into());
+        }
+        let going: Vec<ModelFile> = self.files_of(provider, model).await?.files.into_iter().filter(|f| paths.contains(&f.path)).collect();
+        if !going.iter().any(|f| !f.lora) {
+            return Err("The files of this model are not there any more.".into());
+        }
+        // Windows does not delete a file that is in use.
+        self.rest(Some(provider)).await;
+        let kept = self.lora_pictures();
+        let (mut gone, mut stayed) = (vec![], vec![]);
+        for file in going {
+            match std::fs::remove_file(&file.path) {
+                Ok(()) if file.lora => {
+                    let id = recipes::id_of(&file.name);
+                    let _ = std::fs::remove_file(crate::comfy_loras::own_picture(&kept, &id));
+                    gone.push(id);
+                }
+                Ok(()) => {}
+                Err(e) => stayed.push(format!("{} ({e})", file.name)),
+            }
+        }
+        self.store.update(|config| {
+            config.loras.retain(|id, _| !gone.contains(id));
+            Ok(())
+        })?;
+        if stayed.is_empty() { Ok(gone) } else { Err(format!("These could not be deleted, maybe ComfyUI still uses them: {}. Stop it and try again.", stayed.join(", "))) }
     }
 
     async fn stats(&self, base: &str) -> Option<Value> {

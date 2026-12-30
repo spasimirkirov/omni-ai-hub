@@ -225,3 +225,24 @@ fn a_job_waits_only_while_another_one_is_before_it() {
     let queue = json!({"queue_running": [[1, "a", {}]], "queue_pending": [[2, "b", {}]]});
     assert_eq!([stands_in(&queue, "a"), stands_in(&queue, "b"), stands_in(&json!({}), "b")], [false, true, false]);
 }
+
+#[test]
+fn a_deleted_model_takes_only_the_loras_nothing_else_uses() {
+    let place = place();
+    let at = |name: &str| { let path = place.0.join(name); put(path.clone()); (name.to_string(), path) };
+    let lora = |name: &str| (format!("{name}.safetensors"), Some(at(&format!("{name}.safetensors")).1));
+    let files = [lora("wan22_i2v_camera"), lora("wan22_t2v_film"), lora("z_image_ink")];
+    let loras = crate::comfy_loras::all(&files, &Default::default(), &place.0);
+    let wan = [at("wan2.2_i2v_high_noise_14B.safetensors"), at("wan2.2_i2v_low_noise_14B.safetensors")];
+    let flows = [("uses wan2.2_i2v_low_noise_14B.safetensors".to_string(), "Mine".to_string())];
+    let names = |f: &ModelFiles| f.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let alone = goes_with("wan2.2_i2v_high_noise_14B", &wan, &loras, &flows);
+    assert_eq!(names(&alone), ["wan2.2_i2v_high_noise_14B.safetensors", "wan2.2_i2v_low_noise_14B.safetensors", "wan22_i2v_camera.safetensors"]);
+    assert_eq!((alone.shared.len(), alone.workflows), (0, vec!["Mine".to_string()]));
+    // Another one of its kind is there: the LoRAs stay.
+    let two = [wan.to_vec(), vec![at("wan2.2_i2v_high_noise_14B_Q4.gguf")]].concat();
+    let shared = goes_with("wan2.2_i2v_high_noise_14B", &two, &loras, &[]);
+    assert_eq!((names(&shared).len(), shared.shared), (2, vec!["wan2.2_i2v_high_noise_14B_Q4".to_string()]));
+    // One whose name says nothing takes no LoRAs.
+    assert_eq!(names(&goes_with("something", &[at("something.safetensors")], &loras, &[])), ["something.safetensors"]);
+}

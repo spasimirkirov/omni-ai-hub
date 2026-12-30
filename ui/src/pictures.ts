@@ -52,14 +52,14 @@ export const choosing = (tools: Tool[]): Tool[] => tools.map((t) => {
 });
 
 export interface Here { id: string; film: boolean; for?: string; good_for: string }
-/** What is here for pictures and videos, as the chat model reads it. Those for adults are never offered: only the user turns them on. */
+/** What is here for pictures and videos, as the chat model reads it. Those for adults are in `loras` only when the user has turned them on, and each use is asked. */
 export function whatIsHere(models: Here[], loras: Lora[]): string {
   if (!models.length) return '';
-  const line = (l: Lora) => `  - LoRA ${l.id}${l.on ? ' (always on)' : ''}${l.about ? `: ${l.about.slice(0, 160)}` : ''}${l.triggers.length ? ` [trigger words: ${l.triggers.slice(0, 8).map((w) => w.slice(0, 80)).join(', ')}]` : ''}`;
+  const line = (l: Lora) => `  - LoRA ${l.id}${l.on ? ' (always on)' : ''}${l.adult ? ' (adults only, for new pictures and videos from words, only when the user clearly wants that; they are asked first)' : ''}${l.about ? `: ${l.about.slice(0, 160)}` : ''}${l.triggers.length ? ` [trigger words: ${l.triggers.slice(0, 8).map((w) => w.slice(0, 80)).join(', ')}]` : ''}`;
   const told = new Set<string>();
   const list = [false, true].flatMap((film) => models.filter((m) => m.film === film).slice(0, 12).flatMap((m, i) => {
-    const mine = m.for && !told.has(m.for) ? loras.filter((l) => l.for === m.for && !l.helper && !l.adult).slice(0, 24) : [];
-    const same = m.for && told.has(m.for) && loras.some((l) => l.for === m.for && !l.helper && !l.adult);
+    const mine = m.for && !told.has(m.for) ? loras.filter((l) => l.for === m.for && !l.helper).slice(0, 24) : [];
+    const same = m.for && told.has(m.for) && loras.some((l) => l.for === m.for && !l.helper);
     if (m.for) told.add(m.for);
     return [`- ${m.id} (${film ? 'videos' : 'pictures'}${i ? '' : ', the usual one'})${m.good_for ? `: ${m.good_for}` : ''}${same ? '. Takes the same LoRAs as the one of its kind above' : ''}`, ...mine.map(line)];
   }));
@@ -69,7 +69,7 @@ export function whatIsHere(models: Here[], loras: Lora[]): string {
 /** What the chat model asked for, by the names that are there. The trigger words it wrote are enough; without any the Hub says all. */
 export function pickedFrom(asked: unknown, prompt: string, loras: Lora[]): Picked[] {
   const names = (Array.isArray(asked) ? asked : typeof asked === 'string' ? asked.split(',') : []).map((n) => String((n as { id?: unknown; name?: unknown } | null)?.id ?? (n as { name?: unknown } | null)?.name ?? n).trim().replace(/^LoRA /i, '').toLowerCase());
-  return loras.filter((l) => !l.adult && !l.helper && names.includes(l.id.toLowerCase())).slice(0, 3).map((l) => {
+  return loras.filter((l) => !l.helper && names.includes(l.id.toLowerCase())).slice(0, 3).map((l) => {
     const words = l.triggers.filter((w) => prompt.toLowerCase().includes(w.toLowerCase()));
     return { id: l.id, ...(words.length && { words }) };
   });
@@ -179,11 +179,17 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   const known = ready.find((m) => m.id === model);
   if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
   if (!wish) return { failed: true, text: changes ? 'Say what to change.' : 'The prompt is empty.' };
-  const wants = changes || (film && (text('start') ? text('start') !== 'none' : !!world.aimed && !!ready.find((m) => m.id === model)?.local));
+  const wants = changes || (film && (text('start') ? text('start') !== 'none' : !!world.aimed && !!ready.find((m) => m.id === model)?.local && (await world.takesPicture?.(model)) !== false));
   const sources = wants ? await world.picture(text('picture') === 'original' ? 'original' : 'newest') : [];
   if (wants && !sources.length) return { failed: true, text: 'There is no picture in this chat yet. Make one with make_picture.' };
   if (!known.local && !(await world.allow(film ? 'Make a video online?' : 'Make a picture online?', `With ${model}. It may cost ${film ? 'a few dollars' : 'money'}. “${wish.slice(0, 300)}”`))) return NO;
-  const used = picks.filter((p) => !world.kindOf || world.loras?.find((l) => l.id === p.id)?.for === world.kindOf(model));
+  // Models often ask for a new picture where the user works on one that is there. One that only changes pictures gets it.
+  // So does one the user has chosen a picture for: they expect to see it changed.
+  const base = !film && !changes && known.local && (!(await world.makesNew(model)) || (world.aimed && (await world.takesPicture?.(model)))) ? await world.picture('newest') : [];
+  let used = picks.filter((p) => !world.kindOf || world.loras?.find((l) => l.id === p.id)?.for === world.kindOf(model));
+  // One for adults that the user has not turned on is asked for each time, and never goes on a picture that was given.
+  const daring = used.filter((p) => { const l = world.loras?.find((x) => x.id === p.id); return l?.adult && !l.on; });
+  if (daring.length && (sources.length || base.length || !known.local || !(await world.allow(daring.length === 1 ? 'Use a LoRA for adults?' : 'Use LoRAs for adults?', `${daring.map((p) => p.id).join(', ')}. The chat wants it for: “${wish.slice(0, 300)}”. If you say no, it is made without it.`)))) used = used.filter((p) => !daring.includes(p));
   const loras = used.length > 0 && known.local && { loras: used };
   const by = ` Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
   if (film) {
@@ -194,9 +200,6 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     const made = await world.film({ model, prompt: wish, ...loras, ...(known.local && { ...(quick ? { quick } : { ...((text('shape') || !sources.length) && { size: shapes[text('shape')] ?? shapes.wide }), ...seconds }), ...(sources.length && { image: sources.at(-1) }) }) });
     return { made, text: `Done. The user sees the video now.${by}` };
   }
-  // Models often ask for a new picture where the user works on one that is there. One that only changes pictures gets it.
-  // So does one the user has chosen a picture for: they expect to see it changed.
-  const base = !changes && known.local && (!(await world.makesNew(model)) || (world.aimed && (await world.takesPicture?.(model)))) ? await world.picture('newest') : [];
   const made = await world.make(base.length
     ? { model, prompt: wish, ...loras, images: base.map((image_url) => ({ image_url })) } : changes
     ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, ...loras, images: sources.map((image_url) => ({ image_url })) }

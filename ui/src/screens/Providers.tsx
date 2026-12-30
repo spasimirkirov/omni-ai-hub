@@ -1,10 +1,11 @@
 import { Blend, Blocks, Download as DownloadIcon, KeyRound, Layers, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api.ts';
-import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
+import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel, DeleteModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
 import { GetWorkflows } from '../GetWorkflows.tsx';
+import { Packs } from '../Packs.tsx';
 import GetLoras from '../GetLoras.tsx';
 import GetModels from '../GetModels.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
@@ -211,6 +212,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
   const [key, setKey] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
+  const [deleting, setDeleting] = useState('');
   const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
   const [offered, setOffered] = useState<OfferedModel[] | null>(null);
   const [search, setSearch] = useState('');
@@ -345,6 +347,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
                 ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
                 : <Chips services={l.services} />}
               {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
+              {isComfy && !!mine.view?.folder && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', l.id.startsWith('workflow/') && 'invisible')} aria-label={`Delete ${l.id} from the disk`} onClick={() => setDeleting(l.id)}>Delete</Button>}
               {isComfy ? <span className="w-28 text-right">{provider && <ComfyUse id={`${provider.id}/${l.id}`} services={l.services} />}</span> : <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>}
             </li>
           ))}
@@ -389,6 +392,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
             {tab === 'ready' && <GetWorkflows folder={!!mine.view!.folder} onDone={() => void mine.run('', async () => {})} />}
+            {tab === 'packs' && <Packs sets={mine.view!.sets} folder={!!mine.view!.folder} onDone={() => { void mine.look(); void reload(); }} />}
             {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}
             {tab === 'getloras' && <GetLoras using={inUse(all.uses, 'images')[0] ?? ''} onMine={() => setTab('loras')} />}
             {tab === 'get' && (gets ? <GetModels engine={preset.id} name={preset.id === 'ollama-local' ? 'Ollama' : 'LM Studio'} here={[...(offered ?? []), ...models].map((m) => m.id)} onDone={async () => { await reload(); setOffered(null); first.current(); }} /> : <ComfyGet comfy={mine} />)}
@@ -397,6 +401,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
           </div>
         </Tabs>
       ) : <>{connection}{list}</>}
+      {deleting && <DeleteModel id={deleting} name={whatIs(deleting)?.name ?? deleting} onClose={() => setDeleting('')} onDone={() => { setModels((all) => all.filter((m) => m.id !== deleting)); void mine.look(); void reload(); void look(); }} />}
       {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
       {dialog === 'delete' && provider && (
         <Confirm title={`Delete ${provider.name}?`} text="Its key and its model choices are deleted here. Your account with the provider stays." action="Delete"

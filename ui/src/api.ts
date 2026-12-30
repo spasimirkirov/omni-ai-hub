@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, ReadyFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, ReadyFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -69,6 +69,9 @@ export const civitaiSignOut = () => invoke<void>('civitai_sign_out');
 export const loraSearch = (wanted: LoraWanted) => invoke<{ found: FoundLora[]; next: string }>('lora_search', { wanted });
 export const loraGet = (from: string, base: string, id: string) => invoke<string>('lora_get', { from, base, id });
 export const lorasFolder = () => invoke<void>('loras_folder');
+export const comfyModelFiles = (id: string) => invoke<ModelFiles>('comfy_model_files', { id });
+/** Only the files the user has seen and agreed to. */
+export const comfyModelDelete = (id: string, paths: string[]) => invoke<void>('comfy_model_delete', { id, paths });
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos' | 'uploads', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });

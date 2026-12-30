@@ -24,7 +24,7 @@ const PAGE: usize = 24;
 const BIGGEST: u64 = 8 << 30;
 
 /// For each family its names in Civitai and in Hugging Face.
-const SHELVES: [(&str, &[&str], &[&str]); 11] = [
+const SHELVES: [(&str, &[&str], &[&str]); 13] = [
     ("flux2-klein", &["Flux.2 Klein 4B", "Flux.2 Klein 4B-base"], &["black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-base-4B"]),
     ("flux3", &["Flux.3 Klein", "Flux.3 Klein-base"], &[]),
     ("flux1", &["Flux.1 D", "Flux.1 S"], &["black-forest-labs/FLUX.1-dev", "black-forest-labs/FLUX.1-schnell"]),
@@ -35,6 +35,8 @@ const SHELVES: [(&str, &[&str], &[&str]); 11] = [
     ("sd15", &["SD 1.5"], &["stable-diffusion-v1-5/stable-diffusion-v1-5", "runwayml/stable-diffusion-v1-5"]),
     ("anima", &["Anima"], &["circlestone-labs/Anima"]),
     ("wan-14b", &["Wan Video 2.2 I2V-A14B"], &["Wan-AI/Wan2.2-I2V-A14B"]),
+    ("wan-14b-t2v", &["Wan Video 2.2 T2V-A14B"], &["Wan-AI/Wan2.2-T2V-A14B"]),
+    ("wan-1.3b", &["Wan Video 1.3B t2v"], &["Wan-AI/Wan2.1-T2V-1.3B"]),
     ("wan-5b", &["Wan Video 2.2 TI2V-5B"], &["Wan-AI/Wan2.2-TI2V-5B"]),
 ];
 

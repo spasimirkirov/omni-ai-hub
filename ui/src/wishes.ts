@@ -128,7 +128,7 @@ export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boole
   const there = fitting(loras, takes);
   // One for adults never changes a picture somebody gave.
   // The chat model adds to what is on; it does not bring back what was turned off here.
-  const pick = (l: Lora) => (l.adult || wishes.loras[l.for]?.[l.id]?.on === false ? undefined : body.loras?.find((p) => p.id === l.id));
+  const pick = (l: Lora) => (wishes.loras[l.for]?.[l.id]?.on === false ? undefined : body.loras?.find((p) => p.id === l.id));
   const used = there.map((l) => { const is = stateOf(l, wishes); const by = pick(l); return { l, is, words: by?.words?.filter((w) => !is.off.includes(w)) ?? (is.off.length ? l.triggers.filter((w) => !is.off.includes(w)) : undefined), on: is.on || !!by }; }).filter(({ l, on }) => on && !(given && l.adult));
   const own = there.some((l) => wishes.loras[l.for]?.[l.id] || pick(l));
   return {

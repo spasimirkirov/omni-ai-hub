@@ -12,10 +12,10 @@ use serde_json::{json, Map, Value};
 use crate::comfy_recipes::id_of;
 
 /// The families, and how people know them.
-pub const BASES: [(&str, &str); 14] = [
+pub const BASES: [(&str, &str); 15] = [
     ("flux2-klein", "FLUX.2 Klein 4B"), ("flux2", "FLUX.2, the bigger ones"), ("flux3", "FLUX.3 Klein"), ("flux1", "FLUX.1"), ("z-image", "Z-Image"),
     ("qwen-image", "Qwen Image and Edit"), ("qwen-image-2.1", "Qwen Image 2.1"), ("sdxl", "Stable Diffusion XL"), ("sd15", "Stable Diffusion 1.5"), ("anima", "Anima"),
-    ("wan-14b", "Wan 14B (video)"), ("wan-5b", "Wan 5B (video)"), ("wan-1.3b", "Wan 1.3B (video)"), ("", "Not known"),
+    ("wan-14b", "Wan 14B from a picture (video)"), ("wan-14b-t2v", "Wan 14B from words (video)"), ("wan-5b", "Wan 5B (video)"), ("wan-1.3b", "Wan 1.3B (video)"), ("", "Not known"),
 ];
 
 /// What the user said about one of them.
@@ -110,6 +110,7 @@ fn by_name(text: &str) -> &'static str {
     match () {
         _ if has(&["wan2_2_ti2v_5b", "wan22_5b", "wan_5b", "wan2_2_5b"]) => "wan-5b",
         _ if has(&["wan"]) && has(&["1_3b"]) => "wan-1.3b",
+        _ if has(&["wan"]) && has(&["t2v"]) && !has(&["i2v"]) => "wan-14b-t2v",
         _ if has(&["wan2", "wan_2", "wan_14b", "wan22"]) => "wan-14b",
         _ if has(&["qwen_image_2_1", "qwen_image21"]) => "qwen-image-2.1",
         _ if has(&["qwen_image", "qwen_edit", "qie_2", "qie2"]) => "qwen-image",
@@ -123,6 +124,11 @@ fn by_name(text: &str) -> &'static str {
         _ if name.starts_with("anima") && !name.starts_with("animat") && !name.starts_with("animag") => "anima",
         _ => "",
     }
+}
+
+/// The family of a model, only when its name says it. For what cannot be taken back a guess is not enough.
+pub fn surely(model: &str) -> Option<&'static str> {
+    Some(by_name(model)).filter(|b| !b.is_empty())
 }
 
 /// The family by the parts it changes and how wide they are. Those of comfy/lora.py and comfy/supported_models.py.
@@ -299,9 +305,9 @@ pub fn good_for(model: &str) -> &'static str {
         "z-image" => "quick: lifelike photos, new pictures",
         "sdxl" | "sd15" => "art and drawings, new pictures",
         "anima" => "anime and drawings, new pictures",
-        "wan-1.3b" => "small and simple videos",
-        "wan-14b" if name.contains("i2v") => "the best videos, starting from a picture",
-        "wan-14b" => "the best videos",
+        "wan-1.3b" => "small and simple videos, from words only",
+        "wan-14b-t2v" => "the best videos, from words only",
+        "wan-14b" => "the best videos, starting from a picture",
         "wan-5b" => "larger videos, less exact movement",
         _ => "",
     }
@@ -315,7 +321,7 @@ pub fn written_for(model: &str) -> &'static str {
         "flux1" | "flux2" | "flux2-klein" | "flux3" => "This model wants flowing prose, as a novelist would describe the scene, with the light in it; never a list of keywords.",
         "qwen-image" | "qwen-image-2.1" | "z-image" => "This model wants whole plain sentences that say what is where; writing that must be readable goes in quotation marks.",
         "sdxl" | "sd15" | "anima" => "This model wants short phrases with commas between them, the most important first, at most 50 words; no whole sentences.",
-        "wan-14b" | "wan-5b" | "wan-1.3b" => "This model wants the movement of the subject first, then one movement of the camera, then how fast.",
+        "wan-14b" | "wan-14b-t2v" | "wan-5b" | "wan-1.3b" => "This model wants the movement of the subject first, then one movement of the camera, then how fast.",
         _ => "",
     }
 }
@@ -524,6 +530,7 @@ mod tests {
         assert_eq!(auto(json!(["oil"])), (false, Some(json!(["oil"]))));
         assert_eq!(most_said(r#"{"a": {"fox": 3, "ink": 9}}"#), "ink, fox");
         assert_eq!((base_of("wan2.1_t2v_1.3B_fp16"), base_of("wan2.2_i2v_high_noise_14B")), ("wan-1.3b", "wan-14b"));
+        assert_eq!(base_of("wan2.2_t2v_high_noise_14B"), "wan-14b-t2v");
         assert!(good_for("qwen_image_edit_2511").contains("given picture") && good_for("something").is_empty());
     }
 

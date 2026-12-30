@@ -100,6 +100,8 @@ export interface FlowPlan {
 }
 export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
+/** What goes when a model is deleted. `shared`: other models its LoRAs work with, so they stay. */
+export interface ModelFiles { files: { name: string; path: string; size: number; lora: boolean }[]; shared: string[]; workflows: string[] }
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; models: OfferedModel[]; missing: [string, string][];
   /** Those the Hub runs, and those saved in the window of the chosen copy. */

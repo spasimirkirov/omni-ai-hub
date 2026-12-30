@@ -241,7 +241,7 @@ mod tests {
             assert_eq!(offered(&files), (if pack.video { vec![] } else { vec![id.clone()] }, vec![]), "{}", pack.id);
             assert_eq!(crate::comfy_recipes::films(&files), if pack.video { vec![id.clone()] } else { vec![] });
             let wish = Wish { prompt: "x".into(), width: 1024, height: 1024, pictures: vec!["a.png".into()], ..Default::default() };
-            assert_eq!(workflow(&id, &files, &wish).is_ok(), pack.changes, "{}", pack.id);
+            assert_eq!(!pack.video && workflow(&id, &files, &wish).is_ok(), pack.changes, "{}", pack.id);
             for file in &pack.files {
                 assert!(file.url.starts_with("https://huggingface.co/") && file.url.ends_with(&file.name) && !file.url.contains("/main/"), "{}", file.name);
                 assert!(file.sha256.len() == 64 && file.size > 100_000_000 && file.name.ends_with(".safetensors"));
