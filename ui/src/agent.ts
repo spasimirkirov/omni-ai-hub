@@ -1,6 +1,6 @@
 // One turn of a chat: ask the model, use the tools it wants, ask again, until it answers.
 // No screen and no network here, so it can be tested; both come from outside.
-import { addCalls } from './chat.ts';
+import { addCalls, loopsAt } from './chat.ts';
 import type { Call, Chunk } from './chat.ts';
 import { contextError, plan, summaryRequest } from './context.ts';
 import type { Message, Sizes } from './context.ts';
@@ -34,7 +34,7 @@ export interface Turn {
   sees: boolean;
   sizes: Pick<Sizes, 'limit' | 'reserve'>;
   summary: Summary;
-  ask: (messages: Message[], tools: Tool[], onChunk: (c: Chunk) => void) => Promise<Reply>;
+  ask: (messages: Message[], tools: Tool[], onChunk: (c: Chunk) => void, noThinking: boolean) => Promise<Reply>;
   /** The old part of the talk in a few words; '' when that did not work. */
   sumUp: (messages: Message[]) => Promise<string>;
   use: (call: Call, input: Record<string, unknown>) => Promise<Result>;
@@ -42,10 +42,15 @@ export interface Turn {
   /** How much of what the model can read is taken, about, in tokens. */
   onSize?: (used: number, limit: number) => void;
   stopped: () => boolean;
+  /** Ends the answer that is being written: the model says the same over and over. */
+  enough?: () => void;
 }
 
 /** Questions to the model in one turn: a small one may go round and round. */
 const ROUNDS = 15;
+/** So often a model that ended without a word or a tool is told to go on. */
+const NUDGES = 2;
+const GO_ON = '[Your last answer was empty: nothing was done and the user saw nothing. Do now what is needed: call the tool, or answer in words.]';
 /** The longest result of a tool a model gets. */
 const LONGEST = 24_000;
 
@@ -81,6 +86,7 @@ export async function turn(o: Turn): Promise<Item[]> {
   let noTools = false;
   let limit = o.sizes.limit;
   let again = 0;
+  let empty = 0;
   const show = () => o.onChange(items, summary);
   const change = (f: (a: Answer) => Answer) => { items = [...items.slice(0, -1), f(items.at(-1) as Answer)]; show(); };
   for (let round = 0; round < ROUNDS && !o.stopped(); round++) {
@@ -103,10 +109,18 @@ export async function turn(o: Turn): Promise<Item[]> {
     }
     const system = summary.text ? `${o.system}\n\nWhat was said before, summed up:\n${summary.text}` : o.system;
     const calls: Call[] = [];
-    const reply = await o.ask([{ role: 'system', content: system }, ...fits.messages], tools, (c) => {
+    let looping = false;
+    const reply = await o.ask([{ role: 'system', content: system }, ...fits.messages, ...(empty ? [{ role: 'user' as const, content: GO_ON }] : [])], tools, (c) => {
+      if (looping) return;
       addCalls(calls, c.calls);
       if (c.text || c.thinking) change((a) => ({ ...a, text: a.text + c.text, thinking: (a.thinking ?? '') + c.thinking }));
-    });
+      const now = items.at(-1) as Answer;
+      const at = loopsAt(c.text ? now.text : now.thinking ?? '');
+      if (at < 0) return;
+      looping = true;
+      change((a) => (c.text ? { ...a, text: `${a.text.slice(0, at).trimEnd()} …` } : { ...a, thinking: `${a.thinking!.slice(0, at).trimEnd()} …` }));
+      o.enough?.();
+    }, empty > 0);
     if (reply.status >= 300 && !o.stopped()) {
       const size = contextError(reply.raw);
       const cannot = tools.length > 0 && reply.status < 500 && /\btools?\b|function call|--jinja/i.test(reply.raw);
@@ -121,6 +135,20 @@ export async function turn(o: Turn): Promise<Item[]> {
       break;
     }
     const wanted: Used[] = calls.filter((c) => c.name);
+    // Small models think of what they will do, and end there.
+    const before = items.at(-2);
+    const made = before?.role === 'assistant' && before.calls?.some((c) => c.result?.made?.length);
+    // A picture that was just made says enough by itself.
+    if (!wanted.length && !made && !(items.at(-1) as Answer).text.trim() && !o.stopped()) {
+      if (empty < NUDGES) {
+        empty++;
+        items = items.slice(0, -1);
+        continue;
+      }
+      change((a) => ({ ...a, facts: reply.facts, error: 'The model ended without an answer, also when it was asked again. Send it once more in other words, or choose a bigger model.' }));
+      break;
+    }
+    empty = 0;
     change((a) => ({ ...a, facts: reply.facts, ...(wanted.length && { calls: wanted }) }));
     if (!wanted.length || o.stopped()) break;
     for (const [i, call] of wanted.entries()) {

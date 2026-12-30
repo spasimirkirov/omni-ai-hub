@@ -400,7 +400,8 @@ POST /v1/chat/completions
 - **A stream** is `data: {…}` lines that end with `data: [DONE]`. Without that last line the answer was cut: say so. To stop it, close
   the connection. For the tokens used send `"stream_options": { "include_usage": true }`.
 - **A model that thinks** sends its thoughts first, in `reasoning` (some providers: `reasoning_content`) beside an empty `content`. Show
-  that it is thinking. A small one sometimes stops there: an empty answer is possible, so offer to ask again.
+  that it is thinking. A small one sometimes stops there: an empty answer is possible, above all after a tool. Then ask once or twice more with
+  a last message such as *"Your last answer was empty. Call the tool, or answer in words."*, for Ollama also with `"reasoning_effort": "none"`.
 - **Pictures:** put them in the message, and the model for vision answers by itself, also when you ask for `chat`. Send the picture
   itself, not a link: a model on this computer cannot open one.
 
