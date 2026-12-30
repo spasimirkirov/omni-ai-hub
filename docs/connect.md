@@ -557,7 +557,7 @@ one with the same words and settings and the same picture comes back. Show it, s
   Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
   **Trigger words** wake a LoRA. The Hub puts its usual ones (`words`) before the prompt. `triggers` are all that it knows: show them as little buttons and send
   what was chosen, `{ "id": "my-hero", "words": ["red cloak"] }`; `[]` adds none. When `picture` is true, `GET /v1/hub/loras/picture?id=my-hero` gives a small one.
-  **Let the chat model choose:** `"loras": "auto"`, or `["auto", "my-hero"]` to add to your own. It reads what each LoRA does, takes at most three that clearly fit
+  **Let the chat model choose**, for new pictures, changes and videos: `"loras": "auto"`, or `["auto", "my-hero"]` to add to your own. It reads what each LoRA does, takes at most three that clearly fit
   the prompt, and writes their trigger words. It never takes one for adults, and when nothing fits none is added. With a chat of your own, give your model the
   list of `GET /v1/hub/loras` instead, and let it name them in its call.
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.

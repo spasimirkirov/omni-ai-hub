@@ -43,6 +43,16 @@ test('a LoRA brings the model it works with, and goes with no other', async () =
   assert.ok(!('loras' in (done[1] as [object])[0]));
 });
 
+test('a LoRA goes on a change too, with a model that can change pictures', async () => {
+  const kinds: Record<string, string> = { 'c/other': 'q', 'c/new': 'z', 'c/edit': 'z' };
+  const { w, done } = world({ ready: async () => Object.keys(kinds).map((id) => ({ id, local: true })), loras: INK, kindOf: (id: string) => kinds[id], takesPicture: async (id: string) => id !== 'c/new', picture: async () => ['data:x'] });
+  await usePictures('change_picture', { change: 'Make it a drawing, ink style', loras: ['ink'] }, w);
+  const [body] = done[0] as [{ model: string; loras: unknown }];
+  assert.deepEqual([body.model, body.loras], ['c/edit', [{ id: 'ink', words: ['ink style'] }]]);
+  const said = await usePictures('change_picture', { change: 'Brighter', loras: ['late'], model: 'c/edit' }, w);
+  assert.ok(!('loras' in (done[1] as [object])[0]) && /Without late/.test(said.text));
+});
+
 test('a LoRA for adults is used only when the user says yes', async () => {
   const late = lora('late', 'z', { adult: true });
   for (const yes of [true, false]) {

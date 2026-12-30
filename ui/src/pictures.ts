@@ -48,7 +48,7 @@ export const choosing = (tools: Tool[]): Tool[] => tools.map((t) => {
   const { properties = {}, ...parameters } = t.function.parameters as { properties?: Record<string, unknown> };
   return { ...t, function: { ...t.function, parameters: { ...parameters, properties: { ...properties,
     model: { type: 'string', description: 'The model from the list of what is here that fits best. Leave it out for the usual one.' },
-    loras: { type: 'array', items: { type: 'string' }, description: 'Names of LoRAs from the list, at most three, only when they clearly fit. Write their trigger words into the text.' } } } } };
+    loras: { type: 'array', items: { type: 'string' }, description: `Names of LoRAs from the list, at most three, only when they clearly fit${t.function.name === 'change_picture' ? ' the change, such as another style. They work on a picture that is there too' : ''}. Write their trigger words into the text${t.function.name === 'change_picture' ? ', also when the user did not say them' : ''}.` } } } } };
 });
 
 export interface Here { id: string; film: boolean; for?: string; good_for: string }
@@ -63,7 +63,7 @@ export function whatIsHere(models: Here[], loras: Lora[]): string {
     if (m.for) told.add(m.for);
     return [`- ${m.id} (${film ? 'videos' : 'pictures'}${i ? '' : ', the usual one'})${m.good_for ? `: ${m.good_for}` : ''}${same ? '. Takes the same LoRAs as the one of its kind above' : ''}`, ...mine.map(line)];
   }));
-  return ` The user lets you choose what to make it with. Here is all that is ready:\n${list.join('\n')}\nTake the usual model unless another one clearly fits better. A LoRA teaches a model a style, a character or a thing, and works only with the model it stands under. Use one only when it clearly fits what the user asks for: give its name in loras, and write those of its trigger words that fit into the prompt, exactly as they stand. Say in a few words what you used.\n`;
+  return ` The user lets you choose what to make it with. Here is all that is ready:\n${list.join('\n')}\nTake the usual model unless another one clearly fits better. A LoRA teaches a model a style, a character or a thing, and works only with the model it stands under. Use one only when it clearly fits what the user asks for, for a new picture, a change to one or a video, without waiting to be told: give its name in loras, and write those of its trigger words that fit into the prompt, exactly as they stand. Say in a few words what you used.\n`;
 }
 
 /** What the chat model asked for, by the names that are there. The trigger words it wrote are enough; without any the Hub says all. */
@@ -173,7 +173,12 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   const picks = pickedFrom(input.loras, wish, world.loras ?? []);
   const kind = world.loras?.find((l) => l.id === picks[0]?.id)?.for;
   // A LoRA was named and no model: then the first one it works with.
-  const byLora = !said && kind && world.kindOf && usual && world.kindOf(usual) !== kind ? ready.find((m) => world.kindOf!(m.id) === kind && world.meant(m.id, film))?.id : undefined;
+  // For a picture that is there it must be one that can work on it.
+  const onPicture = changes || (film && !!text('start') && text('start') !== 'none');
+  let byLora: string | undefined;
+  if (!said && kind && world.kindOf && usual && world.kindOf(usual) !== kind) {
+    for (const m of ready) if (!byLora && world.kindOf(m.id) === kind && world.meant(m.id, film) && (!onPicture || (await world.takesPicture?.(m.id)) !== false)) byLora = m.id;
+  }
   const model = said && world.meant(named?.id ?? said, film) ? named?.id ?? text('model') : byLora ?? usual;
   if (!model) return { failed: true, text: `No model for ${film ? 'videos' : 'pictures'} is ready. Look at picture_models and get one.` };
   const known = ready.find((m) => m.id === model);
@@ -187,11 +192,15 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   // So does one the user has chosen a picture for: they expect to see it changed.
   const base = !film && !changes && known.local && (!(await world.makesNew(model)) || (world.aimed && (await world.takesPicture?.(model)))) ? await world.picture('newest') : [];
   let used = picks.filter((p) => !world.kindOf || world.loras?.find((l) => l.id === p.id)?.for === world.kindOf(model));
-  // One for adults that the user has not turned on is asked for each time, and never goes on a picture that was given.
+  // One for adults never goes on a picture that is there, turned on or not.
+  const adult = (p: Picked) => !!world.loras?.find((l) => l.id === p.id)?.adult;
+  if (sources.length || base.length) used = used.filter((p) => !adult(p));
+  // One that the user has not turned on is asked for each time.
   const daring = used.filter((p) => { const l = world.loras?.find((x) => x.id === p.id); return l?.adult && !l.on; });
-  if (daring.length && (sources.length || base.length || !known.local || !(await world.allow(daring.length === 1 ? 'Use a LoRA for adults?' : 'Use LoRAs for adults?', `${daring.map((p) => p.id).join(', ')}. The chat wants it for: “${wish.slice(0, 300)}”. If you say no, it is made without it.`)))) used = used.filter((p) => !daring.includes(p));
+  if (daring.length && (!known.local || !(await world.allow(daring.length === 1 ? 'Use a LoRA for adults?' : 'Use LoRAs for adults?', `${daring.map((p) => p.id).join(', ')}. The chat wants it for: “${wish.slice(0, 300)}”. If you say no, it is made without it.`)))) used = used.filter((p) => !daring.includes(p));
   const loras = used.length > 0 && known.local && { loras: used };
-  const by = ` Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
+  const left = picks.filter((p) => !used.includes(p)).map((p) => p.id);
+  const by = `${left.length ? ` Without ${left.join(', ')}: ${sources.length || base.length ? 'a LoRA works only with its own kind of model, and one for adults never on a picture that is there' : 'it is for another kind of model, or the user said no'}.` : ''} Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
     const seconds = Number(input.seconds) ? { seconds: Math.min(10, Math.max(1, Number(input.seconds))) } : {};
