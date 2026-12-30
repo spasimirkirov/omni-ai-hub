@@ -234,6 +234,33 @@ function Get({ id, ability, ready }: { id: string; ability: Service; ready: stri
     {now.error && <span role="alert" className="max-w-56 text-right text-[12px] text-bad">{now.error}</span>}</span>;
 }
 
+/** What is on already and not among the suggestions: nobody should download a second one because of this book. */
+function Yours({ picks, ability }: { picks: Pick[]; ability: Service }) {
+  const { all, reload } = useHub();
+  const [ready, setReady] = useState<Record<string, string> | null>(null);
+  useEffect(() => { void api.modelsReady(picks.flatMap((p) => p.get ?? [])).then(setReady, () => setReady({})); }, [picks, all]);
+  const named = Object.values(ready ?? {});
+  const uses = inUse(all.uses, ability);
+  const mine = choices(all.providers, []).filter((m) => can(m.services, ability) && !named.includes(m.id));
+  if (!ready || !mine.length) return null;
+  const most = 8;
+  return (
+    <Card title="You also have">
+      <p className="-mt-2 mb-2 text-muted">They are set up already. You need no other one.</p>
+      <ul className="divide-y divide-line">
+        {mine.slice(0, most).map((m) => (
+          <li key={m.id} className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-4 py-3">
+            <span className="min-w-0"><b className="font-semibold break-words select-text">{m.label}</b><span className="ml-2 text-[13px] text-muted">{m.group}</span></span>
+            <span className="text-right">{uses[0] === m.id ? <span className="inline-flex items-center gap-1 text-[13px] text-good"><Check size={14} aria-hidden />In use</span>
+              : <Button onClick={() => void work(`book/${m.id}`, () => api.useModel(ability, [m.id, ...uses.slice(1).filter((u) => u !== m.id)]).then(reload))}>Use</Button>}</span>
+          </li>
+        ))}
+      </ul>
+      {mine.length > most && <p className="mt-2 text-muted">And {mine.length - most} more: press Choose the model.</p>}
+    </Card>
+  );
+}
+
 function Picks({ title, about, picks, ability }: { title: string; about: string; picks: Pick[]; ability: Service }) {
   const { all } = useHub();
   const [ready, setReady] = useState<Record<string, string>>({});
@@ -286,8 +313,10 @@ function Models() {
             <p className="text-muted">In use now: <span className={cx('select-text', now && 'text-ink')}>{now ?? 'nothing chosen'}</span></p>
           </div>
         </Card>
+        <Yours key={open} picks={c.here} ability={open} />
         <Picks title="On this computer" about="Free and private. The size is what is downloaded. Those for Ollama need Ollama running, and those for pictures your ComfyUI." picks={c.here} ability={open} />
         <Picks title="Online" about="No strong computer needed. Take the newest version of each family." picks={c.online} ability={open} />
+        {!c.here.length && <p className="text-muted">There is none for this computer yet: Ollama and LM Studio cannot do it.</p>}
         <Card title="Good to know"><List>
           {c.tips.map((t) => <li key={t}>{t}</li>)}
           {open === 'chat' && <li><b className="font-semibold">Who shortens long chats</b>, on the page Chat: when a chat gets too long, this model sums up its older part. Leave “The same as for Chat”, or take a small one such as qwen3:4b-instruct-2507-q4_K_M (2.5 GB, Ollama).</li>}
