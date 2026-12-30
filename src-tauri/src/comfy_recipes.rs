@@ -331,7 +331,7 @@ pub fn workflow(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
     let mut g = Graph::default();
     let edit = !wish.pictures.is_empty();
     if family == Family::QwenEdit && !edit {
-        return Err(format!("\"{id}\" changes pictures: add one"));
+        return Err(format!("\"{id}\" only changes a picture that is there. Add one to change, or for a new one choose another model for pictures, such as Z-Image or Flux Klein."));
     }
     if edit && matches!(family, Family::ZImage | Family::QwenImage | Family::Anima | Family::Flux1) {
         return Err(format!("\"{id}\" only makes new pictures. For changing one use Flux Klein or Qwen Image Edit."));
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(node(&z, "EmptySD3LatentImage")["height"], 768);
         let edit = make("qwen_image_edit_2511_int8_convrot", &["a.png"]);
         assert_eq!((node(&edit, "KSampler")["steps"].as_u64(), node(&edit, "VAELoader")["vae_name"].as_str()), (Some(4), Some("qwen_image_vae.safetensors")), "the quick add-on is there, so 4 steps");
-        assert!(workflow("qwen_image_edit_2511_int8_convrot", &files(), &wish(&[])).unwrap_err().contains("add one"));
+        assert!(workflow("qwen_image_edit_2511_int8_convrot", &files(), &wish(&[])).unwrap_err().contains("Add one"));
         assert!(workflow("z_image_turbo_bf16", &files(), &wish(&["a.png"])).unwrap_err().contains("Klein"));
         assert_eq!(node(&make("qwen_image_2.1_turbo_int8_convrot", &[]), "CLIPLoader")["clip_name"], "qwen3vl_8b_int8_convrot.safetensors");
         assert_eq!(node(&make("sub/my_turbo_xl", &[]), "CheckpointLoaderSimple")["ckpt_name"], "sub\\my_turbo_xl.safetensors");

@@ -401,6 +401,7 @@ const HELP: [string, ReactNode][] = [
   ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New.'],
   ['A picture is not what I asked for', 'Under Playground, Pictures open “The prompt it got”. If your chat model changed your wish, turn off “Write my prompt better first”, or say it in shorter sentences.'],
   ['A workflow says it needs a picture', 'It works on one. In the Playground choose a picture under the big one, or press Upload. When it needs two, press + on the second.'],
+  ['A picture or a video was not made', 'The reason stands in red under the call, whatever the model says of it. When it is not clear, the model can search the web for it, if Web search is on under Tools, and tells you what to do.'],
   ['A workflow needs nodes I do not have', 'They are small programs made by others, so the Hub does not install them. Open ComfyUI, press Manager and install the pack that is named, then set the workflow up again.'],
   ['It says it cannot search or open files', 'Turn on the tool under the message. If it still does not use it, the model cannot call tools: take one from this book.'],
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],

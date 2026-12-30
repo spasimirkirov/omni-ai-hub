@@ -22,6 +22,7 @@ import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from '
 import { useHub } from './state.tsx';
 import { chatModel } from './Studio.tsx';
 import { Words } from './Words.tsx';
+import { trouble } from './trouble.ts';
 import { useWork, Works } from './Works.tsx';
 import { useDeleted } from './WorkMenu.tsx';
 import SessionList from './Sessions.tsx';
@@ -79,6 +80,7 @@ function UsedTool({ call, note }: { call: Used; note: string }) {
         <summary className="cursor-pointer">{toolName(call.name)} {result ? (result.failed ? <span className="text-warn">✗</span> : <span className="text-good">✓</span>) : note || '…'}</summary>
         <pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-raised p-2 font-mono text-[12px] whitespace-pre-wrap select-text">{call.args || '{}'}{result && `\n\n${result.text}`}</pre>
       </details>
+      {result?.trouble && <Note tone="bad"><b>{call.name === 'make_video' ? 'No video was made.' : 'No picture was made.'}</b> <span className="break-words select-text">{result.trouble}</span></Note>}
       {result?.made?.map((path) => <Made key={path} path={path} />)}
     </div>
   );
@@ -345,7 +347,16 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       const tool = mine.find((t) => t.call === call.name);
       if (tool) return useMine(tool, input);
       if (call.name === GET) return install(String(input.id ?? ''));
-      if (call.name !== FIND) return useOwn(call, input);
+      if (call.name !== FIND) {
+        try { return await useOwn(call, input); } catch (e) {
+          if (work.current.stopped || !['make_picture', 'change_picture', 'make_video'].includes(call.name)) throw e;
+          // Among many tools the model is told only of those it needs: now it may need this one.
+          const search = mine.find((t) => /web.?search/i.test(t.name));
+          const said = trouble(call.name === 'make_video' ? 'video' : 'picture', api.errorText(e), search?.call);
+          if (search && said.text.includes(search.call)) known.add(search.call);
+          return said;
+        }
+      }
       const found = find(mine, String(input.words ?? ''));
       found.forEach((t) => known.add(t.call));
       return found.length ? { text: `Ready to use now:\n${found.map((t) => `${t.call}: ${t.about.slice(0, 200)}`).join('\n')}` } : { failed: true, text: 'Nothing was found. Try other words.' };
