@@ -59,7 +59,7 @@ function Offered({ offer, server, doing, onInstall }: { offer: ToolOffer; server
     <li className="flex h-[104px] items-center gap-4 rounded-2xl border border-line bg-panel px-5">
       <Mark name={offer.name} />
       <span className="min-w-0 flex-1"><b className="block truncate">{offer.name}</b>
-        <span className="line-clamp-2 text-[13px] text-muted" title={offer.about}>{installing ? <State server={server} /> : offer.about}</span></span>
+        <span className="line-clamp-3 text-[13px] text-muted" title={offer.about}>{installing ? <State server={server} /> : offer.about}</span></span>
       <span className="flex w-32 shrink-0 flex-col items-stretch gap-1">
         {!server ? <Button look="main" aria-label={`Install ${offer.name}`} onClick={onInstall}>Install</Button>
           : installing ? <><Button look="main" busy>Installing…</Button><Button look="quiet" className="!py-0 text-[13px]" aria-label={`Cancel ${offer.name}`} onClick={() => doing.act(() => api.toolsRemove(server.id))}>Cancel</Button></>
@@ -77,7 +77,7 @@ function More({ server, act, onClose }: { server: ToolServer; act: Doing['act'];
       <ul className="max-h-[60vh] overflow-auto">
         {server.tools.map((t) => (
           <li key={t.name} className="flex items-center gap-3 border-t border-line py-1.5 text-[13px] first:border-0">
-            <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-2 text-muted" title={t.about}>{t.about}</span></span>
+            <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-4 text-muted" title={t.about}>{t.about}</span></span>
             <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={t.allowed} disabled={!t.on} onChange={(e) => act(() => api.toolsSet(server.id, t.name, true, e.target.checked))} />Without asking</label>
             <Toggle label={`${server.name}: ${t.name}`} on={t.on} onChange={(on) => act(() => api.toolsSet(server.id, t.name, on, on && t.allowed))} />
           </li>
@@ -176,9 +176,12 @@ function Settings({ server, onClose, onDone }: { server: ToolServer; onClose: ()
 type Tab = 'yours' | 'ready' | 'search' | 'own';
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3';
 
+/** What was seen last: shown at once, until the new look is ready. */
+let last: ToolsView | null = null;
+
 /** Tools a model may use in the chat. Nothing is built in: each one is added by the user here. */
 export default function Tools() {
-  const [view, setView] = useState<ToolsView | null>(null);
+  const [view, setView] = useState(last);
   const [error, setError] = useState('');
   const [offer, setOffer] = useState<{ offer: ToolOffer; checked: boolean } | null>(null);
   const [removing, setRemoving] = useState<ToolServer | null>(null);
@@ -193,7 +196,7 @@ export default function Tools() {
   const [found, setFound] = useState<ToolOffer[] | null>(null);
   const [searching, setSearching] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const look = useCallback(() => api.toolsView().then(setView, (e) => setError(api.errorText(e))), []);
+  const look = useCallback(() => api.toolsView().then((seen) => { last = seen; setView(seen); }, (e) => setError(api.errorText(e))), []);
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 1500);

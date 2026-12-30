@@ -4,6 +4,7 @@ import Connect from '../Connect.tsx';
 import { presetForKey } from '../logic.ts';
 import QuickChat from '../QuickChat.tsx';
 import SignIn from '../SignIn.tsx';
+import { BASALT_KEY } from '../Basalt.tsx';
 import { useHub } from '../state.tsx';
 import type { Found, Provider } from '../types.ts';
 import { Button, Card, Copy, cx, Field, Input, Link, Note, Toggle } from '../ui.tsx';
@@ -116,7 +117,12 @@ export default function Welcome() {
         <Card title="Models on this computer" side={<Button onClick={look} busy={!found}>Look again</Button>}>
           <div className="flex flex-col gap-3">
             {found?.map((f) => (
-              <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
+              f.models === null ? (
+                <form key={f.preset} className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (key.trim() && !busy) void add(f.preset, key); }}>
+                  <div className="flex-1"><Field label={`${f.name} is running on this computer. Paste its key`} hint={BASALT_KEY}>{(id) => <Input id={id} type="password" value={key} onChange={(e) => setKey(e.target.value)} />}</Field></div>
+                  <Button look="main" type="submit" className="mb-[26px]" busy={busy === f.preset} disabled={!!busy || !key.trim()}>Use it</Button>
+                </form>
+              ) : <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
                 {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
               </Note>
             ))}

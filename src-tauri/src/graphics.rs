@@ -77,6 +77,8 @@ fn engine_of(path: &str, comfy: &str, tools: &Path) -> &'static str {
         "ollama"
     } else if path.contains("lm studio") || path.contains(".lmstudio") {
         "lmstudio"
+    } else if path.contains("basalt") {
+        "basalt"
     } else if under(comfy) || path.contains("comfyui") {
         "comfyui"
     } else if under(&tools.to_string_lossy()) && path.contains("python") {
@@ -90,6 +92,7 @@ pub fn title(engine: &str) -> &'static str {
     match engine {
         "ollama" => "Ollama",
         "lmstudio" => "LM Studio",
+        "basalt" => "Basalt",
         "comfyui" => "ComfyUI",
         _ => "Voice and hearing on this computer",
     }
@@ -210,7 +213,7 @@ async fn read(request: reqwest::RequestBuilder) -> Option<Value> {
     request.timeout(SOON).send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
-fn reads(tokens: &Value) -> String {
+pub fn reads(tokens: &Value) -> String {
     tokens.as_u64().map(|n| format!("reads up to {n} tokens")).unwrap_or_default()
 }
 
@@ -286,6 +289,7 @@ mod tests {
         let tools = Path::new("C:/Users/me/AppData/OmniAIHub/local/tools");
         let running = [
             (r"C:\Users\me\AppData\Local\Programs\Ollama\lib\ollama\llama-server.exe", 7633),
+            (r"C:\Users\me\AppData\Local\Basalt\Manager\engines\v0.12.0\bin\basalt.exe", 900),
             (r"D:\Comfy\python_embeded\python.exe", 1007),
             (r"C:\Users\me\AppData\OmniAIHub\local\tools\python\cpython-3.12\python.exe", 1582),
             (r"C:\Windows\System32\dwm.exe", 10_000),
@@ -297,8 +301,8 @@ mod tests {
         .map(|(path, held)| (path.to_string(), held * MB));
         let (programs, rest) = sort_out(12_000 * MB, &running, r"D:\Comfy", tools);
         let list: Vec<_> = programs.iter().map(|p| (p.engine, p.name.as_str(), p.held / MB)).collect();
-        assert_eq!(list, [("ollama", "Ollama", 7633), ("speech", "Voice and hearing on this computer", 1582), ("comfyui", "ComfyUI", 1007), ("", "chrome", 766)]);
-        assert_eq!(rest, (12_000 - 7633 - 1007 - 1582 - 766) * MB);
+        assert_eq!(list, [("ollama", "Ollama", 7633), ("speech", "Voice and hearing on this computer", 1582), ("comfyui", "ComfyUI", 1007), ("basalt", "Basalt", 900), ("", "chrome", 766)]);
+        assert_eq!(rest, (12_000 - 7633 - 900 - 1007 - 1582 - 766) * MB);
     }
 
     #[test]

@@ -87,7 +87,8 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
-export interface Found { preset: string; name: string; models: number }
+export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }
+export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; base_url: string }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;
   attempts: number; first_ms: number | null; total_ms: number; input: number | null; output: number | null; cached: number | null;

@@ -40,6 +40,8 @@
   body { @apply bg-bg text-ink font-sans text-[14px] antialiased; overflow: hidden; }
   button { cursor: pointer; }
   button:disabled { cursor: default; }
+  .thin::-webkit-scrollbar { width: 6px; }
+  .thin::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 }

@@ -1,6 +1,8 @@
+import { ChartColumn, List, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api.ts';
 import { count, everyDay, money, pricesFrom, SERVICE_LABELS, sumMoney } from '../logic.ts';
+import { Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
 import type { Report, Row, Service, Sum } from '../types.ts';
 import { Button, Card, Confirm, Note, Screen, Select, Tabs, Toast } from '../ui.tsx';
@@ -61,7 +63,7 @@ function Bars({ days, measure }: { days: Sum[]; measure: Measure }) {
 function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string; measure: Measure }) {
   const most = Math.max(...rows.map((r) => valueOf(r, measure)), 0);
   return (
-    <div className="max-h-96 overflow-auto">
+    <div className="overflow-auto">
       <table className="w-full text-left text-[13px]">
         <thead className="sticky top-0 bg-panel text-muted"><tr>{['', '', 'Cost', 'Requests', 'Failed', 'Tokens in', 'Tokens out'].map((h, i) => <th key={i} className={`py-1 pr-3 font-medium ${i > 1 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((r) => (
@@ -79,21 +81,27 @@ function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string;
 
 const PERIODS: [number, string][] = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']];
 
+/** The page as it was left: shown at once, until the new numbers are ready. */
+const left: { days: number; app: string; provider: string; report: Report | null; rows: Row[] } = { days: 30, app: '', provider: '', report: null, rows: [] };
+
 export default function Usage() {
   const { all } = useHub();
-  const [days, setDays] = useState(30);
-  const [app, setApp] = useState('');
-  const [provider, setProvider] = useState('');
+  const [days, setDays] = useState(left.days);
+  const [app, setApp] = useState(left.app);
+  const [provider, setProvider] = useState(left.provider);
   const [picked, setMeasure] = useState<Measure | null>(null);
   const [by, setBy] = useState<'by_model' | 'by_app' | 'by_provider' | 'by_kind' | 'by_day'>('by_model');
-  const [report, setReport] = useState<Report | null>(null);
-  const [rows, setRows] = useState<Row[]>([]);
+  const [report, setReport] = useState(left.report);
+  const [rows, setRows] = useState(left.rows);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [clearing, setClearing] = useState(false);
   const look = useCallback(async () => {
     try {
-      setReport(await api.usageReport({ days, ...(app && { app }), ...(provider && { provider }) }));
-      setRows(await api.usageRecent(50));
+      const of = { ...(app && { app }), ...(provider && { provider }) };
+      const [report, rows] = await Promise.all([api.usageReport({ days, ...of }), api.usageRecent(50, of)]);
+      Object.assign(left, { days, app, provider, report, rows });
+      setReport(report);
+      setRows(rows);
     } catch (e) { setMessage({ tone: 'bad', text: `The statistics cannot be read: ${api.errorText(e)}` }); }
   }, [days, app, provider]);
   useEffect(() => {
@@ -105,6 +113,7 @@ export default function Usage() {
   const measure = picked ?? (t && t.cost_nano === 0 ? 'requests' : 'cost_nano');
   const name = (s: Sum) => (by === 'by_app' ? appName(all.apps, s.name) : by === 'by_provider' ? all.providers.find((p) => p.id === s.name)?.name ?? s.name
     : by === 'by_kind' ? SERVICE_LABELS[s.name as Service] ?? s.name : by === 'by_day' ? shortDay(s.name) : s.name);
+  const nothing = <div className="pt-3"><Note>Nothing was used in this period.</Note></div>;
   const empty = (n: string): Sum => ({ name: n, requests: 0, errors: 0, input: 0, output: 0, cost_nano: 0, unknown: 0 });
   return (
     <Screen title="Usage" about="Who used what, and what it cost. What was said is never saved." side={<>
@@ -118,8 +127,8 @@ export default function Usage() {
         </Select>
         <Select aria-label="Provider" className="!w-44" value={provider} onChange={(e) => setProvider(e.target.value)}><option value="">Every provider</option>{all.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
       </div>
-      {t && t.requests === 0 && <Note>Nothing was used in this period.</Note>}
-      {t && report && t.requests > 0 && <>
+      {t && report && <Sections label="Parts of Usage" parts={[
+        { id: 'sum', title: 'Overview', icon: ChartColumn, body: !t.requests ? nothing : <div className="flex flex-col gap-5 pt-3">
         <div className="grid grid-cols-4 gap-3">
           {([['Cost', sumMoney(t), t.unknown ? `${t.unknown} requests without a known price` : 'estimated'], ['Requests', count(t.requests), `${count(t.errors)} failed`],
             ['Tokens in', count(t.input), ''], ['Tokens out', count(t.output), '']] as const).map(([label, value, note]) => (
@@ -130,11 +139,12 @@ export default function Usage() {
           Costs are estimated from the public prices of models.dev, {pricesFrom(all.prices_checked)}. OpenRouter reports its own. Your provider’s bill is what counts.
         </p>
         <Card side={<Tabs label="Measure" tabs={MEASURES} value={measure} onChange={setMeasure} />} title="Over time"><Bars days={everyDay(report.by_day, days, empty)} measure={measure} /></Card>
-        <Card title={<Tabs label="Table" value={by} onChange={setBy} tabs={[['by_model', 'By model'], ['by_app', 'By app'], ['by_provider', 'By provider'], ['by_kind', 'By kind'], ['by_day', 'By day']]} />}>
+        </div> },
+        { id: 'who', title: 'Who used what', icon: Table2, body: !t.requests ? nothing : <div className="pt-3"><Card title={<Tabs label="Table" value={by} onChange={setBy} tabs={[['by_model', 'By model'], ['by_app', 'By app'], ['by_provider', 'By provider'], ['by_kind', 'By kind'], ['by_day', 'By day']]} />}>
           <Table rows={by === 'by_day' ? [...report.by_day].reverse() : report[by]} name={name} measure={measure} />
-        </Card>
-      </>}
-      {rows.length > 0 && <Card title="Last requests"><Requests rows={rows} /></Card>}
+        </Card></div> },
+        { id: 'last', title: 'Last requests', icon: List, body: <div className="pt-3">{rows.length ? <Card><Requests rows={rows} /></Card> : <Note>No requests yet.</Note>}</div> },
+      ]} />}
       {clearing && <Confirm title="Delete the statistics?" text="Every number here is deleted for good, also those the monthly limits count with." action="Delete" onClose={() => setClearing(false)} onConfirm={async () => { await api.usageClear(); await look(); }} />}
     </Screen>
   );

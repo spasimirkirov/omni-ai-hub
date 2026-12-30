@@ -347,14 +347,16 @@ impl Usage {
         })
     }
 
-    pub fn recent(&self, limit: u32) -> Result<Vec<Row>, String> {
+    /// The newest first. An empty `app` or `provider`: of all of them.
+    pub fn recent(&self, limit: u32, app: &str, provider: &str) -> Result<Vec<Row>, String> {
         self.read(|db| {
             let mut query = db.prepare(
                 "SELECT at, app, provider, model, alias, kind, status, error, attempts, first_ms, total_ms, input, output, cached,
-                 reasoning, units, unit, cost_nano, cost_from, job FROM requests ORDER BY id DESC LIMIT ?1",
+                 reasoning, units, unit, cost_nano, cost_from, job FROM requests
+                 WHERE (?2 = '' OR app = ?2) AND (?3 = '' OR provider = ?3) ORDER BY id DESC LIMIT ?1",
             )?;
             let big = |r: &rusqlite::Row, i: usize| r.get::<_, Option<i64>>(i).map(|n| n.map(|n| n as u64));
-            let rows = query.query_map([limit], |r| {
+            let rows = query.query_map(rusqlite::params![limit, app, provider], |r| {
                 Ok(Row {
                     at: r.get(0)?, app: r.get(1)?, provider: r.get(2)?, model: r.get(3)?, alias: r.get(4)?, kind: r.get(5)?,
                     status: r.get(6)?, error: r.get(7)?, attempts: r.get(8)?, first_ms: big(r, 9)?,
@@ -369,7 +371,7 @@ impl Usage {
 
     /// Every kept request, oldest first. A cell can never start a formula in a spreadsheet.
     pub fn csv(&self) -> Result<String, String> {
-        let mut rows = self.recent(u32::MAX)?;
+        let mut rows = self.recent(u32::MAX, "", "")?;
         rows.reverse();
         let text = |s: &str| {
             let safe = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
@@ -444,10 +446,11 @@ mod tests {
         let only = usage.report(&Filter { days: 30, app: Some("b".into()), provider: None }).unwrap();
         assert_eq!((only.total.requests, only.total.cost_nano), (2, 7));
         assert_eq!(usage.month_cost_nano("a").unwrap(), 100);
-        assert_eq!(usage.recent(1).unwrap()[0].status, 502);
+        assert_eq!(usage.recent(1, "", "").unwrap()[0].status, 502);
+        assert_eq!([("a", ""), ("b", ""), ("a", "nobody"), ("", "")].map(|(app, provider)| usage.recent(9, app, provider).unwrap().len()), [2, 2, 0, 4]);
         usage.clear().unwrap();
         assert_eq!(usage.report(&Filter { days: 1, ..Default::default() }).unwrap().total, Sum::default());
-        assert!(usage.recent(9).unwrap().is_empty());
+        assert!(usage.recent(9, "", "").unwrap().is_empty());
     }
 
     #[test]
@@ -473,7 +476,7 @@ mod tests {
         let usage = Usage::new(path.clone());
         usage.add(row("a", Some(1)));
         usage.flush();
-        assert_eq!(usage.recent(5).unwrap().len(), 1);
+        assert_eq!(usage.recent(5, "", "").unwrap().len(), 1);
         assert!(std::fs::read_dir(path.parent().unwrap()).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().contains("broken")));
     }
 

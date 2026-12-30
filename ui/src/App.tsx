@@ -83,13 +83,16 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
   if (!all.welcomed) return <main className="h-full overflow-auto"><Safe><Welcome /></Safe></main>;
   return (
     <div className="grid h-full grid-cols-[232px_minmax(0,1fr)]">
-      <nav aria-label="Main" className="flex min-h-0 flex-col gap-0.5 overflow-auto border-r border-line bg-panel p-3">
+      <nav aria-label="Main" className="flex min-h-0 flex-col border-r border-line bg-panel p-3">
         <div className="flex items-center gap-2 px-2 pt-0.5 pb-3 text-[15px] font-bold"><img src={logo} alt="" className="size-6" />Omni AI Hub</div>
+        {/* Only the menus scroll: what is below them always stays in sight. */}
+        <div className="thin -mr-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto pr-2">
         {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         <Title>Manage</Title>
         {LAST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
-        <div className="mt-auto pt-3"><Update /></div>
+        </div>
+        <div className="pt-3"><Update /></div>
         <DoingNow />
         <div className="px-2 text-[12px] text-muted">
           <span className={all.running ? 'text-good' : 'text-bad'} aria-hidden>● </span>
@@ -100,7 +103,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>
       </nav>
-      <main className="min-h-0 overflow-auto">
+      <main className={cx('min-h-0 overflow-auto', place !== 'play' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
           {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}

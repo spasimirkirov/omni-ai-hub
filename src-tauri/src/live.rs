@@ -33,7 +33,7 @@ pub async fn look(client: &reqwest::Client, provider: &Provider, key: &str, afte
     let (metrics, slots, logs) = tokio::join!(get("/metrics".into()), get("/slots".into()), get(logs));
     match (&metrics, &slots, &logs) {
         (Err(None), Err(None), Err(None)) => return Err(format!("{} is not running.", provider.name)),
-        (Err(Some(401 | 403)), ..) => return Err(format!("{} wants its key. Paste it under Settings.", provider.name)),
+        (Err(Some(401 | 403)), ..) => return Err(format!("{} wants its key. Paste it under Connection.", provider.name)),
         _ => {}
     }
     Ok(json!({"metrics": metrics.ok(), "slots": slots.ok(), "logs": logs.ok()}))

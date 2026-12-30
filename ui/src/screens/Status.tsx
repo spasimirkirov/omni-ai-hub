@@ -1,7 +1,9 @@
+import { Gauge, ListChecks } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { Step, useDoings } from '../Doings.tsx';
 import { gigabytes } from '../live.ts';
+import { Sections } from '../Sections.tsx';
 import type { Loaded, Status } from '../types.ts';
 import { useHub } from '../state.tsx';
 import { appName } from './Home.tsx';
@@ -9,16 +11,19 @@ import { Button, Card, Note, Screen, Toggle } from '../ui.tsx';
 
 const keyOf = (m: Loaded) => `${m.engine}/${m.id}`;
 
+/** What was seen last: shown at once, until the new look is ready. */
+let last: Status | null = null;
+
 /** What is loaded on this computer now, and what fills its graphics card. */
 export default function StatusScreen() {
   const { all, reload } = useHub();
-  const [now, setNow] = useState<Status | null>(null);
+  const [now, setNow] = useState(last);
   // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
   const steps = useDoings(1000).slice(-12).reverse();
-  const seen = useRef(new Map<string, Loaded>());
+  const seen = useRef(new Map((last?.loaded ?? []).map((m) => [keyOf(m), m])));
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const look = () => api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); setNow(s); }, (e) => setError(api.errorText(e)));
+  const look = () => api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); last = s; setNow(s); }, (e) => setError(api.errorText(e)));
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 4000);
@@ -42,6 +47,8 @@ export default function StatusScreen() {
   const full = card ? Math.min(100, Math.round((100 * card.used) / card.total)) : 0;
   return (
     <Screen title="Status" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
+      <Sections label="Parts of Status" parts={[
+        { id: 'now', title: 'Loaded now', icon: Gauge, body: <div className="flex flex-col gap-5 pt-3">
       {card && (
         <Card title="Graphics memory" side={<span className="text-muted">{card.name}</span>}>
           <p className="mb-2 tabular-nums"><b className="text-[20px]">{gigabytes(card.used)}</b> <span className="text-muted">of {gigabytes(card.total)} in use · {gigabytes(card.total - card.used)} free</span></p>
@@ -71,12 +78,6 @@ export default function StatusScreen() {
         </div>
         {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}
       </Card>
-      <Card title="What the Hub does">
-        {/* As high as it can get: the page below must not move. */}
-        <ul className="h-72 overflow-hidden">
-          {steps.length ? steps.map((d) => <Step key={d.id} step={d} side={`${d.app ? `${appName(all.apps, d.app)} · ` : ''}${new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`} />) : <li className="text-muted">Nothing since it started.</li>}
-        </ul>
-      </Card>
       {card && now.programs.length > 0 && (
         <Card title="What fills the graphics card">
           <ul>
@@ -90,6 +91,13 @@ export default function StatusScreen() {
           </ul>
         </Card>
       )}
+        </div> },
+        { id: 'does', title: 'What the Hub does', icon: ListChecks, body: <div className="pt-3"><Card>
+        <ul>
+          {steps.length ? steps.map((d) => <Step key={d.id} step={d} side={`${d.app ? `${appName(all.apps, d.app)} · ` : ''}${new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`} />) : <li className="text-muted">Nothing since it started.</li>}
+        </ul>
+      </Card></div> },
+      ]} />
     </Screen>
   );
 }

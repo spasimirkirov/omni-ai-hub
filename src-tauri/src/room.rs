@@ -51,6 +51,7 @@ fn engine_of(preset: &str) -> Option<&'static str> {
     match preset {
         "ollama-local" => Some("ollama"),
         "lmstudio-local" => Some("lmstudio"),
+        crate::basalt::PRESET => Some("basalt"),
         _ => None,
     }
 }
@@ -107,6 +108,11 @@ pub async fn make(state: &Shared, target: &Target, service: &str) -> Option<Busy
         if room.busy(&old) {
             continue;
         }
+        // Basalt changes its own models by itself.
+        if old.engine == "basalt" && engine == "basalt" {
+            room.forget(&old);
+            continue;
+        }
         left |= unload(state, &old).await;
     }
     if !sure {
@@ -128,6 +134,7 @@ async fn unload(state: &Shared, old: &Model) -> bool {
     let step = state.doings.begin("", format!("Unloading {} from {}", old.id, graphics::title(old.engine)));
     let done = match old.engine {
         "ollama" => graphics::unload_ollama(&state.client, &root, &old.id).await,
+        "basalt" => crate::basalt::unload(&state.client, &root, &key, &old.id).await,
         _ => graphics::unload_lmstudio(&state.client, &root, &key, &old.id).await,
     };
     // One that is gone already is refused too: either way it is not looked after any more.
@@ -150,6 +157,7 @@ async fn load(state: &Shared, me: &Model, root: &str, key: &str) -> bool {
     let step = state.doings.begin("", format!("Loading {} into {}", me.id, graphics::title(me.engine)));
     let good = match me.engine {
         "ollama" => graphics::load_ollama(&state.client, root, &me.id).await,
+        "basalt" => crate::basalt::load(&state.client, root, key, &me.id).await,
         _ => graphics::load_lmstudio(&state.client, root, key, &me.id).await,
     };
     step.end(good);
@@ -161,6 +169,8 @@ async fn fit(state: &Shared, me: &Model, role: &str) {
     let Some((root, key)) = address(state, me.engine) else { return };
     let (loaded, size) = match me.engine {
         "ollama" => (graphics::in_ollama(&state.client, &root).await, graphics::size_in_ollama(&state.client, &root, &me.id).await),
+        // What does not fit on the card goes to the computer's memory: it needs no room of a known size.
+        "basalt" => (crate::basalt::loaded(&state.client, &root, &key).await, None),
         _ => (graphics::in_lmstudio(&state.client, &root, &key).await, graphics::size_in_lmstudio(&state.client, &root, &key, &me.id).await),
     };
     if loaded.iter().any(|m| m.id == me.id) {
@@ -170,7 +180,7 @@ async fn fit(state: &Shared, me: &Model, role: &str) {
         clear(state, me, role, &loaded, size).await;
     }
     // LM Studio loads at the question by itself, and then also lets go of it by itself.
-    if me.engine == "ollama" {
+    if me.engine != "lmstudio" {
         load(state, me, &root, &key).await;
     }
 }
@@ -215,13 +225,17 @@ pub async fn choose(state: Shared, ability: String, full: String) {
     }
     let step = |state: &Shared| state.doings.begin("", format!("Loading {model} into {}", provider.name));
     match provider.preset.as_str() {
-        "ollama-local" | "lmstudio-local" => {
+        "ollama-local" | "lmstudio-local" | crate::basalt::PRESET => {
             let service = if ability == "vision" { "chat" } else { ability.as_str() };
             let target = Target { key: state.store.key(&provider.id), model: model.clone(), provider: provider.clone() };
             let _busy = make(&state, &target, service).await;
             let (Some((root, key)), Some(engine)) = (address(&state, engine_of(&provider.preset).unwrap_or_default()), engine_of(&provider.preset)) else { return };
             // Ollama has it already, unless room is not made here.
-            let loaded = if engine == "ollama" { graphics::in_ollama(&state.client, &root).await } else { graphics::in_lmstudio(&state.client, &root, &key).await };
+            let loaded = match engine {
+                "ollama" => graphics::in_ollama(&state.client, &root).await,
+                "basalt" => crate::basalt::loaded(&state.client, &root, &key).await,
+                _ => graphics::in_lmstudio(&state.client, &root, &key).await,
+            };
             if !loaded.iter().any(|m| m.id == model) {
                 load(&state, &Model { engine, full, id: model }, &root, &key).await;
             }

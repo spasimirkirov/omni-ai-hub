@@ -2,6 +2,7 @@
 // stdout and stderr through the pipes it passes.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod basalt;
 mod calls;
 mod catalog;
 mod chats;

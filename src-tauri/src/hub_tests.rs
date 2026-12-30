@@ -171,7 +171,7 @@ impl Hub {
     }
     fn rows(&self) -> Vec<Row> {
         self.usage.flush();
-        self.usage.recent(100).unwrap()
+        self.usage.recent(100, "", "").unwrap()
     }
 }
 

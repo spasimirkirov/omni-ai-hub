@@ -28,7 +28,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
-| Basalt | `http://localhost:8080/v1` | chat, vision, reasoning; key optional | yes, both formats |
+| Basalt | found by itself: Basalt Desktop `http://127.0.0.1:18080/v1`, started by hand `http://localhost:8080/v1` | chat, vision, reasoning; Basalt Desktop wants its key | yes, both formats |
 | Kokoro | this computer | voice, 41 in six languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |
 | Parakeet | this computer | hearing, 25 European languages, Bulgarian too; no key | |
@@ -40,7 +40,10 @@ A kind of model is offered only where the provider documents it (sources below).
 
 **Basalt** ([jesdga95/basalt](https://github.com/jesdga95/basalt), MIT) runs big open models on NVIDIA Blackwell
 cards (RTX 50 series), keeping in the computer's memory what does not fit on the card. It reads its own `.basalt`
-files, not GGUF. Install and start it yourself; the Hub connects to it. Tried with Qwen4-35B-A3B on an RTX 5080:
+files, not GGUF. The easy way is [Basalt Desktop](https://github.com/jesdga95/basalt-desktop) (MIT): download a model in it
+and press Start. Its engine listens on this computer only, on port 18080, and always wants a key; the app shows the key while
+"Share the API on my network" is on (the engine is then on port 8080). The Hub finds the port by itself, shows what is
+loaded under Status, and loads and unloads models. The engine started by hand was tried with Qwen4-35B-A3B on an RTX 5080:
 chat, streaming, tools, and the formats of Claude Code and Codex.
 
 **Kokoro, Piper, Parakeet and Whisper** run on this computer: [how](voice.md#on-this-computer).

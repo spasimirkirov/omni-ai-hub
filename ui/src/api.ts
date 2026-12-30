@@ -1,7 +1,7 @@
 // The only way the page reaches the setup: the app's own commands (src-tauri/src/hub.rs).
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type {
+import type { BasaltHere,
   Alias, AppEntry, Doing, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
@@ -16,6 +16,7 @@ export const quickAdd = (preset: string, key: string) => invoke<Provider>('quick
 export const openrouterSignIn = () => invoke<Provider>('openrouter_sign_in');
 export const cancelSignIn = () => invoke<void>('cancel_sign_in');
 export const detectLocal = () => invoke<Found[]>('detect_local');
+export const basaltHere = () => invoke<BasaltHere>('basalt_here');
 export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
 /** The model in use for an ability, then its backups. */
@@ -109,7 +110,7 @@ export function installUpdate(onProgress: (done: number, total: number) => void)
 }
 export const setAutostart = (on: boolean) => invoke<void>('set_autostart', { on });
 export const usageReport = (filter: UsageFilter) => invoke<Report>('usage_report', { filter });
-export const usageRecent = (limit: number) => invoke<Row[]>('usage_recent', { limit });
+export const usageRecent = (limit: number, of: { app?: string; provider?: string } = {}) => invoke<Row[]>('usage_recent', { limit, ...of });
 export const usageClear = () => invoke<void>('usage_clear');
 export const usageCsv = () => invoke<string>('usage_csv');
 export const openLink = (url: string) => invoke<void>('open_link', { url });

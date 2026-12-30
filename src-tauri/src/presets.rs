@@ -305,9 +305,9 @@ pub const PRESETS: &[Preset] = &[
         name: "Basalt",
         base_url: "http://localhost:8080/v1",
         category: "local",
-        address_hint: "http://localhost:8080/v1",
+        address_hint: "http://127.0.0.1:18080/v1",
         key_optional: true,
-        description: "A fast engine for big open models on NVIDIA RTX 50 cards. Install and start it yourself; the port is the one in its config file.",
+        description: "A fast engine for big open models on NVIDIA RTX 50 cards. Get Basalt Desktop, download a model in it and press Start.",
         ..BASE
     },
     Preset {

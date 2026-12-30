@@ -237,12 +237,12 @@ fn status_error(provider: &Provider, status: u16, raw: &[u8], keys: &[String]) -
             let suffix = if detail.is_empty() { String::new() } else { format!(" {detail}") };
             UpstreamError::new(429, format!("Rate limited by {name}.{suffix}"), "rate_limited", "rate_limit_error")
         }
-        500..=599 => UpstreamError::new(
-            502,
-            format!("{name} is unavailable right now (HTTP {status}). Try again later."),
-            "upstream_unavailable",
-            "api_error",
-        ),
+        500..=599 => {
+            // Why a model of this computer does not load, only its own program knows.
+            let detail = if provider.is_local() { upstream_message(raw, keys) } else { String::new() };
+            let text = if detail.is_empty() { format!("{name} is unavailable right now (HTTP {status}). Try again later.") } else { format!("{name}: {detail}") };
+            UpstreamError::new(502, text, "upstream_unavailable", "api_error")
+        }
         _ => {
             let detail = upstream_message(raw, keys);
             let detail = if detail.is_empty() { format!("HTTP {status}") } else { detail };
@@ -258,6 +258,8 @@ pub fn connection_error(provider: &Provider, error: &reqwest::Error) -> Upstream
         (504, format!("{} did not answer in time.", provider.name), "upstream_timeout")
     } else if error.is_redirect() || error.status().is_some_and(|s| s.is_redirection()) {
         (502, format!("{} answered with a redirect. Check the address.", provider.name), "upstream_bad_response")
+    } else if error.is_connect() && provider.preset == crate::basalt::PRESET {
+        (502, format!("{} is not running. Press Start in Basalt Desktop.", provider.name), "upstream_unreachable")
     } else {
         (502, format!("Could not reach {}. Check the address and the connection.", provider.name), "upstream_unreachable")
     };
@@ -367,17 +369,6 @@ pub async fn check_key(client: &reqwest::Client, provider: &Provider, key: &str)
         status @ (401 | 403) => Err(map_status(provider, status, b"", &[])),
         _ => Ok(()),
     }
-}
-
-/// Is it this program that answers there? Asked of Basalt only: many other servers use its port.
-pub async fn is_running(client: &reqwest::Client, provider: &Provider) -> bool {
-    if provider.preset != "basalt" {
-        return true;
-    }
-    let url = format!("{}/health", provider.base_url.trim_end_matches("/v1"));
-    let Ok(response) = client.get(url).timeout(Duration::from_secs(5)).send().await else { return false };
-    let Ok(raw) = read_limited(response, MAX_ERROR_BODY).await else { return false };
-    serde_json::from_slice::<Value>(&raw).is_ok_and(|health| health["service"] == "basalt")
 }
 
 /// The models the provider offers (ids without the prefix), sorted.

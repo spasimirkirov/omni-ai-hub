@@ -18,6 +18,8 @@ export default function Connect({ appId }: { appId: string }) {
   const found = modelFor(names.find((s) => s.id === tab)?.agent, all.providers, all.aliases, presets, app?.models);
   const model = found ?? 'provider/model';
   const current = find('omni-••••••••', model);
+  // As high as the longest one: the page below does not move from one program to another.
+  const lines = Math.max(...names.map((s) => s.code.split('\n').length));
   const needsKey = current.code.includes('••••');
   const withKey = async () => find(await api.appKey(appId), model).code;
   return (
@@ -29,9 +31,9 @@ export default function Connect({ appId }: { appId: string }) {
           <Copy text={needsKey ? withKey : current.code} label={needsKey ? 'Copy with key' : 'Copy'} />
         </span>
       </div>
-      <pre className="mt-2 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-[13px]">{current.code}</pre>
+      <pre className="mt-2 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-[13px] leading-5" style={{ minHeight: lines * 20 + 26 }}>{current.code}</pre>
       {!found && all.providers.length > 0 && <div className="mt-2"><Note tone="warn">None of the models that are on can answer this program yet.</Note></div>}
-      <p className="mt-1 text-[13px] text-muted">{current.hint}</p>
+      <p className="mt-1 min-h-10 text-[13px] text-muted">{current.hint}</p>
     </div>
   );
 }

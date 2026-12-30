@@ -37,7 +37,7 @@ use crate::store::Store;
 use crate::tool_specs;
 use crate::tools::{self, Tools};
 use crate::update::{self, Updates};
-use crate::upstream::{check_key, is_running, list_models, OfferedModel};
+use crate::upstream::{check_key, list_models, OfferedModel};
 use crate::usage::{Filter, Report, Row, Usage};
 use crate::{info, warn};
 
@@ -445,6 +445,13 @@ async fn add_known(hub: &Hub, preset: &str, key: String) -> Answer<ProviderView>
         models: vec![],
         allow_key_over_http: false,
     };
+    if preset.id == crate::basalt::PRESET {
+        let here = crate::basalt::here(&hub.state.client).await;
+        if !here.running {
+            return Err("Basalt is not running. Press Start in Basalt Desktop, then try again.".into());
+        }
+        draft.base_url = here.base_url;
+    }
     let change = if key.trim().is_empty() { KeyChange::Keep } else { KeyChange::Replace { key } };
     let provider = hub.provider_from(&draft)?;
     let key = hub.draft_key(&provider, &change)?;
@@ -482,7 +489,14 @@ fn cancel_sign_in(hub: State<'_, Hub>) {
 struct Found {
     preset: &'static str,
     name: &'static str,
-    models: usize,
+    /// None: it tells them only to who has its key.
+    models: Option<usize>,
+}
+
+/// Where Basalt answers on this computer.
+#[tauri::command]
+async fn basalt_here(hub: State<'_, Hub>) -> Answer<crate::basalt::Here> {
+    Ok(crate::basalt::here(&hub.state.client).await)
 }
 
 /// Ollama, LM Studio and Basalt running on this computer.
@@ -492,10 +506,19 @@ async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
     let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id)).map(|preset| {
         let client = hub.state.client.clone();
         async move {
-            let provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
-            let look = async { if is_running(&client, &provider).await { list_models(&client, &provider, "").await.ok() } else { None } };
+            let mut provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
+            let look = async {
+                if preset.id == crate::basalt::PRESET {
+                    let here = crate::basalt::here(&client).await;
+                    if !here.running || here.needs_key {
+                        return here.running.then_some(None);
+                    }
+                    provider.base_url = here.base_url;
+                }
+                list_models(&client, &provider, "").await.ok().map(|list| Some(list.len()))
+            };
             let models = tokio::time::timeout(Duration::from_millis(2500), look).await.ok()??;
-            Some(Found { preset: preset.id, name: preset.name, models: models.len() })
+            Some(Found { preset: preset.id, name: preset.name, models })
         }
     });
     Ok(futures_util::future::join_all(looking).await.into_iter().flatten().collect())
@@ -600,13 +623,20 @@ async fn engine_live(hub: State<'_, Hub>, id: String, after: Option<u64>) -> Ans
 
 /// How many tokens a model, or the smallest one behind a name, can read. None when nobody says.
 #[tauri::command(async)]
-fn context_size(hub: State<'_, Hub>, model: String) -> Option<u64> {
+async fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
     let config = hub.state.store.config();
     let ids: Vec<String> = config.alias(&model).map_or_else(|| vec![model.clone()], |a| a.targets.iter().map(|t| t.model.clone()).collect());
-    ids.iter().filter_map(|id| {
-        let (provider, name) = split_model(id)?;
-        catalog::context(config.provider(provider)?, name)
-    }).min()
+    let mut sizes = vec![];
+    for id in &ids {
+        let Some((provider, name)) = split_model(id).and_then(|(p, name)| Some((config.provider(p)?, name))) else { continue };
+        sizes.extend(if provider.preset == crate::basalt::PRESET {
+            let root = provider.base_url.trim_end_matches('/').trim_end_matches("/v1");
+            crate::basalt::context(&hub.state.client, root, &hub.store.key(&provider.id), name).await
+        } else {
+            catalog::context(provider, name)
+        });
+    }
+    Ok(sizes.into_iter().min())
 }
 
 /// Minutes after which a ComfyUI the Hub started ends when nobody asks for pictures.
@@ -716,13 +746,14 @@ async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
     use crate::graphics::{in_lmstudio, in_ollama, title, Loaded};
     let (comfy, tools) = (hub.store.config().comfy_folder.clone(), hub.tools.dir().to_path_buf());
     let client = crate::engine::client();
-    let (ollama, lmstudio) = (engine_at(&hub, "ollama-local"), engine_at(&hub, "lmstudio-local"));
-    let (status, ollama, lmstudio) = tokio::join!(
+    let (ollama, lmstudio, basalt) = (engine_at(&hub, "ollama-local"), engine_at(&hub, "lmstudio-local"), engine_at(&hub, crate::basalt::PRESET));
+    let (status, ollama, lmstudio, basalt) = tokio::join!(
         tokio::task::spawn_blocking(move || crate::graphics::look(&comfy, &tools)),
         async { if let Some((root, _)) = &ollama { in_ollama(&client, root).await } else { vec![] } },
         async { if let Some((root, key)) = &lmstudio { in_lmstudio(&client, root, key).await } else { vec![] } },
+        async { if let Some((root, key)) = &basalt { crate::basalt::loaded(&client, root, key).await } else { vec![] } },
     );
-    let mut status = status.map_err(|e| e.to_string())?.with(ollama.into_iter().chain(lmstudio).collect());
+    let mut status = status.map_err(|e| e.to_string())?.with(ollama.into_iter().chain(lmstudio).chain(basalt).collect());
     // ComfyUI does not tell which models it holds, only its program is seen.
     let held = status.held_by("comfyui");
     if held > 0 {
@@ -749,6 +780,10 @@ async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
         "lmstudio" => {
             let (root, key) = engine_at(&hub, "lmstudio-local").ok_or_else(gone)?;
             crate::graphics::unload_lmstudio(&client, &root, &key, &id).await
+        }
+        "basalt" => {
+            let (root, key) = engine_at(&hub, crate::basalt::PRESET).ok_or_else(gone)?;
+            crate::basalt::unload(&client, &root, &key, &id).await
         }
         "comfyui" if hub.comfy().is_working() => Err("ComfyUI is making a picture or a video now. Unload it when that is ready.".into()),
         "comfyui" => {
@@ -1214,8 +1249,8 @@ fn usage_report(hub: State<'_, Hub>, filter: Filter) -> Answer<Report> {
 }
 
 #[tauri::command(async)]
-fn usage_recent(hub: State<'_, Hub>, limit: u32) -> Answer<Vec<Row>> {
-    hub.usage.recent(limit.min(500))
+fn usage_recent(hub: State<'_, Hub>, limit: u32, app: Option<String>, provider: Option<String>) -> Answer<Vec<Row>> {
+    hub.usage.recent(limit.min(500), &app.unwrap_or_default(), &provider.unwrap_or_default())
 }
 
 #[tauri::command(async)]
@@ -1330,7 +1365,7 @@ async fn play(hub: State<'_, Hub>, request: Play, events: Channel<Played>) -> An
         usage.flush();
         // Two may run side by side, and other programs too: the line of this one.
         let mine = |r: &Row| r.app == "playground" && r.at >= began && (model.is_empty() || format!("{}/{}", r.provider, r.model) == model);
-        usage.recent(50).ok()?.into_iter().filter(mine).min_by_key(|r| r.at)
+        usage.recent(50, "", "").ok()?.into_iter().filter(mine).min_by_key(|r| r.at)
     });
     let _ = events.send(Played::End { row: row.await.ok().flatten().map(Box::new) });
     result
@@ -1523,7 +1558,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
             speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,

@@ -454,13 +454,12 @@ async fn basalt_is_known_by_its_own_words_not_by_its_port() {
     let here = |health: Value| async {
         let app = Router::new().route("/health", get(move || async move { Json(health) }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        let root = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        crate::upstream::is_running(&client, &provider("b", "basalt", &base, &[])).await
+        crate::basalt::health(&client, &root).await.is_some()
     };
     assert!(here(json!({"status": "ok", "service": "basalt", "loaded": true})).await);
     assert!(!here(json!({"status": "ok"})).await, "a llama.cpp server on the same port");
-    assert!(crate::upstream::is_running(&client, &provider("o", "ollama-local", "http://127.0.0.1:1/v1", &[])).await, "only Basalt is asked");
 
     let list = json!({"data": [
         {"id": "Qwen4", "owned_by": "basalt", "architecture": {"input_modalities": ["text", "image"]}, "reasoning": {"supported_efforts": ["high", "none"]}},
@@ -475,13 +474,13 @@ async fn basalt_is_known_by_its_own_words_not_by_its_port() {
 #[tokio::test]
 #[ignore = "needs a running Basalt"]
 async fn a_running_basalt_answers_in_every_format() {
+    // One started by hand, without a key: Basalt Desktop always wants one.
     let base = "http://localhost:8080/v1";
     let mut basalt = provider("basalt", "basalt", base, &[]);
     let offered = crate::upstream::list_models(&crate::upstream::api_client(), &basalt, "").await.unwrap_or_else(|e| panic!("{}", e.message));
     println!("offered: {offered:?}");
     let model = &offered[0];
     assert!(model.recommended && model.services.contains(&"reasoning".to_string()));
-    assert!(crate::upstream::is_running(&crate::upstream::api_client(), &basalt).await);
     basalt.models = vec![ModelEntry { id: model.id.clone(), services: model.services.clone(), ..Default::default() }];
     let gw = start_gateway(vec![basalt], &[]).await;
     let id = format!("basalt/{}", model.id);

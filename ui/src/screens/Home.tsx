@@ -10,6 +10,12 @@ export function appName(apps: { id: string; name: string }[], id: string): strin
   return apps.find((a) => a.id === id)?.name ?? { playground: 'Playground', 'pal-engine': 'Pal Engine' }[id] ?? id;
 }
 
+const clock = (at: number) => {
+  const when = new Date(at);
+  const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+};
+
 export function Requests({ rows }: { rows: Row[] }) {
   const { all } = useHub();
   return (
@@ -21,11 +27,11 @@ export function Requests({ rows }: { rows: Row[] }) {
         <tbody>
           {rows.map((r, i) => (
             <tr key={`${r.at}-${i}`} className="border-t border-line">
-              <td className="py-1.5 pr-3 whitespace-nowrap text-muted">{new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+              <td className="py-1.5 pr-3 whitespace-nowrap text-muted">{clock(r.at)}</td>
               <td className="pr-3 whitespace-nowrap">{appName(all.apps, r.app)}</td>
               <td className="max-w-[260px] truncate pr-3" title={`${r.provider}/${r.model}`}>{r.alias && <b>{r.alias} → </b>}{r.provider}/{r.model}</td>
               <td className="pr-3">{SERVICE_LABELS[r.kind] ?? r.kind}</td>
-              <td className="pr-3 whitespace-nowrap tabular-nums">{r.units !== null && r.input === null ? `${count(r.units)} ${r.unit}` : `${count(r.input)} / ${count(r.output)}`}</td>
+              <td className="pr-3 whitespace-nowrap tabular-nums">{r.units !== null && r.input === null ? `${count(r.units)} ${r.units === 1 ? r.unit?.replace(/s$/, '') : r.unit}` : `${count(r.input)} / ${count(r.output)}`}</td>
               <td className="pr-3 whitespace-nowrap tabular-nums">{seconds(r.total_ms)}</td>
               <td className="whitespace-nowrap tabular-nums">{r.error ? <span className="text-bad">✕ {r.error.replaceAll('_', ' ')}</span> : money(r.cost_nano)}</td>
             </tr>
@@ -82,7 +88,7 @@ export default function Home() {
   const [appId, setAppId] = useState(all.apps[0]?.id ?? '');
   const [error, setError] = useState('');
   useEffect(() => {
-    const look = () => { if (!document.hidden) void api.usageRecent(8).then(setRows, () => {}); };
+    const look = () => { if (!document.hidden) void api.usageRecent(5).then(setRows, () => {}); };
     look();
     const timer = setInterval(look, 3000);
     const slow = setInterval(() => { if (!document.hidden) void reload(); }, 10_000);

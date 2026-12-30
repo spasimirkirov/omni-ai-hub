@@ -11,8 +11,9 @@ import { Tabs } from '../Sections.tsx';
 import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
+import { BasaltHere, BASALT_KEY } from '../Basalt.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Toast, Toggle, useSwitched } from '../ui.tsx';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Tabs as Switch, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
@@ -95,7 +96,11 @@ function Added({ provider, onOpen, side }: { provider: Provider; onOpen: () => v
 /** All that can do one thing, added or not, each in its place. */
 function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf: (id: string) => Preset; onOpen: (p: Provider) => void; onChoose: (p: Preset) => void }) {
   const { all, presets } = useHub();
-  const shown = presets.filter((p) => p.services.includes(able)).sort((a, b) => a.services.length - b.services.length);
+  const [where, setWhere] = useState<'all' | 'here' | 'online'>('all');
+  const place = (p: Preset) => (p.category === 'local' || p.category === 'own' ? 'here' : p.category === 'custom' ? 'both' : 'online');
+  const fitting = presets.filter((p) => p.services.includes(able));
+  const both = fitting.some((p) => place(p) === 'here') && fitting.some((p) => place(p) === 'online');
+  const shown = fitting.filter((p) => !both || where === 'all' || place(p) === 'both' || place(p) === where).sort((a, b) => a.services.length - b.services.length);
   const cards = (preset: Preset) => {
     const added = all.providers.filter((p) => presetOf(p.preset).id === preset.id);
     // There can be many servers of one's own: another one can always be added.
@@ -111,12 +116,14 @@ function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf
       </li>] : []),
     ];
   };
-  return GROUPS.filter(([category]) => shown.some((p) => p.category === category)).map(([category, title]) => (
+  return <>
+    {both && <div className="flex"><Switch label="Where it runs" value={where} onChange={setWhere} tabs={[['all', 'All'], ['here', 'On this computer'], ['online', 'Online']]} /></div>}
+    {GROUPS.filter(([category]) => shown.some((p) => p.category === category)).map(([category, title]) => (
     <section key={category}>
       <h2 className="mb-2 font-semibold text-muted">{title}</h2>
       <ul className={CARDS}>{shown.filter((p) => p.category === category).flatMap(cards)}</ul>
     </section>
-  ));
+  ))}</>;
 }
 
 function Manual({ allowed, onAdd, onClose }: { allowed: Service[]; onAdd: (m: ModelEntry) => void; onClose: () => void }) {
@@ -228,11 +235,13 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
 
   const connection = (
       <Card>
+        {preset.id === 'basalt' && <BasaltHere address={joined.ok ? joined.url : ''} added={!!provider} onAddress={(url) => setPlace(splitBaseUrl(url))} />}
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
           {!unofficial && !own && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
             hint={<>{provider?.has_key && !key && (removeKey ? 'The key goes away when you save. ' : `Saved: ${provider.key_hint} `)}
               {provider?.has_key && preset.key_optional && <Button look="quiet" className="!px-1 !py-0" onClick={() => setRemoveKey(!removeKey)}>{removeKey ? 'Keep it' : 'Remove it'}</Button>}
+              {preset.id === 'basalt' && !provider?.has_key && BASALT_KEY}
               {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</>}>
             {(id) => <Input id={id} type="password" value={key} placeholder={provider?.has_key ? 'Paste to replace' : ''} onChange={(e) => setKey(e.target.value)} />}
           </Field>}

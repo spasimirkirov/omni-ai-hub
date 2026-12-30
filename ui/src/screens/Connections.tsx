@@ -110,12 +110,15 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   );
 }
 
+/** As they were seen last: the page is not empty while it looks again. */
+let known: Program[] = [];
+
 /** Programs that connect by themselves: what is here, what is connected, what could be. */
 function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: (text: string) => void }) {
   const { all } = useHub();
-  const [programs, setPrograms] = useState<Program[]>([]);
+  const [programs, setPrograms] = useState(known);
   useEffect(() => {
-    const look = () => void api.programs().then(setPrograms, () => {});
+    const look = () => void api.programs().then((list) => { known = list; setPrograms(list); }, () => {});
     look();
     // Something may have been installed meanwhile.
     window.addEventListener('focus', look);
@@ -149,7 +152,7 @@ function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: 
 }
 
 const mayUse = (a: AppEntry) =>
-  a.services?.length === 0 && !a.models?.length ? 'May use nothing yet: press Open' : [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
+  a.services?.length === 0 && !a.models?.length ? 'May use nothing yet: press Permissions' : [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
 
 export default function Connections({ program }: { program: string | null }) {
   const { all, reload } = useHub();
@@ -179,11 +182,11 @@ export default function Connections({ program }: { program: string | null }) {
             <Mark name={a.name} />
             <span className="min-w-0 flex-1"><b>{a.name}</b><span className="block text-[13px] text-muted">{mayUse(a)}</span></span>
             <Copy text={() => api.appKey(a.id)} label="Copy key" />
-            <Button onClick={() => setOpen(a.id)}>Open</Button>
+            <Button onClick={() => setOpen(a.id)}>Permissions</Button>
             <Toggle label={`${a.name} is on`} on={a.enabled} onChange={(enabled) => void api.saveApp({ ...a, enabled }).then(reload, (e) => setError(api.errorText(e)))} />
           </div>
         ))}
-        <form className="flex gap-2 border-t border-line pt-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void add(); }}>
+        <form className={cx('flex gap-2', keyed.length > 0 && 'border-t border-line pt-3')} onSubmit={(e) => { e.preventDefault(); if (name.trim()) void add(); }}>
           <Input aria-label="Name of the new app" className="!w-72" placeholder="Name, such as VS Code" value={name} onChange={(e) => setName(e.target.value)} />
           <Button look="main" type="submit" disabled={!name.trim()}>Add a program</Button>
         </form>
