@@ -61,6 +61,22 @@ export function comfyTabs(view: ComfyView, on: number) {
   ];
 }
 
+/** Those that are not in our list of downloads, but often there. */
+const KNOWN: [RegExp, string, string][] = [
+  [/flux.?3.*klein/i, 'FLUX.3 Klein', 'New pictures and changing pictures.'],
+  [/^flux.?1/i, 'FLUX.1', 'New pictures. The older FLUX.'],
+  [/^anima[-_]/i, 'Anima', 'Anime and drawn characters.'],
+  [/wan2\.?2.*i2v.*14b/i, 'Wan 2.2 14B', 'Short videos from a picture. The big one: it takes minutes.'],
+  [/^workflow\//, '', 'Your own workflow.'],
+];
+/** A file name says little: who it is, and what it is good for. */
+export function comfyModel(view: ComfyView | null, id: string): { name: string; about: string } | null {
+  const set = view?.sets.find((s) => s.missing === 0 && s.model === id);
+  if (set) return { name: set.name, about: set.good_for };
+  const known = KNOWN.find(([word]) => word.test(id.startsWith('workflow/') ? id : id.slice(id.lastIndexOf('/') + 1)));
+  return known ? { name: known[1] || id.slice(id.indexOf('/') + 1), about: known[2] } : null;
+}
+
 const copiesOf = (view: ComfyView) => (view.copies.some((c) => c.folder === view.folder) || !view.folder ? view.copies : [...view.copies, { kind: 'folder', folder: view.folder }]);
 
 /** Which one answers: one press goes to the other when there is only one of it. */
@@ -127,6 +143,7 @@ export function ComfyGet({ comfy }: { comfy: ComfyState }) {
   const stop = (id: string) => void api.comfyCancel(id).then(comfy.look);
   return (
     <>
+      <p className="mb-3 max-w-[100ch] text-muted">More models, only if you want them: one for pictures is enough. “Fits” means that your graphics card can hold it. What you download appears under Models.</p>
       <ul className="divide-y divide-line rounded-2xl border border-line bg-panel px-5 py-1">
         {view.sets.map((s) => {
           const [fit, tone] = FITS[s.fit];
@@ -136,8 +153,8 @@ export function ComfyGet({ comfy }: { comfy: ComfyState }) {
               <span className="min-w-0 flex-1"><b>{s.name}</b><span className="block text-[13px] text-muted">{s.good_for} {s.license}. <Link url={s.page}>About it</Link></span></span>
               <span className={cx('w-36 text-right text-[13px]', { good: 'text-good', warn: 'text-warn', bad: 'text-bad' }[tone])}>{fit}</span>
               {job ? <Button className="w-52" title="Stop the download" onClick={() => stop(s.id)}>{waits.has(`comfy/${s.id}`) ? 'Waits its turn. Stop' : <>Stop, {download(job.done)} of {download(job.size)}</>}</Button>
-                : s.missing === 0 ? <b className="w-52 text-right text-good">✓ There</b>
-                : <Button className="w-52" disabled={!view.folder || s.fit === 'too_big'} onClick={() => setGetting(s)}>Get, {gigabytes(s.missing)}</Button>}
+                : s.missing === 0 ? <b className="w-52 text-right text-good">✓ You have it</b>
+                : <Button className="w-52" disabled={!view.folder || s.fit === 'too_big'} onClick={() => setGetting(s)}>Download, {gigabytes(s.missing)}</Button>}
             </li>
           );
         })}

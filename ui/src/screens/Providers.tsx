@@ -1,11 +1,11 @@
 import { Activity, Blocks, KeyRound, Layers, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
-import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide } from '../Comfy.tsx';
+import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
-import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
+import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
 import { Tabs } from '../Sections.tsx';
 import SignIn from '../SignIn.tsx';
@@ -177,6 +177,17 @@ function Abilities({ allowed, services, onChange }: { allowed: Service[]; servic
   );
 }
 
+/** Makes it the one for pictures or for videos. */
+function ComfyUse({ id, services }: { id: string; services: Service[] }) {
+  const { all, reload } = useHub();
+  const ability: Service = services.includes('video') ? 'video' : 'images';
+  const uses = inUse(all.uses, ability);
+  // Only one that is saved can be chosen.
+  if (!all.providers.some((p) => p.models.some((m) => `${p.id}/${m.id}` === id))) return null;
+  if (uses[0] === id) return <span className="text-[13px] font-semibold text-good">✓ In use</span>;
+  return <Button className="!px-3 !py-1 text-[13px]" title={`Use it for ${SERVICE_LABELS[ability]}`} onClick={() => void api.useModel(ability, [id, ...uses.slice(1).filter((u) => u !== id)]).then(reload, () => {})}>Use</Button>;
+}
+
 const SHOWN = 100;
 
 function Editor({ provider, preset, onAdded, onAnother, onDone }:
@@ -281,11 +292,13 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
         )}
       </Card>
   );
+  const whatIs = (id: string) => (isComfy ? comfyModel(mine.view, id) : null);
   const list = (
       <Card title={`Models (${models.length} on)`} side={<>
         <Button onClick={() => setDialog('manual')}>Add by hand</Button>
         {!mine.view?.models.length && <Button look={offered ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered ? 'Load again' : 'Test and load models'}</Button>}
       </>}>
+        {isComfy && <p className="-mt-2 mb-4 max-w-[100ch] text-muted">These are on your disk. A switch that is on means your programs may ask for the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
         {lines.length > 0 && (
           <div className="mb-2 flex gap-2">
             {which}
@@ -301,20 +314,20 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
           {shown.slice(0, SHOWN).map((l) => (
             <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
               <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
-              <span className="min-w-[200px] flex-1 truncate" title={l.id}>{l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
+              <span className="min-w-[200px] flex-1 truncate" title={l.id}>{whatIs(l.id) ? <><b className="font-semibold">{whatIs(l.id)!.name}</b><span className="ml-2 text-[13px] text-muted">{whatIs(l.id)!.about}</span><span className="block truncate text-[12px] text-muted/70">{l.id}</span></> : l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
                 {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
                 {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}</span>
               {changing === l.id && l.on
                 ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
                 : <Chips services={l.services} />}
               {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
-              <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>
+              {isComfy ? <span className="w-28 text-right">{provider && <ComfyUse id={`${provider.id}/${l.id}`} services={l.services} />}</span> : <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>}
             </li>
           ))}
         </ul>
         {lines.length > 0 && !shown.length && <p className="py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
         {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
-        {lines.length > 0 && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
+        {lines.some((l) => l.price ?? l.catalogPrice) && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
   );
   const remove = (
