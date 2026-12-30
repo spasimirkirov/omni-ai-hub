@@ -42,7 +42,7 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Ollama, LM Studio and Basalt on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Parakeet, Whisper, Ollama, LM Studio and Basalt on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.
@@ -60,6 +60,8 @@ leaves it running in the tray.
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
+- **Voices and hearing on this computer:** Kokoro and Piper speak, Parakeet and Whisper understand, without internet, on the processor or a
+  graphics card. [How it works](docs/voice.md#on-this-computer)
 - **Pictures and short videos with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
@@ -67,7 +69,7 @@ leaves it running in the tray.
   [how it works](docs/tools.md).
 - **A playground** for every kind of model, with two chat models side by side.
 
-Later: voices and hearing on this computer, web search and MCP. The full plan is in the
+The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).
 
 ## The API

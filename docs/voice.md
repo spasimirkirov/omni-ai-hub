@@ -15,3 +15,40 @@ off when you leave the page or hide the window.
 
 With loudspeakers the Hub removes its own voice from the microphone as well as the system can. If it still interrupts itself, use
 headphones.
+
+## On this computer
+
+**Providers**, "Voices and hearing on this computer". Press **Download and add**; after that they work without internet, and
+nothing you say or hear leaves the computer.
+
+| | Does | Languages | Download |
+|---|---|---|---|
+| **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi | 0.35 GB |
+| **Piper** | light, very quick voices | many, Bulgarian too | about 60 MB a voice, when it is first used |
+| **Parakeet** | understands speech, very quick | 25 European, Bulgarian too; it finds out which | 0.66 GB, for a graphics card 1.5 GB |
+| **Whisper** | understands speech, slower and more exact | nearly 100; say which one on its page | 1.1 GB, for a graphics card 1.6 GB |
+
+What they run on is chosen on the same page, and Python and the libraries for it are downloaded too:
+
+| Runs on | For |
+|---|---|
+| **Processor** | every computer. Leaves the graphics card to other models |
+| **NVIDIA (CUDA)** | NVIDIA cards on Windows and Linux. About 0.8 GB more |
+| **Any graphics card** | AMD, Intel and NVIDIA, through WebGPU: Direct3D 12 on Windows, Vulkan on Linux |
+
+On a Mac they run on the processor. A new choice is tried before it is kept: when it does not work, the old one stays.
+
+Seconds for one or two sentences on one computer (RTX 5080), once started:
+
+| | Processor | NVIDIA (CUDA) | Any graphics card |
+|---|---|---|---|
+| Kokoro | 0.7 | 0.35 | 0.8 |
+| Piper | 0.1 | 0.1 | 0.05 |
+| Parakeet | 0.1 | 0.05 | 0.15 |
+| Whisper | about 4 | 0.1 | 0.5 |
+
+- Sound comes as mp3, wav, opus, flac or pcm, not as aac. Speed is from 0.5 to 2.
+- Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.
+- They stay in memory for the next question and leave it after 15 idle minutes.
+- Voices of Piper have different licences. "Not for commercial use" and "licence unclear" are written beside their names, as
+  their makers' pages say it.

@@ -25,7 +25,7 @@ pub struct Preset {
     #[serde(skip)]
     pub key_header: &'static str,
     pub services: &'static [&'static str],
-    /// "" = OpenAI-compatible; "elevenlabs", "edge" and "tiktok" = small TTS adapters; "cohere" = rerank and
+    /// "" = OpenAI-compatible; "elevenlabs", "edge" and "tiktok" = small TTS adapters; "speech" = speech.rs; "cohere" = rerank and
     /// the model list live outside its OpenAI-compatible address.
     #[serde(skip)]
     pub adapter: &'static str,
@@ -321,6 +321,54 @@ pub const PRESETS: &[Preset] = &[
         description: "Pictures with Stable Diffusion, Flux, Qwen Image and Z-Image. Your own copy, installed or portable: the Hub starts it when it is needed.",
         ..BASE
     },
+    Preset {
+        id: "kokoro",
+        name: "Kokoro",
+        base_url: "http://127.0.0.1/kokoro",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Natural voices on this computer: English, Spanish, French, Italian, Portuguese and Hindi. Free, works without internet. About 0.4 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "piper",
+        name: "Piper",
+        base_url: "http://127.0.0.1/piper",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Light and quick voices on this computer in many languages, Bulgarian too. Free, works without internet. About 60 MB a voice.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "parakeet",
+        name: "Parakeet",
+        base_url: "http://127.0.0.1/parakeet",
+        category: "own",
+        services: &["stt"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Understands speech on this computer in 25 European languages, Bulgarian too. Free, nothing you say leaves it. Very quick; it finds out the language by itself. About 0.7 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "whisper",
+        name: "Whisper",
+        base_url: "http://127.0.0.1/whisper",
+        category: "own",
+        services: &["stt"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Understands speech on this computer in nearly 100 languages, best when you say which one. Large v3 Turbo; a graphics card helps much. Free, nothing you say leaves it. About 1.1 GB.",
+        stream_usage: false,
+        ..BASE
+    },
     // The two below are not in the catalog any more ("legacy"): LM Studio and Ollama (Local)
     // take any address. They stay so connections saved with them (0.3.x) still open.
     Preset {
@@ -428,6 +476,13 @@ mod tests {
             assert_eq!(preset.category == "unofficial", !preset.warning.is_empty(), "{}", preset.id);
         }
         assert!(unofficial.iter().all(|p| p.key_optional && p.key_url.is_empty() && p.base_url.starts_with("https://")));
+    }
+
+    #[test]
+    fn voices_and_hearing_of_this_computer_need_no_key() {
+        let own: Vec<_> = PRESETS.iter().filter(|p| p.category == "own").collect();
+        assert_eq!(own.iter().map(|p| p.id).collect::<Vec<_>>(), crate::speech::ENGINES);
+        assert!(own.iter().all(|p| p.key_optional && p.adapter == "speech" && crate::speech::models(p.id)[0].services == p.services));
     }
 
     #[test]

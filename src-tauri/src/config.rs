@@ -476,6 +476,10 @@ pub struct Config {
     pub tools: Vec<ToolServer>,
     /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
     pub comfy_folder: String,
+    /// Where the voices and the hearing of speech.rs run: "cpu", "cuda" or "gpu".
+    pub runs_on: crate::speech::RunsOn,
+    /// What people speak to Whisper: "bg"; empty = found out from the recording.
+    pub hearing_language: String,
     /// Models ComfyUI had when it was looked at; a new one is turned on by itself, one turned off stays off.
     pub comfy_seen: Vec<String>,
     /// Providers whose key could not be copied from the old place yet.
@@ -484,7 +488,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 11] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_seen", "pending_keys"];
+const KNOWN_FIELDS: [&str; 13] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "runs_on", "hearing_language", "comfy_seen", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -507,6 +511,8 @@ impl Config {
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
             comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
+            runs_on: data.get("runs_on").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default(),
+            hearing_language: data.get("hearing_language").and_then(Value::as_str).unwrap_or_default().into(),
             comfy_seen: list(data, "comfy_seen"),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
@@ -532,6 +538,12 @@ impl Config {
         }
         if !self.comfy_folder.is_empty() {
             map.insert("comfy_folder".into(), self.comfy_folder.clone().into());
+        }
+        if !self.runs_on.is_empty() {
+            map.insert("runs_on".into(), serde_json::to_value(&self.runs_on).unwrap_or_default());
+        }
+        if !self.hearing_language.is_empty() {
+            map.insert("hearing_language".into(), self.hearing_language.clone().into());
         }
         if !self.comfy_seen.is_empty() {
             map.insert("comfy_seen".into(), serde_json::to_value(&self.comfy_seen).unwrap_or_default());

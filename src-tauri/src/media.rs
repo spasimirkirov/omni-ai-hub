@@ -341,6 +341,9 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             }
             return Ok((edge(state_ref)?.speech(text, voice, speed).await?, "audio/mpeg"));
         }
+        if provider.adapter() == "speech" {
+            return Ok((speech_here(state_ref)?.speech(&provider.preset, text, voice, speed, format).await?, content_type));
+        }
         if provider.adapter() == "tiktok" {
             if !["mp3", "wav"].contains(&format) {
                 return Err(bad_request("TikTok voices come as mp3.", "invalid_format"));
@@ -473,6 +476,17 @@ pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Exte
     let (state_ref, recording, incoming): (&Arc<AppState>, _, _) = (&state, &recording, &incoming);
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
+        if provider.adapter() == "speech" {
+            let language = transcription_fields(&recording.fields).into_iter().find(|(name, _)| *name == "language").map(|(_, l)| l);
+            let text = match recording.format.as_deref() {
+                None | Some("text") => speech_here(state_ref)?.hear(&provider.preset, &recording.audio, language.as_deref()).await?,
+                Some(_) => return Err(bad_request("Hearing on this computer gives text or json, without times.", "invalid_format")),
+            };
+            return Ok(match recording.format {
+                None => (Some(header::HeaderValue::from_static("application/json")), Bytes::from(json!({ "text": text }).to_string())),
+                Some(_) => (Some(header::HeaderValue::from_static("text/plain; charset=utf-8")), Bytes::from(text)),
+            });
+        }
         let part = reqwest::multipart::Part::bytes(recording.audio.to_vec())
             .file_name(recording.file_name.clone())
             .mime_str(&recording.content_type)
@@ -523,6 +537,12 @@ pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Exte
     }
 }
 
+fn speech_here(state: &AppState) -> Result<&crate::speech::Speech, UpstreamError> {
+    state.speech.get().ok_or_else(|| {
+        UpstreamError::new(503, "Voices and hearing on this computer work only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
+    })
+}
+
 fn edge(state: &AppState) -> Result<&crate::edge::Edge, UpstreamError> {
     state.edge.get().ok_or_else(|| {
         UpstreamError::new(503, "The Edge voices speak only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
@@ -549,6 +569,8 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             Ok(voices) => voices,
             Err(error) => return error_answer(&error),
         }
+    } else if provider.adapter() == "speech" {
+        crate::speech::voices(&provider.preset)
     } else if provider.adapter() == "tiktok" {
         tiktok::voices()
     } else {

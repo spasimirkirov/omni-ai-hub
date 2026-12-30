@@ -6,11 +6,12 @@ import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
+import { SpeechHere } from '../SpeechHere.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
 import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toggle } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
-  ['local', 'On your own computers'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
+  ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
   ['unofficial', 'Free voices, no account, unofficial'],
 ];
 
@@ -174,27 +175,30 @@ function Editor({ provider, preset, onAdded, onDone }:
   const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
   const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }) });
   const unofficial = preset.category === 'unofficial';
+  const own = preset.category === 'own';
   const fixed = preset.category === 'cloud' || unofficial;
 
   return (
     <Screen title={provider?.name ?? `Add ${preset.name}`} about={preset.description}
-      side={<><Button onClick={onDone}>Back</Button><Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button></>}>
+      side={<><Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
       {preset.id === 'comfyui' && <Comfy onUsed={(p) => (p && !provider ? onAdded(p) : void reload())} />}
+      {own && <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => onAdded(await api.quickAdd(preset.id, '')) })} />}
       {provider?.preset === 'basalt' && <EngineLive name={provider.name} look={live} />}
       {state.text && <Note tone={state.tone}>{state.text}</Note>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
+      {(!own || provider) && <>
       <Card>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-          {!unofficial && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
+          {!unofficial && !own && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
             hint={<>{provider?.has_key && !key && (removeKey ? 'The key goes away when you save. ' : `Saved: ${provider.key_hint} `)}
               {provider?.has_key && preset.key_optional && <Button look="quiet" className="!px-1 !py-0" onClick={() => setRemoveKey(!removeKey)}>{removeKey ? 'Keep it' : 'Remove it'}</Button>}
               {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</>}>
             {(id) => <Input id={id} type="password" value={key} placeholder={provider?.has_key ? 'Paste to replace' : ''} onChange={(e) => setKey(e.target.value)} />}
           </Field>}
         </div>
-        <details className="mt-3" open={!fixed}>
+        {!own && <details className="mt-3" open={!fixed}>
           <summary className="cursor-pointer text-muted">Address</summary>
           <div className="mt-2 grid grid-cols-[1fr_110px_160px] gap-3">
             <Field label="Address" hint={preset.address_hint && `Such as ${preset.address_hint}`}>{(id) => (
@@ -204,7 +208,7 @@ function Editor({ provider, preset, onAdded, onDone }:
             <Field label="Port">{(id) => <Input id={id} inputMode="numeric" value={place.port} onChange={(e) => setPlace({ ...place, port: e.target.value })} />}</Field>
             <Field label="Path">{(id) => <Input id={id} value={place.path} onChange={(e) => setPlace({ ...place, path: e.target.value })} />}</Field>
           </div>
-        </details>
+        </details>}
         {joined.ok && isHttpRemote(joined.url) && (
           <div className="mt-3 flex items-center gap-3">
             <Toggle label="Send the key over my home network" on={allowHttp} onChange={setAllowHttp} />
@@ -243,6 +247,7 @@ function Editor({ provider, preset, onAdded, onDone }:
         {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
         {lines.length > 0 && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
+      </>}
       {provider && <div><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button></div>}
       {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
       {dialog === 'delete' && provider && (

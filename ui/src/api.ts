@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -39,6 +39,11 @@ export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('c
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
+export const speechView = (engine: string) => invoke<SpeechView>('speech_view', { engine });
+/** Ends when it was tried there. */
+export const speechRunOn = (engine: string, device: string) => invoke<void>('speech_run_on', { engine, device });
+/** '' = found out from the recording. */
+export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
 export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */
 export const toolsRead = (text: string) => invoke<ToolDraft[]>('tools_read', { text });

@@ -2,15 +2,13 @@
 //! the Hub: our `uv` downloads it when the user adds these voices, and it runs as a program of its own.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use base64::Engine;
 use bytes::Bytes;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{ChildStdin, ChildStdout};
 
-use crate::tools::{Process, Tools};
+use crate::helper::Helper;
+use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
 pub const PRESET: &str = "edge";
@@ -19,19 +17,9 @@ const LIBRARY: &str = "edge-tts==7.4.3";
 const AS_OF: &str = "2026-12-28T00:00:00Z";
 const SCRIPT: &str = include_str!("edge_voices.py");
 const DEFAULT_VOICE: &str = "en-US-AvaMultilingualNeural";
-/// The first time Python and the library are downloaded.
-const FIRST: Duration = Duration::from_secs(300);
-const LATER: Duration = Duration::from_secs(120);
-
-struct Speaker {
-    input: ChildStdin,
-    output: Lines<BufReader<ChildStdout>>,
-    _process: Process,
-}
 
 pub struct Edge {
-    tools: Arc<Tools>,
-    speaker: tokio::sync::Mutex<Option<Speaker>>,
+    helper: Helper,
     voices: tokio::sync::OnceCell<Vec<Value>>,
 }
 
@@ -59,38 +47,12 @@ fn voice(theirs: &Value) -> Option<Value> {
 
 impl Edge {
     pub fn new(tools: Arc<Tools>) -> Edge {
-        Edge { tools, speaker: Default::default(), voices: Default::default() }
+        Edge { helper: Helper::new(tools, "edge", "The Edge voices"), voices: Default::default() }
     }
 
-    async fn start(&self) -> Result<Speaker, String> {
-        let args = ["run", "--no-project", "--python", "3.12", "--exclude-newer", AS_OF, "--with", LIBRARY, "python", "-c", SCRIPT];
-        let mut process = self.tools.with_uv(&args, "edge").await?;
-        let (Some(input), Some(output)) = (process.child.stdin.take(), process.child.stdout.take()) else { return Err("It cannot be spoken to".into()) };
-        Ok(Speaker { input, output: BufReader::new(output).lines(), _process: process })
-    }
-
-    /// One at a time. While it answers it is out of its place: a request that is given up ends it,
-    /// so that nobody hears the answer to another one.
     async fn ask(&self, what: Value) -> Result<Value, UpstreamError> {
-        let mut place = self.speaker.lock().await;
-        let (mut speaker, wait) = match place.take() {
-            Some(speaker) => (speaker, LATER),
-            None => (self.start().await.map_err(|e| failed(format!("The Edge voices did not start: {e}")))?, FIRST),
-        };
-        let line = format!("{what}\n");
-        let said = tokio::time::timeout(wait, async {
-            speaker.input.write_all(line.as_bytes()).await.ok()?;
-            speaker.input.flush().await.ok()?;
-            speaker.output.next_line().await.ok()?
-        });
-        let said = said.await.map_err(|_| failed("The Edge voices did not answer in time."))?;
-        let said = said.ok_or_else(|| failed(format!("The Edge voices ended.\n{}", self.tools.log_end("edge"))))?;
-        *place = Some(speaker);
-        let answer: Value = serde_json::from_str(&said).map_err(|_| failed("The Edge voices said something else."))?;
-        match answer["error"].as_str() {
-            Some(why) => Err(failed(format!("Microsoft's service did not speak: {}", why.chars().take(300).collect::<String>()))),
-            None => Ok(answer),
-        }
+        let args = ["run", "--no-project", "--python", "3.12", "--exclude-newer", AS_OF, "--with", LIBRARY, "python", "-c", SCRIPT];
+        self.helper.ask(&args, &what).await.map_err(failed)
     }
 
     /// mp3 of the whole text; the library cuts a long one itself.
@@ -110,9 +72,7 @@ impl Edge {
     }
 
     pub fn end(&self) {
-        if let Ok(mut speaker) = self.speaker.try_lock() {
-            speaker.take();
-        }
+        self.helper.end();
     }
 }
 

@@ -18,7 +18,7 @@ export interface ProviderDraft {
 }
 export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } | { action: 'remove' };
 export interface Preset {
-  id: string; name: string; base_url: string; category: 'local' | 'cloud' | 'custom' | 'unofficial' | 'legacy'; services: Service[];
+  id: string; name: string; base_url: string; category: 'local' | 'cloud' | 'custom' | 'unofficial' | 'own' | 'legacy'; services: Service[];
   agents: string[]; key_prefix: string; key_optional: boolean; address_hint: string; description: string; key_url: string;
   pricing_url: string; free_start: string; warning: string;
 }
@@ -47,6 +47,8 @@ export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 export interface Job { id: string; done: number; size: number; problem: string | null }
 /** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
 export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
+/** Where voices and hearing of this computer run (src-tauri/src/speech.rs). */
+export interface SpeechView { runs_on: string; language: string | null; devices: { id: string; name: string; note: string }[]; progress: { note: string; done: number; size: number } }
 export interface ToolField { name: string; label: string; secret: boolean; folder: boolean; many: boolean; switch: boolean; optional: boolean }
 /** Something that can be installed, with what to know before that. */
 export interface ToolOffer {

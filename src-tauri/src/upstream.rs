@@ -388,6 +388,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
     if provider.adapter() == "edge" {
         return Ok(crate::edge::models());
     }
+    if provider.adapter() == "speech" {
+        return Ok(crate::speech::models(&provider.preset));
+    }
     if provider.adapter() == "comfyui" {
         return crate::comfy::list_models(client, provider).await;
     }

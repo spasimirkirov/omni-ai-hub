@@ -241,11 +241,18 @@ impl Hub {
         self.state.comfy.get().expect("it is set before the window opens")
     }
 
+    fn speech(&self) -> Answer<&crate::speech::Speech> {
+        self.state.speech.get().ok_or_else(|| "It is not ready yet".into())
+    }
+
     async fn offered(&self, provider: &Provider, key: &str) -> Answer<Vec<OfferedModel>> {
         if provider.preset == comfy::PRESET {
             self.comfy().ready(provider).await.map_err(|e| e.message)?;
             let models = list_models(&self.state.client, provider, key).await.map_err(|e| e.message)?;
             return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
+        }
+        if provider.adapter() == "speech" {
+            self.speech()?.check(&provider.preset).await.map_err(|e| e.message)?;
         }
         // Downloads what it needs the first time; adding it means that it speaks.
         if provider.preset == crate::edge::PRESET {
@@ -581,6 +588,28 @@ impl Hub {
         let found = self.store.config().providers.iter().find(|p| p.preset == preset.id).cloned();
         found.unwrap_or_else(|| Provider { id: self.free_id(preset.id), name: preset.name.into(), base_url: preset.base_url.into(), kind: "llm".into(), preset: preset.id.into(), ..Default::default() })
     }
+}
+
+/// Where a voice or hearing engine of this computer runs, and how far its download is.
+#[tauri::command]
+async fn speech_view(hub: State<'_, Hub>, engine: String) -> Answer<crate::speech::View> {
+    if !crate::speech::ENGINES.contains(&engine.as_str()) {
+        return Err("There is no such engine".into());
+    }
+    static NVIDIA: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    let nvidia = NVIDIA.get_or_init(|| async { tokio::task::spawn_blocking(|| crate::machine::look().cards.iter().any(|c| c.nvidia)).await.unwrap_or_default() }).await;
+    Ok(hub.speech()?.view(&engine, *nvidia))
+}
+
+/// Ends when it has spoken or heard there.
+#[tauri::command]
+async fn speech_run_on(hub: State<'_, Hub>, engine: String, device: String) -> Answer<()> {
+    hub.speech()?.run_on(&engine, &device).await
+}
+
+#[tauri::command]
+fn speech_language(hub: State<'_, Hub>, language: String) -> Answer<()> {
+    hub.speech()?.set_language(&language)
 }
 
 #[tauri::command]
@@ -1125,6 +1154,9 @@ fn leave(app: &AppHandle) {
         if let Some(edge) = hub.state.edge.get() {
             edge.end();
         }
+        if let Some(speech) = hub.state.speech.get() {
+            speech.end();
+        }
         hub.tools.end();
     }
     app.exit(0);
@@ -1190,6 +1222,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let made = local_dir.clone();
     let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
+    let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
@@ -1218,9 +1251,13 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                 warn!("{problem}");
             }
             tauri::async_runtime::spawn(crate::prices::keep_fresh(hub.store.clone()));
+            let speaking = hub.state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(60)).await;
+                    if let Some(speech) = speaking.speech.get() {
+                        speech.rest_when_idle(COMFY_RESTS);
+                    }
                     comfy.notice_new().await;
                     comfy.rest_when_idle(COMFY_RESTS).await;
                 }
@@ -1261,7 +1298,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

@@ -1,0 +1,137 @@
+# Started by Omni AI Hub (speech.rs) as a program of its own: python speech_here.py ENGINE DEVICE FOLDER.
+# One JSON object a line, in and out: {"check": true}, {"text", "voice", "speed", "format"} or {"recording", "language"};
+# the answer has "audio" (base64), "text" or "error".
+import base64
+import io
+import json
+import os
+import sys
+
+# Libraries print as they like; only answers may go out.
+out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+os.dup2(2, 1)
+
+import av
+import numpy as np
+import onnxruntime
+import soundfile
+
+engine, device, folder = sys.argv[1:4]
+WANTED = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "gpu": "WebGpuExecutionProvider"}[device]
+PROVIDERS = [WANTED] if device == "cpu" else [WANTED, "CPUExecutionProvider"]
+if device == "cuda":
+    onnxruntime.preload_dlls()
+options = onnxruntime.SessionOptions()
+options.log_severity_level = 3
+
+
+def session(path):
+    made = onnxruntime.InferenceSession(path, options, providers=PROVIDERS)
+    # Without this it would quietly run on the processor.
+    if made.get_providers()[0] != WANTED:
+        raise RuntimeError("the graphics card could not be used. Choose another way to run it.")
+    return made
+
+
+def sound(raw, rate):
+    """Any recording as one channel at this rate."""
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=rate)
+    with av.open(io.BytesIO(raw)) as file:
+        frames = [part for frame in file.decode(audio=0) for part in resampler.resample(frame)]
+    frames += resampler.resample(None)
+    return np.concatenate([f.to_ndarray().ravel() for f in frames] or [np.zeros(0, np.float32)])
+
+
+def written(audio, rate, kind):
+    def file(rate, audio, **how):
+        place = io.BytesIO()
+        soundfile.write(place, audio, rate, **how)
+        return place.getvalue()
+
+    # These two come at 24 kHz, as from OpenAI.
+    if kind in ("opus", "pcm") and rate != 24000:
+        audio, rate = sound(file(rate, audio, format="WAV"), 24000), 24000
+    if kind == "pcm":
+        return (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    if kind == "opus":
+        return file(rate, audio, format="OGG", subtype="OPUS")
+    return file(rate, audio, format=kind.upper())
+
+
+if engine == "kokoro":
+    from kokoro_onnx import Kokoro
+
+    kokoro = Kokoro.from_session(session(f"{folder}/kokoro-v1.0.onnx"), f"{folder}/voices-v1.0.bin")
+    LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br"}
+
+    def speak(text, voice, speed):
+        return kokoro.create(text, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
+
+elif engine == "piper":
+    from piper_tts import PiperVoice, SynthesisConfig
+
+    loaded = {}
+
+    def speak(text, voice, speed):
+        if voice not in loaded:
+            while len(loaded) > 2:
+                loaded.pop(next(iter(loaded)))
+            made = PiperVoice.load(f"{folder}/{voice}.onnx")
+            if device != "cpu":
+                made.session = session(f"{folder}/{voice}.onnx")
+            loaded[voice] = made
+        voice = loaded[voice]
+        parts = list(voice.synthesize(text, SynthesisConfig(length_scale=(voice.config.length_scale or 1.0) / speed)))
+        if not parts:
+            raise ValueError("there is nothing to say in this text")
+        return np.concatenate([p.audio_float_array for p in parts]), parts[0].sample_rate
+
+else:
+    import onnx_asr
+
+    size = "int8" if device == "cpu" else "fp16"
+    if device != "cpu":
+        session(f"{folder}/nemo128.onnx" if engine == "parakeet" else f"{folder}/onnx/decoder_model_merged_fp16.onnx")
+    name = {"parakeet": "nemo-parakeet-tdt-0.6b-v3", "whisper": "onnx-community/whisper-large-v3-turbo"}[engine]
+    model = onnx_asr.load_model(name, folder, quantization=size, providers=PROVIDERS, sess_options=options)
+    RATE = 16000
+    # Without a second of silence around it Parakeet often mistakes the first word, or the language.
+    SILENCE = np.zeros(RATE if engine == "parakeet" else 0, np.float32)
+
+    def pieces(audio):
+        """A long recording is cut where it is most quiet, after 20 to 30 seconds."""
+        while len(audio) > 30 * RATE:
+            step = RATE // 5
+            part = np.abs(audio[20 * RATE : 30 * RATE]).reshape(-1, step).mean(axis=1)
+            cut = 20 * RATE + int(part.argmin()) * step + step // 2
+            yield audio[:cut]
+            audio = audio[cut:]
+        yield np.pad(audio, (0, max(0, RATE // 2 - len(audio))))
+
+    def hear(audio, language=""):
+        how = {"language": language.split("-")[0]} if language and engine == "whisper" else {}
+        parts = (np.concatenate([SILENCE, p, SILENCE]) for p in pieces(audio))
+        return " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+
+
+def answer(ask):
+    if ask.get("check"):
+        if engine in ("parakeet", "whisper"):
+            hear(np.zeros(16000, np.float32))
+        return {"ok": True}
+    if "recording" in ask:
+        try:
+            recording = sound(base64.b64decode(ask["recording"]), RATE)
+        except (av.FFmpegError, IndexError):
+            raise ValueError("this recording could not be read") from None
+        return {"text": hear(recording, ask["language"])}
+    audio, rate = speak(ask["text"], ask["voice"], ask["speed"])
+    return {"audio": base64.b64encode(written(audio, rate, ask["format"])).decode()}
+
+
+while line := sys.stdin.buffer.readline():
+    try:
+        said = answer(json.loads(line))
+    except Exception as error:
+        said = {"error": str(error) or type(error).__name__}
+    print(json.dumps(said), file=out, flush=True)

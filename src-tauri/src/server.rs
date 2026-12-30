@@ -79,6 +79,8 @@ pub struct AppState {
     pub comfy: OnceLock<Arc<crate::comfy::Comfy>>,
     /// The voices of Microsoft Edge. Not under Pal Engine.
     pub edge: OnceLock<crate::edge::Edge>,
+    /// Voices and hearing on this computer. Not under Pal Engine.
+    pub speech: OnceLock<crate::speech::Speech>,
     pub films: video::Films,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
@@ -104,6 +106,7 @@ impl AppState {
             health: Health::default(),
             comfy: OnceLock::new(),
             edge: OnceLock::new(),
+            speech: OnceLock::new(),
             films: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),

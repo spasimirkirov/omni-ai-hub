@@ -1,0 +1,87 @@
+//! A small Python program beside the Hub, run by our `uv` and spoken to in lines of JSON. It starts
+//! at the first question and stays; its libraries are downloaded then and are no part of the Hub.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{ChildStdin, ChildStdout};
+
+use crate::tools::{Process, Tools};
+
+/// The first time Python and the libraries are downloaded.
+const FIRST: Duration = Duration::from_secs(20 * 60);
+const LATER: Duration = Duration::from_secs(120);
+
+struct Talk {
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+    _process: Process,
+}
+
+pub struct Helper {
+    tools: Arc<Tools>,
+    /// For the log file and for what the user reads.
+    name: &'static str,
+    title: &'static str,
+    talk: tokio::sync::Mutex<Option<Talk>>,
+    asked: Mutex<Instant>,
+}
+
+impl Helper {
+    pub fn new(tools: Arc<Tools>, name: &'static str, title: &'static str) -> Helper {
+        Helper { tools, name, title, talk: Default::default(), asked: Mutex::new(Instant::now()) }
+    }
+
+    async fn start(&self, args: &[&str]) -> Result<Talk, String> {
+        let mut process = self.tools.with_uv(args, self.name).await?;
+        let (Some(input), Some(output)) = (process.child.stdin.take(), process.child.stdout.take()) else { return Err("it cannot be spoken to".into()) };
+        Ok(Talk { input, output: BufReader::new(output).lines(), _process: process })
+    }
+
+    /// One at a time; `args` start it when it does not run. While it answers it is out of its place:
+    /// a request that is given up ends it, so that nobody hears the answer to another one.
+    pub async fn ask(&self, args: &[&str], what: &Value) -> Result<Value, String> {
+        let title = self.title;
+        let mut place = self.talk.lock().await;
+        let (mut talk, wait) = match place.take() {
+            Some(talk) => (talk, LATER),
+            None => (self.start(args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST),
+        };
+        let line = format!("{what}\n");
+        let said = tokio::time::timeout(wait, async {
+            talk.input.write_all(line.as_bytes()).await.ok()?;
+            talk.input.flush().await.ok()?;
+            talk.output.next_line().await.ok()?
+        });
+        let said = said.await.map_err(|_| format!("{title} did not answer in time."))?;
+        let said = said.ok_or_else(|| format!("{title} ended.\n{}", self.tools.log_end(self.name)))?;
+        *place = Some(talk);
+        *self.asked.lock().unwrap() = Instant::now();
+        let answer: Value = serde_json::from_str(&said).map_err(|_| format!("{title} said something else."))?;
+        match answer["error"].as_str() {
+            Some(why) => Err(format!("{title}: {}", why.chars().take(400).collect::<String>())),
+            None => Ok(answer),
+        }
+    }
+
+    /// Gives its memory back when nobody has asked for a while.
+    pub fn rest_when_idle(&self, minutes: u64) {
+        if self.asked.lock().unwrap().elapsed() > Duration::from_secs(minutes * 60) {
+            self.end();
+        }
+    }
+
+    /// At once, unless it is answering.
+    pub fn end(&self) {
+        if let Ok(mut talk) = self.talk.try_lock() {
+            talk.take();
+        }
+    }
+
+    /// After what it is saying now.
+    pub async fn stop(&self) {
+        self.talk.lock().await.take();
+    }
+}
