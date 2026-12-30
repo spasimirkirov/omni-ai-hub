@@ -25,7 +25,7 @@ many models refuse them. Do not make such pictures of real people or of anybody 
 
 **Get LoRAs** finds new ones in Civitai and Hugging Face, for the kind of model you choose. The files are checked by their SHA-256 and
 put in the folder of your ComfyUI. **SFW** and **NSFW** choose what you see: SFW is on, NSFW is off every time you open the page. The row
-beside them shows only styles, characters, clothing and so on (Civitai only). Press a card for its words, its tags and all that its maker allows. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
+beside them shows only styles, characters, clothing and so on (Civitai only). The Hub remembers what you looked for and the page you were on, also after a restart. Press a card for its words, its tags and all that its maker allows. A new one is off until you turn it on. Looking around needs no key, but about half of the makers on
 Civitai let only signed in people download: press **Sign in with Civitai** under **Providers › LoRAs**, or paste a free key there. The
 sign-in lets the Hub look at models and download them, nothing else; tick **Stay connected** on the page of Civitai, or it lasts an hour. Both are kept in the safe place of your system and sent only to
 Civitai; a key also to the address you wrote there. LoRAs of real people, for undressing somebody, or that join
@@ -36,6 +36,10 @@ on any picture shows it bigger, with the others of its maker.
 Some makers on Hugging Face give a model only to people who signed in and agreed to their terms. Press **Sign in with Hugging Face** under
 **Providers › LoRAs** (or paste a key that may only read), open the page of the model, agree there, and download it again. The same
 sign-in is used when you give the chat the address of such a model. The Hub may only read public models with it, nothing private.
+
+**For one picture:** in the Playground, under **Pictures** or in a chat, press the name of a LoRA and the next picture is made with it.
+The Hub adds the words it listens to. **How strong** sets it finer. It holds until you press **Back to the usual** or close the Hub, and what is on under Providers stays as it is. Programs do the same with
+[`loras` in their request](connect.md#10-pictures).
 
 ## When it runs
 

@@ -8,8 +8,10 @@ import { gigabytes } from './live.ts';
 import { partOf } from './downloads.ts';
 import type { ButtonHTMLAttributes } from 'react';
 import type { FoundLora, LorasView } from './types.ts';
+import { keepPlace, PER_PAGE, placeOf, read, START } from './pages.ts';
+import type { Place } from './pages.ts';
 import { useDownloads } from './working.ts';
-import { Button, cx, IconButton, Input, Link, Modal, Note, Popover, Select, Tabs as Switch, Toast, Toggle } from './ui.tsx';
+import { Button, cx, IconButton, Input, Link, Modal, Note, Pager, Popover, Select, Tabs as Switch, Toast, Toggle } from './ui.tsx';
 
 const size = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const KINDS = ['style', 'character', 'concept', 'clothing', 'poses', 'background', 'buildings', 'vehicle', 'objects', 'animal', 'action', 'photography', 'anime'];
@@ -21,20 +23,28 @@ function Chip({ on, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement
   return <button type="button" aria-pressed={on} {...rest} className={cx('rounded-full border px-3 py-1 text-[13px] capitalize transition-colors disabled:opacity-40', on ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted enabled:hover:border-muted enabled:hover:text-ink', className)} />;
 }
 
+interface Asked { using: string; from: 'civitai' | 'huggingface'; base: string; words: string; tag: string; newest: boolean }
+/** What was looked for the last time. Not that it was NSFW: SFW comes first each time. */
+function lastAsked(): Partial<Asked> { try { return (JSON.parse(localStorage.getItem('lora-search') ?? '{}') ?? {}) as Partial<Asked>; } catch { return {}; } }
+
 /** LoRAs to download for a model the user has. */
 export default function GetLoras({ using, onMine }: { using: string; onMine: () => void }) {
   const [view, setView] = useState<LorasView | null>(null);
-  const [from, setFrom] = useState<'civitai' | 'huggingface'>('huggingface');
+  const [last] = useState(lastAsked);
+  const [from, setFrom] = useState<Asked['from']>(last.from === 'civitai' ? 'civitai' : 'huggingface');
   const [base, setBase] = useState('');
-  const [typed, setTyped] = useState('');
-  const [words, setWords] = useState('');
-  const [newest, setNewest] = useState(false);
-  const [tag, setTag] = useState('');
+  const [typed, setTyped] = useState(last.words ?? '');
+  const [words, setWords] = useState(last.words ?? '');
+  const [newest, setNewest] = useState(last.newest === true);
+  const [tag, setTag] = useState(last.tag ?? '');
   const [blur, setBlur] = useState(blurred);
   const [safe, setSafe] = useState(true);
   const [adult, setAdult] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [page, setPage] = useState<{ found: FoundLora[]; next: string } | null>(null);
+  /** What the site gave last, for which question and cursor. */
+  const [page, setPage] = useState<{ key: string; cursor: string; found: FoundLora[] } | null>(null);
+  const [place, setPlace] = useState<Place>(START);
+  const top = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(true);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [key, setKey] = useState(false);
@@ -45,20 +55,42 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   const asked = useRef(0);
   const look = useCallback(() => api.lorasView().then((v) => { setView(v); return v; }), []);
   useEffect(() => {
-    void look().then((v) => setBase(v.models.find(([id]) => using.endsWith(`/${id}`))?.[1] || v.models.find(([, b]) => b)?.[1] || 'sdxl'), (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
-  }, [look, using]);
-  const search = useCallback(async (next: string) => {
+    void look().then((v) => setBase((last.using === using && last.base) || v.models.find(([id]) => using.endsWith(`/${id}`))?.[1] || v.models.find(([, b]) => b)?.[1] || 'sdxl'), (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
+  }, [look, using, last]);
+  const key_ = JSON.stringify([from, base, words, from === 'civitai' ? tag : '', newest, safe, adult]);
+  const show = useCallback(async (to: Place) => {
     const turn = ++asked.current;
+    const [cursor] = to.steps[to.at]!;
+    setPlace(to);
+    if (page?.key === key_ && page.cursor === cursor) { setBusy(false); keepPlace(key_, to); return; }
     setBusy(true);
-    if (!next) setPage(null);
     try {
-      const got = await api.loraSearch({ from, base, words, tag: from === 'civitai' ? tag : '', newest, safe, adult, next });
+      const got = await api.loraSearch({ from, base, words, tag: from === 'civitai' ? tag : '', newest, safe, adult, next: cursor });
       // An answer to an older question comes too late.
-      if (turn === asked.current) setPage((old) => ({ found: [...(next ? old?.found ?? [] : []), ...got.found], next: got.next }));
-    } catch (e) { if (turn === asked.current) setSaid({ tone: 'bad', text: api.errorText(e) }); }
-    if (turn === asked.current) setBusy(false);
-  }, [from, base, words, newest, tag, safe, adult]);
-  useEffect(() => { if (base) void search(''); }, [search, base]);
+      if (turn !== asked.current) return;
+      const now = read(to, got.found.length, got.next);
+      setPage({ key: key_, cursor, found: got.found });
+      setPlace(now);
+      keepPlace(key_, now);
+    } catch (e) {
+      if (turn !== asked.current) return;
+      setPage(null);
+      setSaid({ tone: 'bad', text: api.errorText(e) });
+    }
+    setBusy(false);
+  }, [key_, page, from, base, words, newest, tag, safe, adult]);
+  const go = (at: number) => { void show({ ...place, at }); top.current?.scrollIntoView({ block: 'start' }); };
+  // A new question goes on from the page it was left at.
+  const begin = useRef(show);
+  begin.current = show;
+  useEffect(() => {
+    if (!base) return;
+    localStorage.setItem('lora-search', JSON.stringify({ using, from, base, words, tag, newest } satisfies Asked));
+    void begin.current(placeOf(key_));
+  }, [key_, using, from, base, words, tag, newest]);
+  const part = place.steps[place.at]![1];
+  const current = page?.key === key_;
+  const cards = current && (busy || page.cursor === place.steps[place.at]![0]) ? page.found.slice(busy ? 0 : part * PER_PAGE, busy ? PER_PAGE : (part + 1) * PER_PAGE) : [];
   const mine = new Set(view?.models.map(([, b]) => b));
   const bases = view?.bases.filter(([id]) => id && id !== 'flux2') ?? [];
   const get = async (lora: FoundLora, id: string) => {
@@ -75,7 +107,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
     }
   };
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={top} className="flex scroll-mt-4 flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
       {ended && from === 'civitai' && <Note tone="warn" side={<Button onClick={() => setKey(true)}>Sign in again</Button>}>Your sign-in to Civitai has ended. You can look around, but about half of the LoRAs need it.</Note>}
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setWords(typed.trim()); }}>
@@ -99,12 +131,13 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
         <span className="mx-1.5 h-5 w-px bg-line" aria-hidden />
         {['', ...KINDS, ...(tag && !KINDS.includes(tag) ? [tag] : [])].map((t) => <Chip key={t} on={from === 'civitai' && tag === t} disabled={from !== 'civitai'} title={from === 'civitai' ? undefined : 'Only Civitai sorts them like this'} onClick={() => setTag(t)}>{t || 'All'}</Chip>)}
       </div>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
-        {page?.found.map((l) => <Found key={l.page} lora={l} have={new Set(view?.loras.map((x) => x.id))} onGet={(id) => get(l, id)} onTag={(t) => { setTag(t); setTyped(''); setWords(''); }} blur={blur} onMine={onMine} folder={!!view?.folder} />)}
+      <ul className={cx('grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4', busy && 'opacity-40')}>
+        {cards.map((l) => <Found key={l.page} lora={l} have={new Set(view?.loras.map((x) => x.id))} onGet={(id) => get(l, id)} onTag={(t) => { setTag(t); setTyped(''); setWords(''); }} blur={blur} onMine={onMine} folder={!!view?.folder} />)}
       </ul>
       {busy && <p className="py-6 text-center text-muted">Looking in {from === 'civitai' ? 'Civitai' : 'Hugging Face'}…</p>}
-      {!busy && page && !page.found.length && <p className="py-6 text-center text-muted">Nothing found. Try other words, or the other place.</p>}
-      {!busy && page?.next && <Button className="self-center" onClick={() => void search(page.next)}>Show more</Button>}
+      {!busy && current && !cards.length && <p className="py-6 text-center text-muted">{place.at || place.steps.length > 1 ? 'Nothing for you on this page. Look at the next one.' : 'Nothing found. Try other words, or the other place.'}</p>}
+      {!busy && !page && <Button className="self-center" onClick={() => void show(START)}>Look again from the first page</Button>}
+      <Pager at={place.at} total={place.steps.length} busy={busy} more={place.steps.length > 1 && place.steps.at(-1)![1] === 0 && place.at < place.steps.length - 1} onGo={go} className="py-2" />
       {asking && <AdultsAsk account={!!view?.account} onClose={() => setAsking(false)} onOn={async () => { await look(); setAdult(true); }} />}
       {face && <Modal title="This one needs your Hugging Face account" onClose={() => setFace(false)}><HuggingFaceCard onSaved={() => { setFace(false); setSaid({ tone: 'good', text: 'Good. Press Download again.' }); }} /></Modal>}
       {agree && <Modal title="Its maker asks for your agreement" onClose={() => setAgree('')}><p className="mb-4 text-muted">Open the page of the model on Hugging Face, read the terms and agree there. Some makers answer at once, others look at each request. Then press Download again.</p><Link url={agree}>Open its page</Link></Modal>}

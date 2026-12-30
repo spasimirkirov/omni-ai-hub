@@ -30,7 +30,7 @@ import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
-const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks], ['handbook', 'Handbook', BookOpen]];
+const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['handbook', 'Handbook', BookOpen]];
 const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {

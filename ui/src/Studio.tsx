@@ -4,6 +4,7 @@ import * as api from './api.ts';
 import { isFilm, isPicture, lastFrame, readFile, sizeOf, urlOf } from './files.ts';
 import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from './logic.ts';
 import { makeFilm, makePictures, newJob, STOPPED } from './making.ts';
+import LoraPick, { pickedLoras } from './LoraPick.tsx';
 import { filmSize } from './pictures.ts';
 import { asCurl } from './snippets.ts';
 import { Step, useDoings } from './Doings.tsx';
@@ -91,7 +92,7 @@ export default function Studio({ film, visible, paths, look }: { film: boolean; 
         done = { paths: files, facts: [model, cost !== undefined && `cost $${cost}`].filter(Boolean).join(' · '), asked };
       } else {
         setNote(change ? 'Changing the picture…' : 'Making the picture…');
-        const { paths: files, row, asked } = await makePictures(session, { model, prompt: words, improve, ...(change ? { images: sources.map((image_url) => ({ image_url })) } : { size }) }, change, now);
+        const { paths: files, row, asked } = await makePictures(session, { model, prompt: words, improve, ...(await pickedLoras(model, change)), ...(change ? { images: sources.map((image_url) => ({ image_url })) } : { size }) }, change, now);
         done = { paths: files, facts: row ? [`${row.provider}/${row.model}`, seconds(row.total_ms), row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`].filter(Boolean).join(' · ') : '', asked };
       }
       setMade((before) => [...done.paths.map((path) => ({ path, facts: done.facts, asked: done.asked })), ...before]);
@@ -113,6 +114,7 @@ export default function Studio({ film, visible, paths, look }: { film: boolean; 
         <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void run(); }}>
           <Field label="Model">{(id) => <ModelSelect id={id} label="Model" value={model} onChange={setPicked} options={options} />}</Field>
           <TextArea label="Prompt" placeholder={film ? 'What should happen in the video?' : change ? 'What should change in the picture?' : 'What should be in the picture?'} value={prompt} onChange={setPrompt} onEnter={() => void run()} />
+          {!film && <LoraPick model={model} change={change} visible={visible} disabled={!!note} />}
           <div className="flex items-center gap-2" title={writer ? `${writer} corrects your words and writes them the way the model likes them.` : 'Choose a chat model first, under Models in use.'}>
             <Toggle label="Write my prompt better first" disabled={!writer} on={better && !!writer} onChange={(on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); }} />
             <span className="min-w-0 truncate">Write my prompt better first <span className="text-[13px] text-muted">{writer ? `with ${writer.slice(writer.lastIndexOf('/') + 1)}` : 'needs a chat model'}</span></span>

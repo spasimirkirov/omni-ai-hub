@@ -2,10 +2,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Check, CircleAlert, Info, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Info, X } from 'lucide-react';
 import * as api from './api.ts';
 import type { Choice } from './logic.ts';
 import { SERVICE_LABELS, steady } from './logic.ts';
+import { numbers } from './pages.ts';
 import type { Service } from './types.ts';
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -56,6 +57,29 @@ export function Popover({ button, children, className }: { button: (open: boolea
       {open && <div className={cx('absolute bottom-full left-0 z-20 mb-2 rounded-2xl border border-line bg-panel p-2 shadow-2xl', className)}>{typeof children === 'function' ? children(() => setOpen(false)) : children}</div>}
     </div>
   );
+}
+
+/** Pages by number. `more`: there are others after the last one that is known. Nothing for a single page. */
+export function Pager({ at, total, more, busy, onGo, className }: { at: number; total: number; more?: boolean; busy?: boolean; onGo: (at: number) => void; className?: string }) {
+  if (total < 2) return null;
+  const one = 'h-9 min-w-9 rounded-lg px-2 tabular-nums transition disabled:opacity-40';
+  return (
+    <nav aria-label="Pages" className={cx('flex items-center justify-center gap-1', className)}>
+      <IconButton icon={ChevronLeft} name="Previous page" disabled={busy || at === 0} onClick={() => onGo(at - 1)} />
+      {numbers(at, total).map((n, i) => (n === 0 ? <span key={`gap${i}`} className="w-6 text-center text-muted" aria-hidden>…</span>
+        : <button key={n} type="button" aria-label={`Page ${n}`} aria-current={n === at + 1 ? 'page' : undefined} disabled={busy} onClick={() => { if (n !== at + 1) onGo(n - 1); }} className={cx(one, n === at + 1 ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>{n}</button>))}
+      {more && <span className="w-6 text-center text-muted" title="There are more">…</span>}
+      <IconButton icon={ChevronRight} name="Next page" disabled={busy || at >= total - 1} onClick={() => onGo(at + 1)} />
+    </nav>
+  );
+}
+
+/** A long list by pages; another `of` (a search, a tab) begins from the first. */
+export function useParts<T>(list: T[], many: number, of: string): { part: T[]; pager: ReactNode } {
+  const [now, setNow] = useState({ of, at: 0 });
+  const total = Math.ceil(list.length / many);
+  const at = now.of === of ? Math.min(now.at, Math.max(0, total - 1)) : 0;
+  return { part: list.slice(at * many, (at + 1) * many), pager: <Pager at={at} total={total} onGo={(next) => setNow({ of, at: next })} className="border-t border-line pt-3" /> };
 }
 
 const FIELD = 'w-full rounded-lg border border-line bg-bg px-3 py-2 text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none';

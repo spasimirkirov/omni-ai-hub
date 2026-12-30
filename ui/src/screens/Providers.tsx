@@ -20,7 +20,7 @@ import { OwnVoices } from '../OwnVoices.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
 import { BasaltHere, BASALT_KEY } from '../Basalt.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Tabs as Switch, Toast, Toggle, useSwitched } from '../ui.tsx';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Tabs as Switch, Toast, Toggle, useParts, useSwitched } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
@@ -202,7 +202,7 @@ function ComfyUse({ id, services }: { id: string; services: Service[] }) {
   return <Button className="!px-3 !py-1 text-[13px]" title={`Use it for ${SERVICE_LABELS[ability]}`} onClick={() => void api.useModel(ability, [id, ...uses.slice(1).filter((u) => u !== id)]).then(reload, () => {})}>Use</Button>;
 }
 
-const SHOWN = 100;
+const SHOWN = 50;
 
 function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   { provider: Provider | null; preset: Preset; /** One more on another computer. */ another: boolean; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
@@ -237,8 +237,9 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   // ComfyUI gets models while this page is open: they are saved already.
   const comfy = isComfy ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
-  const { all: lines, shown, tabs: which } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
+  const { all: lines, shown, tabs: which, tab: which_ } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
     (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
+  const { part, pager } = useParts(shown, SHOWN, `${which_} ${kind} ${search}`);
   const change: KeyChange = key.trim() ? { action: 'replace', key } : ownKey ? { action: 'basalt' } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
@@ -326,7 +327,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
         {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those your programs may use.</p>}
         {isComfy && !!mine.view?.missing.length && <p className="mb-2 text-[13px] text-warn">! {mine.view.missing.map(([id, name]) => `${id} also needs ${name}`).join('; ')}.</p>}
         <ul>
-          {shown.slice(0, SHOWN).map((l) => (
+          {part.map((l) => (
             <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
               <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
               <span className="min-w-[200px] flex-1 truncate" title={l.id}>{whatIs(l.id) ? <><b className="font-semibold">{whatIs(l.id)!.name}</b><span className="ml-2 text-[13px] text-muted">{whatIs(l.id)!.about}</span><span className="block truncate text-[12px] text-muted/70">{l.id}</span></> : l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
@@ -341,7 +342,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
           ))}
         </ul>
         {lines.length > 0 && !shown.length && <p className="py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
-        {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
+        {pager}
         {lines.some((l) => l.price ?? l.catalogPrice) && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
   );

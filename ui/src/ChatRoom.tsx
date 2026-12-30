@@ -11,6 +11,7 @@ import type { Message } from './context.ts';
 import { dataUrl, isFilm, lastFrame, readFile, urlOf } from './files.ts';
 import { gigabytes } from './live.ts';
 import { choices, count, inUse, moment, money, seconds } from './logic.ts';
+import LoraPick, { pickedLoras } from './LoraPick.tsx';
 import { improve, makeFilm, makePictures, newJob } from './making.ts';
 import { Step, useDoings } from './Doings.tsx';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
@@ -293,7 +294,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: async (body, change) => {
         setNote('is being made…');
-        try { const made = (await makePictures(now.id, body, change, work.current)).paths; target = 'newest'; return made; } finally { setNote(''); }
+        try { const made = (await makePictures(now.id, { ...body, ...(await pickedLoras(String(body.model), change)) }, change, work.current)).paths; target = 'newest'; return made; } finally { setNote(''); }
       },
       film: async (body) => { try { return (await makeFilm(now.id, body, work.current, setNote)).paths; } finally { setNote(''); } },
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
@@ -464,6 +465,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
                     <Works className="max-h-72 grid-cols-5" paths={paths} chosen={fresh_ ? [] : [chosen || (newest && 'path' in newest ? newest.path : ' ')]} onChoose={(next) => { setAim(next.length ? next : 'new'); close(); box.current?.focus(); }} /></>}
                   </Popover>
                 )}
+                {chat.pictures && <LoraPick model={preferred('images')} change={images.length > 0 || !!aimed} visible={visible} disabled={busy} small />}
                 <IconButton icon={rough && text === rough.now ? Undo2 : WandSparkles} name={improving ? 'Writing it better…' : rough && text === rough.now ? 'Back to my own words' : 'Write my message better'} className={cx(improving && 'animate-pulse')} disabled={busy || improving || !text.trim() || !model} onClick={() => void polish()} />
                 {stt ? <Microphone small label={writingDown ? 'Writing it down…' : 'Dictate'} disabled={writingDown || talk.hands !== 'off'} onDone={(f) => void dictated(f)} onError={setError} /> : <IconButton icon={Mic} name="Dictate" onClick={() => missing('stt')} />}
                 {talk.hands === 'off'

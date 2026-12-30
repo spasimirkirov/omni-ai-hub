@@ -3,7 +3,7 @@
 
 use reqwest::Client;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::comfy_get::{File, Pack};
 use crate::comfy_loras::is_adult;
@@ -123,19 +123,31 @@ pub fn address_of(typed: &str) -> Result<String, String> {
 }
 
 async fn ask(client: &Client, address: &str, query: &[(&str, String)], key: Option<&str>) -> Result<Value, String> {
+    ask_page(client, address, query, key).await.map(|(said, _)| said)
+}
+
+/// Also the cursor of the next page, which Hugging Face puts in a header.
+async fn ask_page(client: &Client, address: &str, query: &[(&str, String)], key: Option<&str>) -> Result<(Value, Option<String>), String> {
     let site = if address.starts_with(HUGGING_FACE) { "Hugging Face" } else { "Civitai" };
     let mut request = client.get(address);
     if let Some(key) = key {
         request = request.bearer_auth(key);
     }
     let answer = request.query(query).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|_| format!("{site} does not answer. Look at your internet connection."))?;
+    let next = answer.headers().get("link").and_then(|l| l.to_str().ok()).and_then(next_cursor);
     match answer.status().as_u16() {
-        200 => answer.json().await.map_err(|_| format!("{site} gave an answer the Hub does not understand.")),
+        200 => answer.json().await.map(|said| (said, next)).map_err(|_| format!("{site} gave an answer the Hub does not understand.")),
         404 => Err("It is not there any more.".into()),
         429 => Err(format!("{site} wants you to wait a little.")),
         451 => Err(format!("{site} is not available in your country.")),
         other => Err(format!("{site} answered with an error ({other}).")),
     }
+}
+
+/// `<https://…?cursor=abc>; rel="next"`
+fn next_cursor(link: &str) -> Option<String> {
+    let (address, _) = link.split(',').find(|l| l.contains("rel=\"next\""))?.trim().strip_prefix('<')?.split_once('>')?;
+    reqwest::Url::parse(address).ok()?.query_pairs().find(|(k, _)| k == "cursor").map(|(_, v)| v.into_owned())
 }
 
 fn text(v: &Value) -> String {
@@ -269,15 +281,26 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
     }
     let mut page = Page::default();
     if from == "huggingface" {
-        let looks = repos.iter().map(|repo| {
+        // One family can be of several repositories, and each goes on from its own place; None: that one has ended.
+        let from_here: Vec<Option<String>> = serde_json::from_str(&wanted.next).ok().filter(|l: &Vec<_>| l.len() == repos.len()).unwrap_or_else(|| vec![Some(String::new()); repos.len()]);
+        let looks = repos.iter().zip(from_here).map(|(repo, cursor)| {
             let mut query = vec![("filter", format!("base_model:adapter:{repo}")), ("sort", if newest { "createdAt" } else { "downloads" }.to_string()), ("limit", "60".into()), ("full", "true".into()), ("cardData", "true".into())];
             if !words.is_empty() {
                 query.push(("search", words.into()));
             }
-            async move { ask(client, &format!("{HUGGING_FACE}/api/models"), &query, None).await }
+            async move {
+                let Some(cursor) = cursor else { return Ok((Value::Null, None)) };
+                if !cursor.is_empty() {
+                    query.push(("cursor", cursor));
+                }
+                ask_page(client, &format!("{HUGGING_FACE}/api/models"), &query, None).await
+            }
         });
+        let mut goes_on = Vec::new();
         for answer in futures_util::future::join_all(looks).await {
-            for found in answer?.as_array().into_iter().flatten().filter_map(hugging_face).filter(shown) {
+            let (answer, next) = answer?;
+            goes_on.push(next);
+            for found in answer.as_array().into_iter().flatten().filter_map(hugging_face).filter(shown) {
                 if !page.found.iter().any(|f| f.page == found.page) {
                     page.found.push(found);
                 }
@@ -285,6 +308,9 @@ pub async fn search(client: &Client, site: &Site, wanted: &Wanted) -> Result<Pag
         }
         if !newest {
             page.found.sort_by_key(|f| std::cmp::Reverse(f.downloads));
+        }
+        if goes_on.iter().any(Option::is_some) {
+            page.next = json!(goes_on).to_string();
         }
         return Ok(page);
     }
@@ -520,6 +546,25 @@ mod tests {
         let html = "<h1><strong>My ink</strong></h1><p>For <b>ink</b> &amp; paper.<br />See https://x.y/z</p><script>bad()</script><p>Strength&nbsp;1 &lt; 2</p>";
         assert_eq!(plain(html, "My ink"), "For ink & paper. See Strength 1 < 2");
         assert_eq!(plain("", "x"), "");
+    }
+
+    #[test]
+    fn the_next_page_is_read_from_the_header() {
+        assert_eq!(next_cursor(r#"<https://huggingface.co/api/models?limit=60&cursor=ab%3D%3D>; rel="next""#).as_deref(), Some("ab=="));
+        assert_eq!(next_cursor(r#"<https://huggingface.co/api/models?cursor=x>; rel="prev""#), None);
+        assert_eq!(next_cursor("nonsense"), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real site"]
+    async fn hugging_face_goes_on_to_the_next_page() {
+        let client = crate::engine::client();
+        let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
+        let mut wanted = Wanted { from: "huggingface".into(), base: "sdxl".into(), safe: true, ..Default::default() };
+        let first = search(&client, &site, &wanted).await.unwrap();
+        wanted.next = first.next.clone();
+        let second = search(&client, &site, &wanted).await.unwrap();
+        assert!(!second.found.is_empty() && second.found.iter().all(|f| first.found.iter().all(|g| g.page != f.page)));
     }
 
     #[tokio::test]

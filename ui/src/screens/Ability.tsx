@@ -8,7 +8,7 @@ import { LanguageVoices } from '../LanguageVoices.tsx';
 import { useLooking } from '../looking.ts';
 import { useHub } from '../state.tsx';
 import type { Offers, Service } from '../types.ts';
-import { Button, Card, cx, Field, Input, Loading, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
+import { Button, Card, cx, Field, Input, Loading, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useParts, useSwitched } from '../ui.tsx';
 
 const ABOUT: Record<Service, string> = {
   chat: 'Who talks with you in your programs.', vision: 'Who looks at the pictures your programs send.', reasoning: '',
@@ -17,7 +17,7 @@ const ABOUT: Record<Service, string> = {
   embeddings: 'Who compares texts by their meaning, for searching in documents and memories.', rerank: 'Who puts search results in the best order.',
   video: 'Who makes videos. One can cost a few dollars, so nobody is ever chosen for you.',
 };
-const SHOWN = 60;
+const SHOWN = 50;
 
 /** What the providers offer, asked again after five minutes or when a provider changed. */
 let known: { of: string; at: number; offers: Offers[] } | null = null;
@@ -65,8 +65,9 @@ export default function Ability({ ability }: { ability: Service }) {
   const chosen = inUse(all.uses, ability);
   const own = (all.uses[ability] ?? []).length > 0;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const { all: lines, shown, tabs } = useSwitched(abilityLines(all.providers, offers, ability), `${ability} ${busy} ${offers.length}`,
+  const { all: lines, shown, tabs, tab } = useSwitched(abilityLines(all.providers, offers, ability), `${ability} ${busy} ${offers.length}`,
     (l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
+  const { part, pager } = useParts(shown, SHOWN, `${ability} ${tab} ${search}`);
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);
@@ -158,7 +159,7 @@ export default function Ability({ ability }: { ability: Service }) {
         <Button onClick={() => go('providers', ability)}><Plus size={15} aria-hidden />Add a provider</Button></>}>
         {lines.length > 0 && <div className="flex items-center gap-4 border-b border-line px-3 pb-2 text-[12px] text-muted"><span className="flex-1">Model</span><span className="w-44 text-center">Programs may name it</span><span className="w-24 text-right">Who answers</span></div>}
         <ul className="divide-y divide-line">
-          {shown.slice(0, SHOWN).map((l) => {
+          {part.map((l) => {
             // A chat model that decides is switched in Chat.
             const borrowed = !l.services.includes(ability);
             const now = l.id === chosen[0];
@@ -173,7 +174,7 @@ export default function Ability({ ability }: { ability: Service }) {
           })}
         </ul>
         {lines.length > 0 && !shown.length && <p className="px-3 py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
-        {shown.length > SHOWN && <p className="border-t border-line px-3 pt-3 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
+        {pager}
         {lines.length > 0 && <p className="mt-3 px-3 text-[13px] text-muted">The one in use answers when a program names no model.</p>}
       </Card>}
       {troublesHere(all.providers, presets, offers, ability).map((t) => <Note key={t.name} tone="warn" side={<Button onClick={() => go('providers', ability)}>Open Providers</Button>}><b>{t.name}</b>: {t.problem}</Note>)}

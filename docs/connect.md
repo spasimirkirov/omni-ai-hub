@@ -466,7 +466,7 @@ The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, neve
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
 - **LoRAs** (ComfyUI): small files that teach a model a style or a character. Without a word from you those the user turned on for the
   model are used. To choose: `"loras": ["ink-style", { "id": "my-hero", "strength": 0.8 }]`; `[]` means none. `GET /v1/hub/loras`
-  lists them: `id`, `for` (the kind of model), `on`, `strength`, `words`, `adult`. One for another kind of model is an error `400`.
+  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `adult`. One for another kind of model is an error `400`.
   Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
