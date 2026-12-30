@@ -280,7 +280,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
     } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
   };
   const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
-  const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }) });
+  const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }), ...(l.privacy && { privacy: l.privacy }) });
   const unofficial = preset.category === 'unofficial';
   const fixed = preset.category === 'cloud' || unofficial;
 
@@ -338,6 +338,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
             <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
               <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
               <span className="min-w-[200px] flex-1 truncate" title={l.id}>{whatIs(l.id) ? <><b className="font-semibold">{whatIs(l.id)!.name}</b><span className="ml-2 text-[13px] text-muted">{whatIs(l.id)!.about}</span><span className="block truncate text-[12px] text-muted/70">{l.id}</span></> : l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
+                {l.privacy && <span className={cx('ml-2 text-[12px]', l.privacy === 'anonymized' ? 'text-muted' : 'text-good')} title={PRIVACY[l.privacy][1]}>{PRIVACY[l.privacy][0]}</span>}
                 {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
                 {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}</span>
               {changing === l.id && l.on
@@ -406,6 +407,13 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
 }
 
 /** `wanted`: the page that sent the user here needs this. */
+/** How private a model is, as its provider says it. */
+const PRIVACY = {
+  tee: ['private, sealed', 'It runs in a sealed part of the server (TEE), which its owner cannot look into. The provider says so.'],
+  private: ['private', 'The provider says that it keeps nothing of what you send.'],
+  anonymized: ['anonymized', 'The provider hides who you are, but the maker of the model gets the words and may keep them.'],
+} as const;
+
 export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
   const [tab, setTab] = useState<Service | 'yours' | 'key' | 'loras'>(wanted ?? (all.providers.length ? 'yours' : 'chat'));

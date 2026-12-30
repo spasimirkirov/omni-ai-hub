@@ -31,7 +31,7 @@ pub struct Preset {
     #[serde(skip)]
     pub adapter: &'static str,
     /// How image requests are shaped: "openai" (size, response_format), "together"
-    /// (width/height) or "openrouter" (its own /images).
+    /// (width/height), "venice" (one picture, a few sizes) or "openrouter" (its own /images).
     #[serde(skip)]
     pub images_style: &'static str,
     /// Formats of coding agents it answers itself: "responses" (Codex), "messages" (Claude Code).
@@ -243,6 +243,20 @@ pub const PRESETS: &[Preset] = &[
         description: "Grok models: chat, vision, reasoning and pictures.",
         key_url: "https://console.x.ai",
         pricing_url: "https://docs.x.ai/docs/models",
+        ..BASE
+    },
+    Preset {
+        id: "venice",
+        name: "Venice AI",
+        base_url: "https://api.venice.ai/api/v1",
+        services: &["chat", "vision", "reasoning", "tts", "images", "stt", "embeddings"],
+        images_style: "venice",
+        agents: &["responses"],
+        // Of Kokoro, its usual voice; the other models have their own, and the Hub reads them from its list.
+        voices: &["af_sky"],
+        description: "Many models, with private ones that keep nothing of what you send. Each model says how private it is.",
+        key_url: "https://venice.ai/settings/api",
+        pricing_url: "https://docs.venice.ai/pricing",
         ..BASE
     },
     Preset {

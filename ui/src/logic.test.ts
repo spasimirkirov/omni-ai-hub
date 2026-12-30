@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { about, seconds, steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
 const offered = (id: string, extra: Partial<OfferedModel> = {}): OfferedModel =>
   ({ id, free: false, services: ['chat'], price: null, recommended: false, released: '', ...extra });
+
+test('times are read as people say them', () => {
+  assert.deepEqual([null, 850, 12_340, 59_990, 1_020_000, 3_900_000].map(seconds), ['–', '850 ms', '12.3 s', '1 min 0 s', '17 min 0 s', '1 h 5 min']);
+  assert.deepEqual([900, 38_000, 125_000, 5_400_000].map(about), ['a few seconds', 'about 40 s', 'about 2 min', 'about 1.5 h']);
+});
 
 test('a session is named by its start', () => assert.equal(moment(new Date(2026, 0, 2, 3, 4, 5)), '2026-01-02_03-04-05'));
 

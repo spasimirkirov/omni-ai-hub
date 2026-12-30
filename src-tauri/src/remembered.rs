@@ -27,7 +27,7 @@ fn names(ability: &str) -> &'static [(&'static str, Kind)] {
     match ability {
         "chat" | "vision" => &[("temperature", Number(0.0, 2.0)), ("top_p", Number(0.0, 1.0)), ("max_tokens", Number(1.0, 1e7)), ("reasoning_effort", Text(20)), ("context_length", Number(512.0, 2e6))],
         "images" => &[("size", Text(20)), ("quality", Text(20)), ("style", Text(40)), ("background", Text(20)), ("output_format", Text(10)), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0)), ("loras", Loras), ("improve", YesNo)],
-        "video" => &[("size", Text(20)), ("seconds", Number(1.0, 60.0)), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0)), ("loras", Loras), ("improve", YesNo)],
+        "video" => &[("size", Text(20)), ("seconds", Number(1.0, 60.0)), ("fps", Number(4.0, 60.0)), ("quick", YesNo), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0)), ("loras", Loras), ("improve", YesNo)],
         "tts" => &[("voice", Text(120)), ("voices", Voices), ("language", Language), ("speed", Number(0.25, 4.0)), ("response_format", Text(10)), ("instructions", Text(2000))],
         "stt" => &[("language", Language), ("prompt", Text(1000))],
         "embeddings" => &[("dimensions", Number(1.0, 65536.0))],

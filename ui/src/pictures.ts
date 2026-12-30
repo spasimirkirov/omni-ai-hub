@@ -33,7 +33,8 @@ export const PICTURE_TOOLS: Tool[] = [
     prompt: { type: 'string', description: 'What happens in the video' },
     model: { type: 'string', description: 'A ready model that makes videos, from picture_models. Leave it out for the usual one.' },
     shape: { type: 'string', enum: Object.keys(FILM_SHAPES) },
-    seconds: { type: 'number', description: 'From 1 to 10; 3 when left out. Longer takes much longer.' },
+    seconds: { type: 'number', description: 'Leave it out, unless the user said how long: from 1 to 10. Longer takes much longer.' },
+    quick: { type: 'boolean', description: 'true for a small clip of two seconds that is made fast: a wave, a smile, a sent kiss, or when the user wants it quickly' },
     start: { type: 'string', enum: ['none', 'newest'], description: 'The first picture of the video: none, or the newest one of the chat, sent by the user or made here' },
   }, ['prompt']),
 ];
@@ -137,9 +138,10 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   if (!known.local && !(await world.allow(film ? 'Make a video online?' : 'Make a picture online?', `With ${model}. It may cost ${film ? 'a few dollars' : 'money'}. “${wish.slice(0, 300)}”`))) return NO;
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
-    const seconds = Math.min(10, Math.max(1, Number(input.seconds) || 3));
+    const seconds = Number(input.seconds) ? { seconds: Math.min(10, Math.max(1, Number(input.seconds))) } : {};
+    const quick = input.quick === true;
     const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
-    const made = await world.film({ model, prompt: wish, ...(known.local && { size: shapes[text('shape')] ?? shapes.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
+    const made = await world.film({ model, prompt: wish, ...(known.local && { ...(quick ? { quick } : { ...((text('shape') || !sources.length) && { size: shapes[text('shape')] ?? shapes.wide }), ...seconds }), ...(sources.length && { image: sources.at(-1) }) }) });
     return { made, text: 'Done. The user sees the video now.' };
   }
   const made = await world.make(changes

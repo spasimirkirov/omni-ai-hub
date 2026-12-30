@@ -5,9 +5,11 @@ export type Service =
 
 /** Micro-dollars per million tokens. */
 export interface Price { in: number; out: number; cached?: number | null }
-export interface ModelEntry { id: string; services: Service[]; price?: Price; manual?: boolean }
+/** What the provider says it does with what is sent; '' = it says nothing. */
+export type Privacy = '' | 'tee' | 'private' | 'anonymized';
+export interface ModelEntry { id: string; services: Service[]; price?: Price; manual?: boolean; privacy?: Privacy }
 export interface OfferedModel {
-  id: string; free: boolean; services: Service[]; price: Price | null; recommended: boolean; released: string;
+  id: string; free: boolean; services: Service[]; price: Price | null; recommended: boolean; released: string; privacy?: Privacy;
 }
 export interface Provider {
   id: string; name: string; base_url: string; preset: string; models: ModelEntry[]; legacy_all_chat: boolean;
@@ -108,6 +110,7 @@ export interface Range { min: number; max: number; usual: number }
 /** What can be set for a picture or a video with one model; what is missing cannot. */
 export interface Takes {
   model: string; service: 'images' | 'video'; sizes: Record<string, Record<string, string>>; n: number; seed: boolean; steps?: Range; cfg?: Range; negative_prompt: boolean; seconds?: Range;
+  fps?: Range; /** The most pictures of one video. */ most_frames?: number; /** What the model was made for. */ best?: { size: string; seconds: number };
   loras?: string; makes_new: boolean; from_picture: boolean; pictures: number;
 }
 export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null; ended: boolean }
@@ -152,4 +155,6 @@ export interface Download {
   id: number; at: number; ended: number | null; name: string; key: string; kind: 'model' | 'voice' | 'hearing' | 'tool' | 'update'; from: string; folder: string;
   done: number; size: number; state: 'now' | 'done' | 'failed' | 'stopped'; problem: string; note: string; waiting: boolean; can_stop: boolean;
 }
-export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number; kind: '' | Service; model: string; waits: boolean }
+/** How far a picture or a video is. */
+export interface Progress { stage: 'loading' | 'making' | 'finishing'; percent: number; step: number; steps: number; part: number; parts: number; left_ms: number | null }
+export interface Doing { progress?: Progress | null; id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed' | 'stopped'; took_ms: number; kind: '' | Service; model: string; waits: boolean }

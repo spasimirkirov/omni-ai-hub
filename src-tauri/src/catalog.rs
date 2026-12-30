@@ -167,6 +167,26 @@ fn stated(provider: &Provider, entry: &Value) -> Option<Vec<&'static str>> {
             }
             Some(services)
         }
+        "venice" => {
+            let able = |what: &str| entry.pointer(&format!("/model_spec/capabilities/{what}")).and_then(Value::as_bool) == Some(true);
+            if entry.pointer("/model_spec/offline").and_then(Value::as_bool) == Some(true) {
+                return Some(vec![]);
+            }
+            match entry.get("type").and_then(Value::as_str)? {
+                "text" => {
+                    let mut services = vec!["chat"];
+                    services.extend(able("supportsVision").then_some("vision"));
+                    services.extend(able("supportsReasoning").then_some("reasoning"));
+                    Some(services)
+                }
+                "image" => Some(vec!["images"]),
+                "tts" => Some(vec!["tts"]),
+                "asr" => Some(vec!["stt"]),
+                "embedding" => Some(vec!["embeddings"]),
+                // Its videos, music and tools for pictures are asked for in ways of their own.
+                _ => Some(vec![]),
+            }
+        }
         "together" => match entry.get("type").and_then(Value::as_str)? {
             "image" => Some(vec!["images"]),
             "embedding" => Some(vec!["embeddings"]),
@@ -185,6 +205,24 @@ fn listed_price(entry: &Value) -> Option<Price> {
         (value >= 0.0).then(|| (value * 1e12).round() as u64)
     };
     Some(Price { input: read("prompt")?, output: read("completion")?, cached: read("input_cache_read") })
+}
+
+/// Venice: dollars for a million tokens.
+fn venice_price(entry: &Value) -> Option<Price> {
+    let read = |key: &str| entry.pointer(&format!("/model_spec/pricing/{key}/usd"))?.as_f64().filter(|v| *v >= 0.0).map(|v| (v * 1e6).round() as u64);
+    (entry["type"] == "text").then_some(())?;
+    Some(Price { input: read("input")?, output: read("output")?, cached: read("cache_input") })
+}
+
+/// How private a model is, where its provider says so. What only the Hub would have to encrypt is not promised.
+fn privacy(provider: &Provider, entry: &Value) -> String {
+    if provider.preset != "venice" {
+        return String::new();
+    }
+    if entry.pointer("/model_spec/capabilities/supportsTeeAttestation").and_then(Value::as_bool) == Some(true) {
+        return "tee".into();
+    }
+    entry.pointer("/model_spec/privacy").and_then(Value::as_str).filter(|p| ["private", "anonymized"].contains(p)).unwrap_or("").into()
 }
 
 /// One line of a provider's model list; None when no app could use the model.
@@ -210,14 +248,15 @@ pub fn describe(provider: &Provider, id: &str, entry: &Value) -> Option<OfferedM
     if !services.is_empty() {
         services = normalize_services(&services);
     }
-    let created = entry.get("created").and_then(Value::as_i64).filter(|t| from_openrouter && *t > 0);
+    let created = entry.get("created").and_then(Value::as_i64).filter(|t| (from_openrouter || provider.preset == "venice") && *t > 0);
     Some(OfferedModel {
         id: id.to_string(),
         free: false,
         services,
         // Only what a token costs: other kinds are priced in ways this number does not say.
-        price: if from_openrouter { listed_price(entry) } else { known.as_ref().and_then(Entry::price) },
+        price: if from_openrouter { listed_price(entry) } else if provider.preset == "venice" { venice_price(entry) } else { known.as_ref().and_then(Entry::price) },
         recommended: false,
+        privacy: privacy(provider, entry),
         released: known.map(|k| k.released.clone()).filter(|r| !r.is_empty()).or(created.map(|t| format!("{t:012}"))).unwrap_or_default(),
     })
 }
@@ -231,7 +270,7 @@ pub fn recommend(provider: &Provider, models: &mut [OfferedModel]) {
         return;
     }
     let dated = regex::Regex::new(r"-(\d{4}-\d{2}-\d{2}|\d{8}|\d{4})$").unwrap();
-    let odd = ["preview", "exp", "latest", "beta", "guard", "moderation", "realtime", "audio", "search", ":", "-pro", "auto"];
+    let odd = ["preview", "exp", "latest", "beta", "guard", "moderation", "realtime", "audio", "search", ":", "-pro", "auto", "e2ee", "uncensored", "abliterated", "lustify"];
     let plain = |m: &OfferedModel| !dated.is_match(&m.id) && !odd.iter().any(|w| m.id.contains(w));
     let mut order: Vec<usize> = (0..models.len()).collect();
     order.sort_by(|a, b| models[*b].released.cmp(&models[*a].released).then(models[*a].id.cmp(&models[*b].id)));
@@ -270,6 +309,17 @@ mod tests {
     }
     fn list(preset: &str, data: Value) -> Vec<OfferedModel> {
         parse_model_list(json!({ "data": data }).to_string().as_bytes(), &provider(preset)).unwrap()
+    }
+
+    #[test]
+    fn venice_says_what_a_model_does_costs_and_keeps() {
+        let text = |id: &str, tee: bool, privacy: &str| json!({"id": id, "type": "text", "created": 1794268800, "model_spec": {"privacy": privacy, "offline": false,
+            "pricing": {"input": {"usd": 5}, "cache_input": {"usd": 0.25}, "output": {"usd": 25}}, "capabilities": {"supportsVision": true, "supportsReasoning": false, "supportsTeeAttestation": tee}}});
+        let mut gone = text("gone", false, "private");
+        gone["model_spec"]["offline"] = json!(true);
+        let models = list("venice", json!([text("a", false, "anonymized"), text("b", true, "private"), gone, {"id": "k", "type": "tts", "model_spec": {"privacy": "private", "pricing": {"input": {"usd": 3.5}}}}, {"id": "v", "type": "video", "model_spec": {}}]));
+        let seen: Vec<_> = models.iter().map(|m| (m.id.as_str(), m.services.join(" "), m.privacy.as_str(), m.price.as_ref().map(|p| p.output))).collect();
+        assert_eq!(seen, [("a", "chat vision".to_string(), "anonymized", Some(25_000_000)), ("b", "chat vision".into(), "tee", Some(25_000_000)), ("k", "tts".into(), "private", None)]);
     }
 
     #[test]

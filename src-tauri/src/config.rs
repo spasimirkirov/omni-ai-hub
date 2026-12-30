@@ -51,6 +51,9 @@ pub struct ModelEntry {
     /// Added by hand: the provider does not list it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual: bool,
+    /// What the provider says about it: "tee" (in a sealed part of the server), "private" (nothing is kept) or "anonymized". "" = it says nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub privacy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -270,7 +273,8 @@ pub fn normalize_models(raw: &Value) -> Vec<ModelEntry> {
         if !id.is_empty() && !models.iter().any(|m| m.id == id) {
             let price = item.get("price").and_then(|p| serde_json::from_value(p.clone()).ok());
             let manual = item.get("manual").and_then(Value::as_bool).unwrap_or(false);
-            models.push(ModelEntry { id, services, price, manual });
+            let privacy = item.get("privacy").and_then(Value::as_str).filter(|p| ["tee", "private", "anonymized"].contains(p)).unwrap_or("").to_string();
+            models.push(ModelEntry { id, services, price, manual, privacy });
         }
     }
     models

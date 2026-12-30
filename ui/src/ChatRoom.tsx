@@ -1,5 +1,5 @@
-import { ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Plus, Sparkles, Square, Undo2, Volume2, VolumeX, WandSparkles, Wrench } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Play, Plus, Sparkles, Square, Undo2, Volume2, VolumeX, WandSparkles, Wrench } from 'lucide-react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { nameOf, toMessages, turn } from './agent.ts';
 import type { Answer, Item, Reply, Result, Summary, Used } from './agent.ts';
@@ -14,7 +14,9 @@ import { choices, count, inUse, moment, money, seconds } from './logic.ts';
 import SettingsBar, { asked, modelsFor, remember } from './SettingsBar.tsx';
 import type { Making } from './SettingsBar.tsx';
 import { improve, makeFilm, makePictures, newJob } from './making.ts';
-import { Step, useDoings } from './Doings.tsx';
+import { ping } from './ping.ts';
+import { Enlarge, Viewer } from './Viewer.tsx';
+import { ProgressBar, Step, useDoings } from './Doings.tsx';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
@@ -46,8 +48,9 @@ const light = (item: Item): Item => (item.role === 'assistant' && item.calls?.so
 /** The steps of the Hub for this answer: its own, and the calls of this window. */
 const stepsOf = (all: Doing[], after: number) => all.filter((d) => d.id > after && (d.app === '' || d.app === 'playground'));
 
-/** A picture or a video kept as a file; it may have been deleted since. */
+/** A picture or a video kept as a file, small until it is pressed; it may have been deleted since. */
 function Made({ path }: { path: string }) {
+  const enlarge = useContext(Enlarge);
   const [state, setState] = useState({ src: '', gone: false });
   useEffect(() => {
     let current = true;
@@ -56,8 +59,16 @@ function Made({ path }: { path: string }) {
   }, [path]);
   useDeleted((which) => { if (which === path) setState({ src: '', gone: true }); });
   if (state.gone) return <p className="text-[13px] text-muted">This file is not there any more: {path}</p>;
-  if (state.src && isFilm(path)) return <video controls data-work={path} src={state.src} title={path} className="my-2 max-h-[52vh] rounded-lg" />;
-  return state.src ? <img data-work={path} src={state.src} alt="Made in this chat" title={path} className="my-2 max-h-[52vh] rounded-lg" /> : null;
+  if (!state.src) return null;
+  const film = isFilm(path);
+  const look = 'max-h-52 max-w-72 rounded-lg';
+  return (
+    <button type="button" data-work={path} title="Press to enlarge" aria-label={film ? 'Enlarge the video' : 'Enlarge the picture'} onClick={() => enlarge(path)} className="group relative my-2 mr-2 inline-block cursor-zoom-in overflow-hidden rounded-lg align-top">
+      {film ? <><video src={state.src} muted loop preload="metadata" className={look} onMouseEnter={(e) => void e.currentTarget.play().catch(() => {})} onMouseLeave={(e) => e.currentTarget.pause()} />
+        <span className="absolute inset-0 m-auto grid size-11 place-items-center rounded-full bg-black/55 text-white transition group-hover:opacity-0" aria-hidden><Play size={20} fill="currentColor" /></span></>
+        : <img src={state.src} alt="Made in this chat" className={look} />}
+    </button>
+  );
 }
 
 function UsedTool({ call, note }: { call: Used; note: string }) {
@@ -74,10 +85,11 @@ function UsedTool({ call, note }: { call: Used; note: string }) {
 }
 
 function Line({ item, writing, note }: { item: Item; writing: boolean; note: string }) {
+  const enlarge = useContext(Enlarge);
   if (item.role === 'user') {
     return (
       <div className="ml-auto max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5">
-        {(item.images ?? item.unseen)?.map((src, i) => <img key={i} src={src} alt="Attached" className="mb-1 max-h-40 rounded" />)}
+        {(item.images ?? item.unseen)?.map((src, i) => <button key={i} type="button" aria-label="Enlarge the picture" title="Press to enlarge" onClick={() => enlarge(src)} className="mr-1 mb-1 cursor-zoom-in"><img src={src} alt="Attached" className="max-h-40 rounded" /></button>)}
         <p className="break-words whitespace-pre-wrap select-text">{item.text}</p>
       </div>
     );
@@ -127,15 +139,34 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const [asking, setAsking] = useState<Asking | null>(null);
   const [before, setBefore] = useState(0);
   const steps = stepsOf(useDoings(400, busy), before);
+  const progress = steps.findLast((d) => d.state === 'now' && d.progress)?.progress;
+  const [big, setBig] = useState('');
+  const seen = useRef(visible);
+  seen.current = visible;
   const work = useRef(newJob());
   const [servers, setServers] = useState<ToolServer[]>([]);
   useEffect(() => { const look = () => void api.toolsView().then((v) => setServers(v.servers.filter((s) => s.on)), () => {}); look(); window.addEventListener('focus', look); return () => window.removeEventListener('focus', look); }, [visible]);
   const file = useRef<HTMLInputElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const inside = useRef<HTMLDivElement>(null);
+  /** The end is on the screen: it goes along with what is written. Whoever has gone up stays there. */
+  const follows = useRef(true);
+  const [up, setUp] = useState({ is: false, news: false });
+  const down = useCallback(() => { follows.current = true; setUp({ is: false, news: false }); const s = scroller.current; if (s) s.scrollTop = s.scrollHeight; }, []);
   const refresh = useCallback(() => api.chats().then(setList, (e) => setError(api.errorText(e))), []);
   useEffect(() => { void refresh(); }, [refresh]);
   const last = chat.items.at(-1);
-  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [chat.items.length, last?.text, asking, note]);
+  // Also when a picture that was just read makes it longer.
+  useEffect(() => {
+    const [s, i] = [scroller.current, inside.current];
+    if (!s || !i) return;
+    const watch = new ResizeObserver(() => { if (follows.current) s.scrollTop = s.scrollHeight; });
+    watch.observe(i);
+    watch.observe(s);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => { if (!follows.current) setUp((u) => (u.news ? u : { ...u, news: true })); }, [chat.items.length, last?.text, asking]);
+  useEffect(() => { down(); setBig(''); }, [chat.id, down]);
 
   const first = inUse(all.uses, 'chat')[0];
   const options = choices(all.providers, all.aliases, 'chat').sort((a, b) => Number(b.id === first) - Number(a.id === first));
@@ -254,6 +285,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     setRough(null);
     setError('');
     setBusy(true);
+    down();
     talk.begin();
     const from = await api.doings().then((all) => all.at(-1)?.id ?? 0, () => 0);
     setBefore(from);
@@ -345,6 +377,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     setBusy(false);
     setNote('');
     setAsking(null);
+    if (!work.current.stopped && (!seen.current || !document.hasFocus())) ping(!(now.items.at(-1) as Answer | undefined)?.error);
     await keep(now);
     void look();
   };
@@ -380,26 +413,34 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const ideas = ['Explain something to me in simple words', ...(chat.pictures && preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
+    <Enlarge value={setBig}>
     <div className="grid h-full grid-cols-[168px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[216px_minmax(0,1fr)_auto]">
       <SessionList label="Chats" add="New chat" one="chat" foot="Your chats are kept on this computer." list={list} here={chat.id} busy={busy} onNew={begin} onOpen={(id) => void open(id)}
         gone="The chat is deleted from this computer. The pictures made in it stay in their folder."
         onRename={(id, name) => { if (id === chat.id) setChat({ ...chat, name }); void api.readChat<Chat>(id).then((c) => keep({ ...c, name }), (e) => setError(api.errorText(e))); }}
         onDelete={async (id) => { await api.deleteChat(id); if (id === chat.id) setChat(fresh()); await refresh(); }} />
-      <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-col">
+        {big && <Viewer key={big} path={big} onClose={() => setBig('')} />}
         <div className="flex items-center gap-2 px-5 py-2.5">
-          <div className="w-72"><ModelSelect label="Model" value={model} onChange={(id) => { setChat({ ...chat, model: id }); void api.loadModel('chat', id); }} options={options} /></div>
+          <div className="w-72 min-w-36"><ModelSelect label="Model" value={model} onChange={(id) => { setChat({ ...chat, model: id }); void api.loadModel('chat', id); }} options={options} /></div>
           <span className="flex-1" />
           {full !== null && (
-            <span className="mr-2 flex items-center gap-2 text-[13px] text-muted" title={`About ${count(size.used)} of the ${count(size.limit)} tokens this model can read. When it gets full, the older part is summed up by itself. To do it now, write /compact.`}>
-              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-raised"><span className="block h-full bg-accent" style={{ width: `${full}%` }} /></span>{full}% full
+            <span className="mr-1 flex shrink-0 items-center gap-2 whitespace-nowrap text-[13px] text-muted" title={`About ${count(size.used)} of the ${count(size.limit)} tokens this model can read. When it gets full, the older part is summed up by itself. To do it now, write /compact.`}>
+              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-raised max-[1299px]:hidden"><span className="block h-full bg-accent" style={{ width: `${full}%` }} /></span>{full}% full
             </span>
           )}
           <Button look="quiet" className="!text-muted hover:!text-ink" disabled={busy} onClick={() => setTwo(true)}><Columns2 size={16} aria-hidden />Compare two</Button>
-          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the pictures of your chats" onClick={() => void api.openMade('images', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden />Images</Button>
-          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the videos of your chats" onClick={() => void api.openMade('videos', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden />Videos</Button>
+          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the pictures of your chats" onClick={() => void api.openMade('images', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden /><span className="max-[1299px]:sr-only">Images</span></Button>
+          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the videos of your chats" onClick={() => void api.openMade('videos', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden /><span className="max-[1299px]:sr-only">Videos</span></Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-5" aria-live="polite">
-          <div className="mx-auto flex min-h-full max-w-[860px] flex-col gap-5 py-4">
+        <div className="relative min-h-0 flex-1">
+        <div ref={scroller} className="h-full overflow-auto px-5 [overflow-anchor:none]" aria-live="polite" onScroll={(e) => {
+          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+          const at = scrollHeight - scrollTop - clientHeight < 48;
+          follows.current = at;
+          setUp((u) => (at ? (u.is || u.news ? { is: false, news: false } : u) : u.is ? u : { ...u, is: true }));
+        }}>
+          <div ref={inside} className="mx-auto flex min-h-full max-w-[860px] flex-col gap-5 py-4">
             {!chat.items.length && (
               <div className="m-auto flex flex-col items-center gap-2 text-center">
                 <span className="grid size-14 place-items-center rounded-2xl bg-accent-soft text-accent"><MessageSquare size={26} aria-hidden /></span>
@@ -411,14 +452,17 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
             {busy && steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-8).map((s) => <Step key={s.id} step={s} />)}</ul>}
+            {busy && progress && <ProgressBar now={progress} className="max-w-md" />}
             {asking && (
               <div role="alertdialog" aria-label={asking.title} className="rounded-2xl border border-accent bg-panel p-4">
                 <b>{asking.title}</b><p className="mt-1 mb-3 max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted select-text">{asking.text}</p>
                 <div className="flex gap-2"><Button look="main" onClick={() => asking.answer('once')}>{asking.always ? 'Allow once' : 'Yes'}</Button>{asking.always && <Button onClick={() => asking.answer('always')}>Always allow this one</Button>}<Button onClick={() => asking.answer('no')}>No</Button></div>
               </div>
             )}
-            <div ref={end} />
           </div>
+        </div>
+        {up.is && <button type="button" onClick={down} className={cx('absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] shadow-lg transition', up.news || asking ? 'border-accent bg-accent text-on-accent' : 'border-line bg-panel text-muted hover:text-ink')}>
+          <ArrowDown size={15} aria-hidden />{asking ? 'It asks you something' : up.news ? 'Something new below' : 'To the end'}</button>}
         </div>
         <div className="px-5 pb-5">
           <div className="mx-auto max-w-[860px]">
@@ -469,9 +513,10 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
           </div>
         </div>
       </div>
-      {chat.pictures && makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && (images.length > 0 || !!aimed)} like="As you ask for it"
+      {chat.pictures && makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && (images.length > 0 || !!aimed)} like="" free
         top={makes.length > 1 && <Tabs label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }} />}
     </div>
+    </Enlarge>
   );
 }

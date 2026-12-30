@@ -27,6 +27,10 @@ pub struct Wish {
     pub pictures: Vec<String>,
     /// A video of so many pictures; 0 = one picture.
     pub frames: u32,
+    /// Pictures a second of a video; None = as the model was taught.
+    pub fps: Option<u32>,
+    /// Nobody asked for this size: it may be made smaller for a small model.
+    pub loose: bool,
     /// LoRAs a program named; None = those the user has turned on.
     pub loras: Option<Vec<crate::comfy_loras::Asked>>,
 }
@@ -35,6 +39,46 @@ pub struct Wish {
 pub const FPS: u32 = 24;
 /// And as the big one was taught.
 const BIG_FPS: u32 = 16;
+/// The most pictures Wan 2.1 and the big 2.2 make at once: five seconds. Longer ones turn back to the beginning.
+pub const MOST: u32 = 81;
+
+/// What a video model does best, from the cards of the models. More is possible, takes much longer and often looks worse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MadeFor {
+    /// Its best size, lying.
+    pub size: (u32, u32),
+    pub seconds: f64,
+    pub fps: u32,
+    /// The usual size is 832x480.
+    pub small: bool,
+    /// It cannot make more pictures than this.
+    pub most: Option<u32>,
+}
+
+/// `inside`: the workflow, for one of the user. None: a model the Hub does not know.
+pub fn made_for(id: &str, inside: &str) -> Option<MadeFor> {
+    let name = format!("{id} {inside}").to_lowercase().replace(['-', '.', ' ', '\\', '/'], "_");
+    let wan = |size, small| Some(MadeFor { size, seconds: 5.0, fps: BIG_FPS, small, most: Some(MOST) });
+    match () {
+        _ if name.contains("wan2_2_ti2v_5b") => Some(MadeFor { size: (1280, 704), seconds: 5.0, fps: FPS, small: false, most: None }),
+        _ if name.contains("wan2_2_") && name.contains("14b") => wan((1280, 720), true),
+        _ if name.contains("wan2_1_") && (name.contains("1_3b") || name.contains("480p")) => wan((832, 480), true),
+        _ if name.contains("wan2_1_") && name.contains("14b") => wan((1280, 720), true),
+        _ => None,
+    }
+}
+
+/// A size with the shape of this one and about so many points, in steps of 32.
+pub fn like_size((width, height): (u32, u32), points: u32) -> (u32, u32) {
+    let ratio = (f64::from(width) / f64::from(height)).clamp(0.4, 2.5);
+    let side = |n: f64| ((n / 32.0).round() as u32 * 32).clamp(256, 1280);
+    (side((f64::from(points) * ratio).sqrt()), side((f64::from(points) / ratio).sqrt()))
+}
+
+/// As many as `seconds` need at this speed: always 4n + 1.
+fn frames_at(wish: &Wish, fps: u32) -> u32 {
+    (f64::from(wish.frames.max(1) - 1) / f64::from(FPS) * f64::from(fps) / 4.0).round().max(1.0) as u32 * 4 + 1
+}
 /// What a video should not look like, when nothing is said.
 pub const NOT_IN_FILMS: &str = "blurry, low quality, still picture, distorted, deformed, extra limbs, watermark, subtitles, jpeg artifacts";
 
@@ -210,7 +254,8 @@ fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
         let (fast, fast_low) = quick.unzip();
         let high = load(&mut g, file, fast.as_ref(), 5.0);
         let low = load(&mut g, &details, fast_low.as_ref(), 5.0);
-        start["length"] = json!((wish.frames * BIG_FPS / FPS / 4 * 4 + 1).min(81));
+        let fps = wish.fps.unwrap_or(BIG_FPS);
+        start["length"] = json!(frames_at(wish, fps).min(MOST));
         (start["positive"], start["negative"]) = (json!([yes, 0]), json!([no, 0]));
         let start = g.add("WanImageToVideo", start);
         let half = steps / 2;
@@ -218,13 +263,15 @@ fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
             "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": 0, "end_at_step": half, "return_with_leftover_noise": "enable"}));
         let done = g.add("KSamplerAdvanced", json!({"model": [low, 0], "positive": [start, 0], "negative": [start, 1], "latent_image": [moved, 0], "add_noise": "disable", "noise_seed": 0,
             "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": half, "end_at_step": steps, "return_with_leftover_noise": "disable"}));
-        (done, BIG_FPS)
+        (done, fps)
     } else {
+        let fps = wish.fps.unwrap_or(FPS);
+        start["length"] = json!(frames_at(wish, fps));
         let model = load(&mut g, file, None, 8.0);
         let latent = g.add("Wan22ImageToVideoLatent", start);
         let sampled = g.add("KSampler", json!({"model": [model, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [latent, 0], "seed": wish.seed,
             "steps": steps_of(wish, 20), "cfg": wish.cfg.unwrap_or(5.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
-        (sampled, FPS)
+        (sampled, fps)
     };
     let decoded = g.add("VAEDecode", json!({"samples": [sampled, 0], "vae": [vae, 0]}));
     let film = g.add("CreateVideo", json!({"images": [decoded, 0], "fps": fps}));
@@ -490,8 +537,23 @@ fn frames_in(nodes: &Map<String, Value>, wish: &Wish) -> (Option<String>, u32) {
         Some(link) => number_at(nodes, link).map_or((None, None), |(id, n)| (Some(id), Some(n))),
         None => (None, None),
     };
-    let fps = fps.filter(|f| (1.0..=120.0).contains(f) && wish.frames > 0);
-    (from, fps.map_or(wish.frames, |fps| (f64::from(wish.frames - 1) / f64::from(FPS) * fps / 8.0).round().max(1.0) as u32 * 8 + 1))
+    let fps = wish.fps.map(f64::from).or(fps).filter(|f| (1.0..=120.0).contains(f) && wish.frames > 0);
+    let frames = fps.map_or(wish.frames, |fps| (f64::from(wish.frames - 1) / f64::from(FPS) * fps / 8.0).round().max(1.0) as u32 * 8 + 1);
+    let all = nodes.values().filter_map(|n| n["inputs"].as_object()).flat_map(Map::values).filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+    (from, frames.min(made_for("", &all).and_then(|m| m.most).unwrap_or(u32::MAX)))
+}
+
+/// Pictures a second, everywhere the workflow says them: beside the video, or in the number it reads.
+fn set_fps(nodes: &mut Map<String, Value>, fps: u32) {
+    let from: Vec<String> = nodes.values().map(|n| &n["inputs"]["fps"]).filter(|v| v.is_array()).filter_map(|link| number_at(nodes, link)).map(|(id, _)| id).collect();
+    for (id, node) in nodes.iter_mut() {
+        if node["inputs"]["fps"].is_number() {
+            node["inputs"]["fps"] = json!(fps);
+        }
+        if from.contains(id) {
+            node["inputs"]["value"] = json!(fps);
+        }
+    }
 }
 
 /// Everybody who reads this gets the number instead.
@@ -588,11 +650,14 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
             into.extend(reader);
         }
     }
+    let frames = if marked { wish.frames } else { frames_in(&nodes, wish).1 };
     if !marked {
         set_size(&mut nodes, wish);
+        if let Some(fps) = wish.fps.filter(|_| wish.frames > 0) {
+            set_fps(&mut nodes, fps);
+        }
     }
     let mut placed = marked;
-    let frames = if marked { wish.frames } else { frames_in(&nodes, wish).1 };
     // In the order they were put in the workflow: a first picture comes before a last one.
     let mut places: Vec<(Vec<u64>, String)> = nodes.iter().filter(|(_, n)| n["class_type"] == "LoadImage").map(|(id, _)| (id.split(':').map(|n| n.parse().unwrap_or(u64::MAX)).collect(), id.clone())).collect();
     places.sort();

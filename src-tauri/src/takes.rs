@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::comfy_recipes::Wish;
+use crate::comfy_recipes::{made_for, MadeFor, Wish};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Range {
@@ -33,6 +33,15 @@ pub struct Takes {
     pub negative_prompt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds: Option<Range>,
+    /// Pictures a second of a video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<Range>,
+    /// The most pictures of one video, where there is such a limit: more a second means fewer seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_frames: Option<u32>,
+    /// What the model was made for. More takes much longer and often looks worse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best: Option<Best>,
     /// The kind of LoRAs that fit, as `for` in the list of LoRAs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loras: Option<String>,
@@ -43,7 +52,13 @@ pub struct Takes {
     pub from_picture: bool,
 }
 
-const SHAPES: [(&str, u32, u32); 5] = [("square", 1024, 1024), ("wide", 1216, 832), ("tall", 832, 1216), ("very_wide", 1344, 768), ("very_tall", 768, 1344)];
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Best {
+    pub size: String,
+    pub seconds: f64,
+}
+
+const SHAPES: [(&str, u32, u32); 6] = [("square", 1024, 1024), ("portrait", 896, 1152), ("wide", 1216, 832), ("tall", 832, 1216), ("very_wide", 1344, 768), ("very_tall", 768, 1344)];
 
 fn sizes(all: &[(&str, f64)]) -> Map<String, Value> {
     let side = |n: u32, by: f64| (f64::from(n) * by / 16.0).round() as u32 * 16;
@@ -59,10 +74,15 @@ fn picture_sizes(base: &str) -> Map<String, Value> {
     }
 }
 
-fn film_sizes(big: bool) -> Map<String, Value> {
+fn film_sizes(best: Option<&MadeFor>) -> Map<String, Value> {
     let small = json!({"wide": "832x480", "tall": "480x832", "square": "640x640"});
     let full = json!({"wide": "1280x704", "tall": "704x1280", "square": "960x960"});
-    let named = if big { [("normal", small), ("large", full)] } else { [("small", small), ("normal", full)] };
+    let named = match best {
+        // One for small videos only.
+        Some(b) if b.small && b.size.0 < 1000 => vec![("normal", small)],
+        Some(b) if b.small => vec![("normal", small), ("large", full)],
+        _ => vec![("small", small), ("normal", full)],
+    };
     named.into_iter().map(|(name, list)| (name.to_string(), list)).collect()
 }
 
@@ -119,13 +139,18 @@ pub fn of_workflow(model: &str, film: bool, make: impl Fn(&Wish) -> Result<Value
     let base = crate::comfy_loras::base_of(model);
     let takes_size = ["width", "value"].iter().any(|k| named(&graph, k).iter().any(|v| **v == json!(1040)));
     let takes_length = film && make(&Wish { frames: 97, ..wish(!makes_new || given_too) }).is_ok_and(|longer| make(&wish(!makes_new || given_too)).is_ok_and(|g| g != longer));
-    // The big Wan: small pictures, and five seconds at most.
-    let big = crate::comfy_recipes::starts_from_a_picture(model) || own && said.contains("wan2.2_") && said.contains("14B");
+    let best = made_for(model, if own { &said } else { "" }).filter(|_| film);
+    let usual_fps = named(&graph, "fps").iter().find_map(|v| v.as_f64()).or(best.map(|b| f64::from(b.fps)));
+    // What the workflow does with another speed: the number is in the video, or where the video reads it.
+    let faster = || make(&Wish { fps: Some(37), ..wish(!makes_new || given_too) }).is_ok_and(|g| ["fps", "value"].iter().any(|k| named(&g, k).iter().any(|v| v.as_f64() == Some(37.0))));
     Some(Takes {
         model: String::new(), service: if film { "video" } else { "images" },
-        sizes: match (takes_size, film) { (false, _) => Map::new(), (_, true) => film_sizes(big), _ => picture_sizes(if own { "" } else { base }) },
+        sizes: match (takes_size, film) { (false, _) => Map::new(), (_, true) => film_sizes(best.as_ref()), _ => picture_sizes(if own { "" } else { base }) },
         n: if film { 1 } else { 10 }, seed: said.contains(&SEED.to_string()), steps, cfg, negative_prompt,
-        seconds: (film && (!own || takes_length)).then(|| Range { min: 1.0, max: if big { 5.0 } else { 10.0 }, usual: 3.0 }),
+        seconds: (film && (!own || takes_length)).then(|| Range { min: 1.0, max: if best.is_some_and(|b| b.most.is_some()) { 5.0 } else { 10.0 }, usual: 3.0 }),
+        fps: usual_fps.filter(|_| film && faster()).map(|usual| Range { min: 8.0, max: 30.0, usual }),
+        most_frames: best.and_then(|b| b.most),
+        best: best.map(|b| Best { size: format!("{}x{}", b.size.0, b.size.1), seconds: b.seconds }),
         loras: (!own).then(|| base.to_string()), makes_new, from_picture, pictures,
     })
 }
@@ -175,6 +200,16 @@ mod tests {
         let big = of("wan2.2_i2v_high_noise_14B_fp8_scaled", true);
         assert_eq!((big.seconds.unwrap().max, &big.sizes["normal"]["wide"], big.makes_new, big.loras.as_deref()), (5.0, &json!("832x480"), true, Some("wan-14b")));
         assert_eq!(big.steps.unwrap().usual, 20.0);
+        assert_eq!((big.fps.unwrap().usual, big.most_frames, big.best.unwrap()), (16.0, Some(81), Best { size: "1280x720".into(), seconds: 5.0 }));
+        assert_eq!((small.fps.unwrap().usual, small.most_frames, small.best.unwrap().size.as_str()), (24.0, None, "1280x704"));
+        // A workflow of the user with the smallest Wan: only what it was made for is offered.
+        let flow = json!({"1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.1_t2v_1.3B_fp16.safetensors"}}, "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "x"}},
+            "3": {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": 832, "height": 480, "length": 33, "batch_size": 1}}, "4": {"class_type": "KSampler", "inputs": {"seed": 1, "steps": 30, "cfg": 6.0, "positive": ["2", 0], "latent_image": ["3", 0]}},
+            "5": {"class_type": "CreateVideo", "inputs": {"fps": 16, "images": ["4", 0]}}});
+        let own = of_workflow("workflow/mine", true, |wish| fill_in(&flow, wish)).unwrap();
+        assert_eq!((own.sizes.len(), own.seconds.unwrap().max, own.best.unwrap().size.as_str(), own.fps.unwrap().usual), (1, 5.0, "832x480", 16.0));
+        let long = fill_in(&flow, &Wish { prompt: "a fox".into(), width: 832, height: 480, frames: 241, fps: Some(24), ..Default::default() }).unwrap();
+        assert_eq!((&long["3"]["inputs"]["length"], &long["5"]["inputs"]["fps"]), (&json!(81), &json!(24)));
     }
 
     #[test]

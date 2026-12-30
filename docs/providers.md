@@ -19,6 +19,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | Cerebras | `https://api.cerebras.ai/v1` | chat, vision (pictures as data, not web links), reasoning | |
 | Mistral | `https://api.mistral.ai/v1` | chat, vision, reasoning, embeddings | |
 | xAI | `https://api.x.ai/v1` | chat, vision, reasoning, pictures | Codex |
+| Venice AI | `https://api.venice.ai/api/v1` | chat, vision, reasoning, voice, hearing, pictures, embeddings. [How private each model is](#how-private-a-model-is) | Codex |
 | Cohere | `https://api.cohere.ai/compatibility/v1` | chat, vision, reasoning, embeddings, reranking | |
 | DeepInfra | `https://api.deepinfra.com/v1/openai` | chat, vision, reasoning, voice, pictures, embeddings | |
 | Together AI | `https://api.together.ai/v1` | chat, vision, reasoning, voice, pictures, embeddings | |
@@ -49,6 +50,19 @@ Hub: it is downloaded with Python when you add these voices, and runs as a progr
 **TikTok voices** are not TikTok's own service. The text goes to a public server that somebody runs for free (the
 open TikTok-TTS project), and it can stop at any time. Do not send anything private. The list of voices comes from
 [TikTok-Voice-TTS](https://github.com/mark-rez/TikTok-Voice-TTS) (MIT).
+
+## How private a model is
+
+Venice AI says for each of its models what happens to what you send. The Hub shows it beside the model, and programs get it as `privacy` in `GET /v1/models`:
+
+| Shown | `privacy` | What Venice says |
+|---|---|---|
+| private, sealed | `tee` | it runs in a sealed part of the server (TEE), which its owner cannot look into |
+| private | `private` | nothing of what you send is kept |
+| anonymized | `anonymized` | the maker of the model does not learn who you are, but gets the words and may keep them |
+
+This is their word: the Hub cannot check it. Their models with end-to-end encryption (`e2ee-…`) work here as sealed ones, because the Hub does not encrypt the messages itself. Venice's own instructions to the model are
+turned off, so it gets only yours. Its videos and its changing of pictures are not supported yet. Only a model on your own computer sends nothing to anybody (`local`).
 
 ## Connect with OpenRouter
 
@@ -113,6 +127,7 @@ a model does, and **Add by hand** adds one the provider does not list, with its 
 - DeepSeek: [API docs](https://api-docs.deepseek.com/) (chat; tick Vision for a model that sees pictures).
 - Groq: [text to speech](https://console.groq.com/docs/text-to-speech) (`/openai/v1/audio/speech`, Orpheus models; voice list is only the docs' examples).
 - Google Gemini: [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) (chat, `images/generations` with `b64_json`, models; no speech).
+- Venice AI: [API](https://docs.venice.ai/), its public model list, [privacy](https://docs.venice.ai/overview/privacy). Checked 2026-12-30. Not tried with a real key.
 - OpenRouter: [image generation](https://openrouter.ai/docs/features/multimodal/image-generation) (its own `/api/v1/images`, not the OpenAI path: pictures not enabled).
 - OpenRouter sign-in: [OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth). Tried with a real account on 2026-12-29.
 - Cerebras: [quickstart](https://inference-docs.cerebras.ai/quickstart), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), its public model list. Not tried with a real key.

@@ -28,10 +28,36 @@ pub struct Doing {
     pub model: String,
     /// Another one is before it.
     pub waits: bool,
+    /// How far a picture or a video is, where the engine says it.
+    pub progress: Option<Progress>,
     #[serde(skip)]
     began: Option<Instant>,
     #[serde(skip)]
     stop: watch::Sender<bool>,
+}
+
+/// How far something is. A model may work in parts, one after another.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Progress {
+    /// "loading" the model, "making" it, "finishing": the pictures are taken out and put together
+    pub stage: &'static str,
+    /// Of the whole work, 0 to 100
+    pub percent: u32,
+    pub step: u32,
+    pub steps: u32,
+    pub part: u32,
+    pub parts: u32,
+    /// About so long until it is made; None while nobody can say.
+    pub left_ms: Option<u64>,
+    #[serde(skip)]
+    pub said: Instant,
+}
+
+impl Progress {
+    /// As it is now: the time goes on between two steps.
+    pub fn now(&self) -> Progress {
+        Progress { left_ms: self.left_ms.map(|l| l.saturating_sub(self.said.elapsed().as_millis() as u64)), ..self.clone() }
+    }
 }
 
 #[derive(Default)]
@@ -71,7 +97,19 @@ pub fn waits(yes: bool) {
     }
 }
 
+/// How far the work here is.
+pub fn progress(now: Progress) {
+    if let Some(here) = here() {
+        here.doings.change(here.id, |d| d.progress = Some(now));
+    }
+}
+
 impl Here {
+    /// How far this work is, as far as it is known.
+    pub fn progress(&self) -> Option<Progress> {
+        self.doings.0.lock().unwrap().list.iter().find(|d| d.id == self.id && d.state == "now").and_then(|d| d.progress.as_ref()).map(Progress::now)
+    }
+
     /// Ready once a person has pressed Stop; otherwise never.
     pub async fn stopped(mut self) {
         if self.stop.wait_for(|s| *s).await.is_err() {
@@ -112,7 +150,7 @@ impl Doings {
         kept.last += 1;
         let (stop, asked) = watch::channel(false);
         let id = kept.last;
-        kept.list.push_back(Doing { id, at, text, app: app.into(), state: "now", took_ms: 0, kind: kind.into(), model: model.into(), waits: false, began: Some(Instant::now()), stop });
+        kept.list.push_back(Doing { id, at, text, app: app.into(), state: "now", took_ms: 0, kind: kind.into(), model: model.into(), waits: false, progress: None, began: Some(Instant::now()), stop });
         // What still goes on is never forgotten, however long it takes.
         if kept.list.len() > KEPT {
             if let Some(old) = kept.list.iter().position(|d| d.state != "now") {
@@ -138,7 +176,7 @@ impl Doings {
     fn end(&self, id: u64, state: &'static str) {
         self.change(id, |doing| {
             (doing.state, doing.took_ms) = (state, doing.began.map_or(0, |b| b.elapsed().as_millis() as u64));
-            doing.waits = false;
+            (doing.waits, doing.progress) = (false, None);
         });
     }
 
@@ -147,6 +185,7 @@ impl Doings {
         let mut list: Vec<Doing> = self.0.lock().unwrap().list.iter().cloned().collect();
         for doing in list.iter_mut().filter(|d| d.state == "now") {
             doing.took_ms = doing.began.map_or(0, |b| b.elapsed().as_millis() as u64);
+            doing.progress = doing.progress.as_ref().map(Progress::now);
         }
         list
     }

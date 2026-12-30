@@ -288,7 +288,9 @@ pub async fn takes(state: &AppState, provider: &Provider, model: &str) -> Result
         let comfy = state.comfy.get().ok_or("ComfyUI is used only while Omni AI Hub is open.")?;
         comfy.takes(provider, model, film).await.ok_or_else(|| format!("{} cannot tell about \"{model}\" now.", provider.name))?
     } else {
-        crate::takes::online(model, film)
+        let takes = crate::takes::online(model, film);
+        // It makes one at a time, and changes pictures in a way of its own.
+        if provider.preset == "venice" { crate::takes::Takes { n: 1, from_picture: false, ..takes } } else { takes }
     };
     Ok(crate::takes::Takes { model: format!("{}/{model}", provider.id), ..takes })
 }
@@ -781,7 +783,7 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
 /// What this program has asked for and is not ready yet. The work of others is nobody's business.
 async fn tasks(State(state): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
     let list: Vec<Value> = state.doings.list().iter().filter(|d| d.state == "now" && !d.kind.is_empty() && d.app == caller.id)
-        .map(|d| json!({"id": d.id, "kind": d.kind, "model": d.model, "state": if d.waits { "waiting" } else { "running" }, "started_at": d.at / 1000, "seconds": d.took_ms / 1000})).collect();
+        .map(|d| json!({"id": d.id, "kind": d.kind, "model": d.model, "state": if d.waits { "waiting" } else { "running" }, "started_at": d.at / 1000, "seconds": d.took_ms / 1000, "progress": d.progress})).collect();
     Json(json!({"object": "list", "data": list})).into_response()
 }
 

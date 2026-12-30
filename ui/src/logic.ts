@@ -34,11 +34,11 @@ export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, 
   const lines = new Map<string, ModelLine>();
   for (const m of offered ?? []) {
     const services = m.services.length ? m.services : allowed.slice(0, 1);
-    lines.set(m.id, { id: m.id, services, on: false, free: m.free, listed: true, catalogPrice: m.price });
+    lines.set(m.id, { id: m.id, services, on: false, free: m.free, listed: true, catalogPrice: m.price, ...(m.privacy && { privacy: m.privacy }) });
   }
   for (const m of saved) {
     const known = lines.get(m.id);
-    lines.set(m.id, { ...m, on: true, free: known?.free ?? false, listed: !!known, catalogPrice: known?.catalogPrice ?? null });
+    lines.set(m.id, { ...(known?.privacy && { privacy: known.privacy }), ...m, on: true, free: known?.free ?? false, listed: !!known, catalogPrice: known?.catalogPrice ?? null });
   }
   return [...lines.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -193,7 +193,16 @@ export function count(n: number | null | undefined): string {
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 }
 
-export const seconds = (ms: number | null): string => (ms === null ? '–' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+/** "850 ms", "12.3 s", "17 min 5 s", "1 h 4 min" */
+export function seconds(ms: number | null): string {
+  if (ms === null) return '–';
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const all = Math.round(ms / 1000);
+  return all < 3600 ? `${Math.floor(all / 60)} min ${all % 60} s` : `${Math.floor(all / 3600)} h ${Math.floor((all % 3600) / 60)} min`;
+}
+/** A guess is said without false precision: "about 40 s", "about 3 min". */
+export const about = (ms: number): string => (ms < 5000 ? 'a few seconds' : ms < 55_000 ? `about ${Math.ceil(ms / 5000) * 5} s` : ms < 3_570_000 ? `about ${Math.round(ms / 60_000)} min` : `about ${(ms / 3_600_000).toFixed(1)} h`);
 
 /** "2.50" dollars -> micro-dollars; undefined for an empty or impossible one. */
 export function dollarsToMicro(text: string): number | undefined {

@@ -43,7 +43,7 @@ leaves it running in the tray.
 
 ## What it does
 
-- **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
+- **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Venice AI, Cohere,
   DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Ollama and LM Studio on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
@@ -64,7 +64,7 @@ leaves it running in the tray.
   [How it works](docs/connect.md#6-get-and-control-models)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
-- **Active tasks:** what the models do now, for which program, what waits for its turn, and a Stop button for each.
+- **Active tasks:** what the models do now, for which program, what waits for its turn, how far a picture or a video is, and a Stop button for each.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
@@ -77,6 +77,7 @@ leaves it running in the tray.
 - **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs and a search for new ones in Civitai and Hugging Face: [how it works](docs/comfyui.md).
 - **Whole ComfyUI workflows with one press:** choose what you want to do from the pictures, and the Hub downloads every file the workflow needs and makes a model of it.
   [How it works](docs/comfyui.md#get-workflows)
+- **Quick clips for AI companions**: from one picture, a small video of two seconds in which the character waves or makes a heart with its hands. Programs ask with [`"quick": true`](docs/connect.md#a-quick-clip-from-a-picture).
 - **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
@@ -84,7 +85,7 @@ leaves it running in the tray.
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:
-  something new, or anything you made or uploaded. A bar on the right has the size, the LoRAs with their trigger words, the seed and all else that the chosen model takes. Your chat model corrects the prompt first. Programs can ask for the same. [How it works](docs/comfyui.md#from-the-playground)
+  something new, or anything you made or uploaded. A bar on the right has ready formats and a Custom one for size, seconds, pictures a second and steps, the LoRAs with their trigger words, the seed and all else that the chosen model takes. Your chat model corrects the prompt first. Programs can ask for the same. [How it works](docs/comfyui.md#from-the-playground)
 
 The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).

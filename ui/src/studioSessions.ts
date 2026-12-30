@@ -15,6 +15,8 @@ export function useStudio(visible: boolean) {
   const [id, setId] = useState(() => moment(new Date()));
   const [paths, setPaths] = useState<string[]>([]);
   const [items, setItems] = useState<Made[]>([]);
+  /** Those with something nobody has looked at yet. */
+  const [news, setNews] = useState<ReadonlySet<string>>(new Set());
   const now = useRef(id);
   now.current = id;
   const saving = useRef(Promise.resolve());
@@ -30,6 +32,9 @@ export function useStudio(visible: boolean) {
   useEffect(() => { if (visible) void look().catch(() => {}); }, [visible, look]);
   useDeleted((path) => { setPaths((all) => all.filter((p) => p !== path)); void look().catch(() => {}); });
 
+  // On the screen it is seen.
+  useEffect(() => { if (visible && news.has(id)) setNews((all) => new Set([...all].filter((n) => n !== id))); }, [visible, id, news]);
+
   /** One after another: pictures and a video may be ready at once. */
   const change = (of: string, how: (kept: Kept) => Kept) => {
     const work = saving.current.then(async () => {
@@ -40,7 +45,8 @@ export function useStudio(visible: boolean) {
     return work.then(look);
   };
   return {
-    list, id, paths, items, look,
+    list, id, paths, items, look, news,
+    isNew: (of: string) => setNews((all) => new Set([...all, of])),
     open: go,
     begin: () => go(moment(new Date())),
     add: (of: string, prompt: string, made: Made[]) => change(of, (k) => ({ name: k.name || nameOf(prompt), changed: Date.now(), items: [...made, ...k.items] })),

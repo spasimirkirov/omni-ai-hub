@@ -124,6 +124,8 @@ test('a video is made here from a picture, online only from words and after a ye
   assert.deepEqual((await usePictures('make_video', { prompt: 'it runs', start: 'last', seconds: 60, shape: 'tall' }, here.w)).made, ['v.mp4']);
   assert.deepEqual(here.done, [{ model: 'comfyui/wan', prompt: 'it runs', size: '704x1280', seconds: 10, image: 'data:last' }]);
   const online = world();
+  await usePictures('make_video', { prompt: 'she waves', start: 'last', quick: true }, here.w);
+  assert.deepEqual(here.done[1], { model: 'comfyui/wan', prompt: 'she waves', quick: true, image: 'data:last' }, 'its shape is that of the picture');
   await usePictures('make_video', { prompt: 'it runs', model: 'far/film' }, online.w);
   assert.match(String((online.done[0] as string[])[1]), /a few dollars/);
   assert.deepEqual(online.done[1], { model: 'far/film', prompt: 'it runs' });

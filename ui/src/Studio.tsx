@@ -4,9 +4,12 @@ import * as api from './api.ts';
 import { isFilm, isPicture, lastFrame, readFile, sizeOf, urlOf } from './files.ts';
 import { choices, count, inUse, money, seconds, SERVICE_LABELS } from './logic.ts';
 import { makeFilm, makePictures, newJob, STOPPED } from './making.ts';
-import SettingsBar, { asked, modelsFor, remember, useTakes, useWishes } from './SettingsBar.tsx';
+import { ping } from './ping.ts';
+import { Viewer } from './Viewer.tsx';
+import { planOf } from './wishes.ts';
+import SettingsBar, { asked, tookSo, modelsFor, remember, useTakes, useWishes } from './SettingsBar.tsx';
 import { asCurl } from './snippets.ts';
-import { Step, useDoings } from './Doings.tsx';
+import { ProgressBar, Step, useDoings } from './Doings.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
 import { useHub } from './state.tsx';
 import type { Everything } from './types.ts';
@@ -21,14 +24,6 @@ export function chatModel(all: Everything): string {
   const options = choices(all.providers, all.aliases, 'chat');
   const chosen = inUse(all.uses, 'chat')[0];
   return options.find((o) => o.id === chosen)?.id ?? '';
-}
-
-function Shown({ path }: { path: string }) {
-  const src = useWork(path);
-  if (src === null) return <p className="m-auto text-muted">This file is not there any more.</p>;
-  if (!src) return null;
-  // In a box of its own, so that a picture of any size fits what room there is.
-  return isFilm(path) ? <video key={path} data-work={path} controls autoPlay loop src={src} className="absolute inset-0 m-auto max-h-full max-w-full rounded-lg" /> : <img data-work={path} src={src} alt="What is chosen" className="absolute inset-0 m-auto max-h-full max-w-full rounded-lg object-contain" />;
 }
 
 function Thumb({ path }: { path: string }) {
@@ -58,6 +53,8 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
   const job = useRef(newJob());
   const [before, setBefore] = useState(0);
   const steps = useDoings(400, !!note).filter((d) => d.id > before && (d.app === '' || d.app === 'playground'));
+  const progress = steps.findLast((d) => d.state === 'now' && d.progress)?.progress;
+  const waits = steps.some((d) => d.state === 'now' && d.waits);
   useEffect(() => { if (visible) setBetter(localStorage.getItem('improve') !== 'no'); }, [visible]);
 
   const options = modelsFor(all, kind);
@@ -97,6 +94,18 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
   };
   const current = useRef(session);
   current.current = session;
+  const seen = useRef(visible);
+  seen.current = visible;
+  /** The size of what a video starts from. */
+  const [like, setLike] = useState('');
+  const first = film ? from[0] ?? '' : '';
+  useEffect(() => {
+    setLike('');
+    if (!first) return;
+    let still = true;
+    void api.readMade(first).then(async (b64) => { const url = urlOf(first, b64); return sizeOf(isFilm(first) ? await lastFrame(url) : url); }).then((s) => { if (still) setLike(`${s.width}x${s.height}`); }, () => {});
+    return () => { still = false; };
+  }, [first]);
   const run = async () => {
     const words = prompt.trim();
     if (!words || note || !model) return;
@@ -104,6 +113,9 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
     job.current = now;
     setError('');
     setBusyIn(session);
+    const began = Date.now();
+    /** Heard only by one who is not looking here. */
+    const call = (good: boolean) => { const away = !seen.current || current.current !== session; if (away && good) studio.isNew(session); if (away || !document.hasFocus()) ping(good); };
     setNote('Getting ready…');
     try {
       setBefore(await api.doings().then((d) => d.at(-1)?.id ?? 0, () => 0));
@@ -114,8 +126,8 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
       let done: Omit<Made, 'path' | 'seed'> & { paths: string[]; seeds: number[] };
       if (film) {
         const start = sources[0];
-        const like = start ? await sizeOf(start) : null;
-        const more = await asked(kind, model, given, like ? { size: `${like.width}x${like.height}` } : {});
+        // The Hub gives it the shape of the picture.
+        const more = await asked(kind, model, given);
         setNote('Beginning the video…');
         const { cost, ...rest } = await makeFilm(session, { model, prompt: words, improve, ...more, ...(sources.length > 1 ? { images: sources } : start && { image: start }) }, now, (t) => setNote(`The video ${t}`));
         done = { ...rest, facts: [model, cost !== undefined && `cost $${cost}`].filter(Boolean).join(' · ') };
@@ -126,13 +138,15 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
         done = { ...rest, facts: row ? [`${row.provider}/${row.model}`, seconds(row.total_ms), row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`].filter(Boolean).join(' · ') : '' };
       }
       remember(kind, done.seeds);
+      if (takes?.model === model) tookSo(takes, planOf(takes, wishes, like), wishes.n, Date.now() - began);
       await studio.add(session, words, done.paths.map((path, i) => ({ path, facts: done.facts, asked: done.asked, seed: done.seeds[i] })));
+      call(true);
       if (current.current !== session) return;
       setPrompt('');
       const last = done.paths.at(-1)!;
       // The next words change this picture; of several the user chooses one. A video starts from words again, unless one is chosen.
       if (film) setShown(last); else if (done.paths.length > 1) { choose([]); setBatch(done.paths); } else choose([last]);
-    } catch (e) { if (!now.stopped) setError(api.errorText(e)); } finally { setNote(''); }
+    } catch (e) { if (!now.stopped) { setError(api.errorText(e)); call(false); } } finally { setNote(''); }
   };
   if (!options.length) return <div className="p-5"><Note side={<Button look="main" onClick={() => go('providers', kind)}>Add a provider</Button>}>No model for {SERVICE_LABELS[kind]} is on yet.</Note></div>;
   const about = made.find((m) => m.path === shown);
@@ -143,18 +157,18 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
   const setSeed = (seed: number) => { remember(kind, [seed]); void navigator.clipboard.writeText(String(seed)); };
   return (
     <div className="grid h-full grid-cols-[168px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[216px_minmax(0,1fr)_auto]" onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) void upload(f); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload([...e.dataTransfer.files]); }}>
-      <SessionList label="Sessions" add="New session" one="session" foot="Pictures and videos of a session stay together, on this computer." list={studio.list} here={session} busy={false}
+      <SessionList label="Sessions" add="New session" one="session" foot="Pictures and videos of a session stay together, on this computer." list={studio.list} here={session} busy={false} news={studio.news}
         gone="Everything made in it is deleted from this computer, with the pictures you gave. This cannot be undone." onNew={() => void studio.begin()} onOpen={(id) => void studio.open(id).catch((e) => setError(api.errorText(e)))}
         onRename={(id, name) => void studio.rename(id, name).catch((e) => setError(api.errorText(e)))} onDelete={studio.remove} />
       <div className="flex min-h-0 min-w-0 flex-col gap-2 p-3">
         <div className="relative flex min-h-0 flex-1 flex-col" aria-live="polite">
           {error && <div className="absolute inset-x-0 top-0 z-10"><Note tone="bad" side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setError('')}>✕</Button>}>{error}</Note></div>}
-          {note && here ? <div className="m-auto flex flex-col items-center gap-3 text-muted"><span className="size-7 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden /><p role="status">{note}</p>{steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-4).map((s) => <Step key={s.id} step={s} />)}</ul>}</div>
-            : shown ? <Shown path={shown} />
+          {note && here ? <div className="m-auto flex flex-col items-center gap-3 text-muted"><span className="size-7 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden /><p role="status">{waits ? 'Waits for its turn: something else is being made before it.' : note}</p>{progress && <ProgressBar now={progress} className="w-80" />}{steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-4).map((s) => <Step key={s.id} step={s} />)}</ul>}</div>
+            : shown ? <Viewer key={shown} path={shown} inPlace />
             : batch.length ? <div role="group" aria-label="What was made now" className="m-auto grid max-h-full w-full max-w-[720px] grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2 overflow-y-auto">{batch.map((p) => <Tile key={p} path={p} on={false} onPick={() => { setChosen([p]); setShown(p); }} />)}</div>
             : <div className="m-auto flex flex-col items-center gap-3 text-muted"><Icon size={40} strokeWidth={1.2} aria-hidden /><p>{film ? 'Your video comes here.' : 'Your picture comes here.'}</p></div>}
         </div>
-        <div className="flex min-h-8 items-center gap-3 text-[13px] text-muted">
+        <div className="flex min-h-10 items-center gap-3 text-[13px] text-muted">
           <div className="min-w-0 flex-1 select-text">
             {!note && about?.asked && <details className="relative"><summary className="cursor-pointer">The prompt it got</summary><p className="absolute bottom-full left-0 z-20 mb-1 max-h-60 max-w-xl overflow-y-auto rounded-xl border border-line bg-panel p-3 text-ink shadow-2xl">{about.asked}</p></details>}
             {!note && about && <p className="truncate" title={about.facts}>{about.facts}</p>}
@@ -181,7 +195,7 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
           </div>
         </form>
       </div>
-      <SettingsBar kind={kind} place="studio" visible={visible} given={given} like={film ? (given ? 'As what it starts from' : 'Wide') : 'Square'}
+      <SettingsBar kind={kind} place="studio" visible={visible} given={given} like={like}
         better={{ on: better, writer, set: (on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); } }} />
     </div>
   );

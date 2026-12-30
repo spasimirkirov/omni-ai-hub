@@ -125,6 +125,7 @@ export const madeList = () => invoke<string[]>('made_list');
 export const readMade = (path: string) => invoke<string>('read_made', { path });
 export const deleteMade = (path: string) => invoke<void>('delete_made', { path });
 /** Opens it in the user's own program for such files, or shows it in its folder. */
+export const fullScreen = (on: boolean) => invoke<void>('full_screen', { on });
 export const showMade = (path: string, folder: boolean) => invoke<void>('show_made', { path, folder });
 /** How many tokens the model can read, where somebody says. */
 export const contextSize = (model: string) => invoke<number | null>('context_size', { model });

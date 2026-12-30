@@ -147,7 +147,7 @@ const CHAPTERS: Chapter[] = [
     when: 'For a few seconds of movement. It is the heaviest thing a computer can be asked for.',
     here: [{ need: 'From words or from a picture', name: 'Wan 2.2 5B', get: 'comfyui/wan2.2-5b', why: 'A few seconds of video take minutes. Best with 12 GB or more on the card.', size: '18 GB', from: ['comfyui'], best: true }],
     online: [{ need: 'Better quality, no waiting for your card', name: 'The video models of OpenRouter', why: 'One video can cost a few dollars. The chat asks every time.', from: ['openrouter'], best: true }],
-    tips: ['More kinds, such as LTX, or from a first to a last picture: Providers, ComfyUI, Get workflows. The tabs there are Text to Video, Image to Video and more. One press gets all the files.', 'Playground, Video: choose a picture and say what should happen in it. That works better than words alone.', 'Choose a video, and the new one goes on from its last moment.', 'Only the models on this computer start from a picture here.'],
+    tips: ['Quick clip, on the right, makes a small video of two seconds from a picture: a wave, a smile, a heart with the hands. With Wan 2.2 14B and its LoRAs for four steps it takes under a minute on a good card. Programs can ask for the same.', 'Under your choice you see what will be made and how long it took the last time. Custom lets you set everything. A warning says when it is more than the model was made for.', 'More kinds, such as LTX, or from a first to a last picture: Providers, ComfyUI, Get workflows. The tabs there are Text to Video, Image to Video and more. One press gets all the files.', 'Playground, Video: choose a picture and say what should happen in it. That works better than words alone.', 'Choose a video, and the new one goes on from its last moment.', 'Only the models on this computer start from a picture here.'],
   },
 ];
 
@@ -406,7 +406,7 @@ const HELP: [string, ReactNode][] = [
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],
   ['The Edge voices closed the connection', 'Microsoft does that at times. The Hub tries five times by itself. Try again in a minute, or take another voice.'],
   ['A LoRA cannot be downloaded', 'Its maker wants an account. Sign in to Civitai or Hugging Face under Providers, LoRAs. For Civitai tick “Stay connected” there, or the sign-in lasts an hour. On Hugging Face you may also have to agree to the terms on the page of the LoRA.'],
-  ['Something takes too long', 'Active Tasks shows what is being made now, for which program, and what waits for its turn. There you can stop it.'],
+  ['Something takes too long', 'Active Tasks shows what is being made now, how far it is, for which program, and what waits for its turn. There you can stop it.'],
   ['A download does not go on', 'Downloads shows how far each one is and what went wrong. There you can stop it. Start it again from where you began it.'],
   ['The window is closed, but programs still work', 'The ✕ only hides the window. “Close Omni AI Hub” at the bottom left ends it.'],
 ];

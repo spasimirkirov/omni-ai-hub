@@ -1,7 +1,7 @@
 import { Cog } from 'lucide-react';
 import { useState } from 'react';
 import * as api from '../api.ts';
-import { useDoings } from '../Doings.tsx';
+import { ProgressBar, useDoings } from '../Doings.tsx';
 import { ABILITY_ICONS } from '../icons.tsx';
 import { seconds, SERVICE_LABELS } from '../logic.ts';
 import { useHub } from '../state.tsx';
@@ -24,6 +24,7 @@ function Line({ d, place, stop }: { d: Doing; place?: number; stop: (id: number)
         <b className="block truncate" title={d.model || d.text}>{d.model || d.text}</b>
         <span className="block truncate text-[13px] text-muted">{[...about, clock(d.at)].join(' · ')}</span>
       </span>
+      {d.progress && <ProgressBar now={d.progress} className="w-72 shrink-0" />}
       <span className="w-36 shrink-0 text-right text-[13px]"><b className={tone}>{end}</b><span className="block text-muted tabular-nums">{seconds(d.took_ms)}</span></span>
       <span className="flex w-20 shrink-0 justify-end">{d.state === 'now' && d.kind && <Button className="w-full" onClick={() => stop(d.id)}>Stop</Button>}</span>
     </li>

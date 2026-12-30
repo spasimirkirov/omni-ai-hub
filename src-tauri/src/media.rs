@@ -78,7 +78,7 @@ const IMAGE_OPTIONS: [&str; 6] = ["quality", "background", "style", "output_form
 fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>) -> (&'static str, Value) {
     let style = target.provider.preset().map(|p| p.images_style);
     let mut body = json!({"model": target.model, "prompt": prompt, "n": n});
-    if style != Some("together") {
+    if !matches!(style, Some("together" | "venice")) {
         for name in IMAGE_OPTIONS {
             if let Some(value) = asked.get(name) {
                 body[name] = value.clone();
@@ -92,6 +92,19 @@ fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, aske
             body["height"] = json!(height);
             body["response_format"] = json!("base64");
             ("images/generations", body)
+        }
+        Some("venice") => {
+            // One at a time, and it refuses what it does not know.
+            let (width, height) = parse_size(size.unwrap_or("1024x1024"));
+            let ratio = f64::from(width) / f64::from(height.max(1));
+            let size = match () {
+                _ if ratio > 1.6 => "1792x1024",
+                _ if ratio > 1.2 => "1536x1024",
+                _ if ratio < 0.625 => "1024x1792",
+                _ if ratio < 0.83 => "1024x1536",
+                _ => "1024x1024",
+            };
+            ("images/generations", json!({"model": target.model, "prompt": prompt, "size": size, "response_format": "b64_json"}))
         }
         Some("openrouter") => {
             // Not every model there takes a size in pixels: only what the program asked for.
@@ -225,7 +238,7 @@ pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Valu
     let first = asked.get("seed").and_then(Value::as_u64).unwrap_or_else(|| rand::random::<u32>().into());
     (0..n).map(|i| crate::comfy_recipes::Wish {
             prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
-            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0,
+            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0, fps: None, loose: false,
             loras: crate::comfy_loras::asked(asked),
     }).collect()
 }
@@ -253,6 +266,9 @@ async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Valu
         if provider.adapter() == "elevenlabs" {
             let message = format!("{} does not make pictures.", provider.name);
             return Err(bad_request(message, "unsupported_service"));
+        }
+        if n > 1 && provider.preset().is_some_and(|p| p.images_style == "venice") {
+            return Err(bad_request(format!("{} makes one picture at a time: ask for n = 1.", provider.name), "invalid_request"));
         }
         let response = if sources.is_empty() {
             let (path, upstream) = image_request(&target, prompt, n, size, body);
@@ -671,6 +687,12 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
     } else if provider.adapter() == "tiktok" {
         tiktok::voices()
     } else {
+        if provider.preset == "venice" {
+            let own = venice_voices(&state, provider, key, model).await;
+            if !own.is_empty() {
+                return Json(json!({ "data": own, "auto": false })).into_response();
+            }
+        }
         let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
         if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {
             // A server of your own (a TTS server, LM Studio on the laptop) may list its voices.
@@ -710,6 +732,19 @@ pub async fn make_voice(State(state): State<Shared>, Extension(caller): Extensio
 pub async fn delete_voice(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
     let gone = caller.app().is_some_and(|a| speech_here(&state).is_ok_and(|s| s.forget(&id, Some(&a.id))));
     if gone { Json(json!({"id": id, "deleted": true})).into_response() } else { error_answer(&UpstreamError::new(404, format!("There is no voice \"{id}\" of yours."), "voice_not_found", "invalid_request_error")) }
+}
+
+/// Each voice model of Venice has its own, in the list of models.
+async fn venice_voices(state: &AppState, provider: &Provider, key: &str, model: &str) -> Vec<Value> {
+    let request = state.client.get(upstream_url(provider, "models?type=tts")).headers(auth_headers(provider, key)).timeout(Duration::from_secs(15));
+    let Ok(response) = request.send().await else { return vec![] };
+    let Ok(raw) = read_limited(response, MAX_ERROR_BODY * 64).await else { return vec![] };
+    voices_of(&serde_json::from_slice(&raw).unwrap_or_default(), model)
+}
+
+fn voices_of(list: &Value, model: &str) -> Vec<Value> {
+    let found = list["data"].as_array().into_iter().flatten().find(|m| m["id"] == model);
+    found.and_then(|m| m["model_spec"]["voices"].as_array()).into_iter().flatten().filter_map(Value::as_str).map(|v| json!({"id": v, "name": v})).collect()
 }
 
 /// GET <base>/audio/voices of an own server, in any of the usual shapes; nothing on failure
@@ -767,6 +802,18 @@ mod tests {
         assert_eq!(parse_voices(br#"{"voices": [{"voice_id": "v1", "name": "Anna"}]}"#), vec![json!({"id": "v1", "name": "Anna"})]);
         assert_eq!(parse_voices(br#"{"data": [{"id": "x"}, 5, {"id": ""}]}"#), vec![json!({"id": "x", "name": "x"})]);
         assert!(parse_voices(b"not json").is_empty());
+    }
+
+    #[test]
+    fn venice_gets_only_what_it_takes_and_each_model_has_its_voices() {
+        let provider = Provider { id: "venice".into(), preset: "venice".into(), ..Default::default() };
+        let target = Target { provider, model: "z".into(), key: String::new() };
+        let asked = json!({"quality": "high", "steps": 9});
+        let (path, body) = image_request(&target, "a fox", 1, Some("1344x768"), asked.as_object().unwrap());
+        assert_eq!((path, body), ("images/generations", json!({"model": "z", "prompt": "a fox", "size": "1792x1024", "response_format": "b64_json"})));
+        let list = json!({"data": [{"id": "a", "model_spec": {"voices": ["x"]}}, {"id": "b", "model_spec": {"voices": ["y", "z"]}}, {"id": "c", "model_spec": {}}]});
+        assert_eq!(voices_of(&list, "b"), [json!({"id": "y", "name": "y"}), json!({"id": "z", "name": "z"})]);
+        assert!(voices_of(&list, "c").is_empty() && voices_of(&Value::Null, "a").is_empty());
     }
 
     #[test]

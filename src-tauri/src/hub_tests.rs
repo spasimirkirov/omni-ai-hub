@@ -106,6 +106,7 @@ fn provider(id: &str, preset: &str, base: &str, models: &[(&str, &str)]) -> Prov
         // $1 in and $2 out per million tokens
         price: Some(Price { input: 1_000_000, output: 2_000_000, cached: None }),
         manual: false,
+        privacy: String::new(),
     };
     Provider {
         id: id.into(),

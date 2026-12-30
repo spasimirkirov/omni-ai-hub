@@ -110,6 +110,7 @@ your program may use:
 - `services` are `chat`, `vision`, `reasoning`, `tts`, `images`, `stt`, `embeddings`, `rerank`, `decision`
   and `video`. Leave out the ones you do not know. An `id` without `/` is a name the user made up,
   or one of these words: `chat` is whatever model the user has in use for chat, now and after they change it.
+- `privacy` says where the words go, when it is known: `local` (they stay on the user's computers), or what the provider promises, `tee`, `private` or `anonymized`: [what these mean](providers.md#how-private-a-model-is). Missing means not known.
 - Show `name`, send `id`. `chat` has the name "Omni AI Hub Default". In 0.9.1 and before these had no `name`: show that text yourself.
 - An empty list means no model is on yet: say so and offer to open Omni AI Hub.
 - `401`: the user disconnected your program. Forget the key and show Connect again. `403`
@@ -180,7 +181,7 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 | `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
 | `compact` | `keep_tokens`, `compact_threshold`, `target_tokens`, `language`, `instructions` |
 | `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
-| `video` | `size`, `seconds`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
+| `video` | `size`, `seconds`, `fps`, `quick`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
 
 `400 invalid_setting` says what is wrong. A voice is kept for the provider that was in use when you set it: with another one the Hub
@@ -308,6 +309,7 @@ DELETE /v1/hub/tasks/17
 
 - `data` has `id`, `kind` (`chat`, `images`, `video`, `tts`…), `model`, `state`, `started_at` and `seconds`. `state` is `waiting` while ComfyUI works on something before it, then
   `running`. Only your own tasks are in it, never those of other programs.
+- `progress` is there while ComfyUI makes a picture or a video, else `null`: see [how far it is](#how-far-it-is).
 - `DELETE` stops one. The user can do the same under **Active Tasks**. The request then ends with `400` and the code `stopped`: do not send it again by yourself. An answer that is being written simply
   ends without its last event, and a video becomes `failed`.
 - A video of an online provider is not in the list once the provider has taken it: ask `GET /v1/videos/{id}` for it.
@@ -548,7 +550,9 @@ GET /v1/hub/models/options?model=comfyui/z_image_turbo_bf16        `image` or `v
   "makes_new": true, "from_picture": false, "pictures": 0 }
 ```
 
-- **What is missing, or is false, cannot be set: do not show it.** `sizes` are ready values for `size`; empty means the size is that of the picture you give. `seconds` is there for videos.
+- **What is missing, or is false, cannot be set: do not show it.** `sizes` are ready values for `size`; empty means the size is that of the picture you give. `seconds` and `fps` are there for videos.
+- `best` is what a video model was made for, such as `{ "size": "832x480", "seconds": 5 }`. More takes many times longer and often looks worse: warn the user. `most_frames` is the most pictures
+  of one video, so with more `fps` it is over sooner.
 - `loras` is the kind of model: show those of `GET /v1/hub/loras` with the same `for`. Without it the model takes none.
 - `pictures` is how many it cannot do without, `makes_new` whether words alone are enough, `from_picture` whether it takes a picture at all.
 - `404 model_not_found` when nothing is chosen, or the `model` is not known.
@@ -568,6 +572,31 @@ POST /v1/videos/vid_…/cancel    only one that is made on this computer
 "not ready yet". To begin from a picture send it as `image` (`data:image/png;base64,…`); this works with the models on this computer. A workflow that needs several, such as
 a first and a last one, takes them in this order as `images`. To go on from an
 earlier video, send its last frame. A video cannot be changed. `"improve": true` corrects the prompt first, as for [pictures](#10-pictures). What can be set for the model: [the same request as for pictures](#what-can-be-set-for-a-model). What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
+
+### How far it is
+
+For one made on this computer `GET /v1/videos/{id}` also has `progress`, the percent of the whole, and
+
+```json
+"progress_details": { "stage": "making", "percent": 49, "step": 2, "steps": 2, "part": 1, "parts": 2, "left_ms": 9000 }
+```
+
+`stage` is `loading` (the model is being read, this can take a minute the first time), `making` or `finishing`. `left_ms` is a guess, and `null` while there is none. Both are missing or `null` when nothing is known.
+
+### A quick clip from a picture
+
+For a character that waves, smiles or sends a heart: a small video of two seconds, in the shape of the picture. Good for an AI companion that answers with a short clip.
+
+```http
+POST /v1/videos   { "quick": true, "image": "data:image/png;base64,…", "prompt": "She smiles and makes a heart with her hands towards the camera. The camera does not move." }
+```
+
+- `quick` works with the video model in use, or with `model`. It needs one on this computer that starts from a picture, such as Wan 2.2 14B Image to Video. `size`, `seconds` and all else still win when you send them.
+- One movement for each clip, in a short English sentence, and "The camera does not move." Other good ones: "She waves with one hand and smiles.", "He nods and gives a thumbs up.", "She blows a kiss towards the camera."
+- Start from a picture where the hands and the face can be seen. Send the same picture each time, so that the character stays the same.
+- On an RTX 5080 (16 GB) with the LoRAs for four steps it took 24 seconds, and 40 when the model had to be loaded. Without these LoRAs it takes many times longer. Do not let the conversation wait: say something first, and
+  show the clip when it is `completed`. For movements that come often, make the clips once and keep them.
+- It has no sound.
 
 ## 12. Decisions, embeddings, reranking
 

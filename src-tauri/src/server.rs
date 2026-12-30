@@ -416,6 +416,11 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
                         if !state.pal {
                             model["name"] = json!(entry.id);
                             model["in_use"] = json!(in_use(&id));
+                            // Where what is sent goes: only what is known is said.
+                            let private = if provider.is_local() { "local" } else { provider.models.iter().find(|m| m.id == entry.id).map_or("", |m| m.privacy.as_str()) };
+                            if !private.is_empty() {
+                                model["privacy"] = json!(private);
+                            }
                         }
                         data.push(model);
                     }

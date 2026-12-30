@@ -199,6 +199,12 @@ async fn ask(
             options.insert("include_usage".into(), json!(true));
         }
     }
+    // Venice puts words of its own before those of the program, unless it is told not to.
+    if format == Format::Chat && provider.preset == "venice" {
+        if let Some(own) = body.entry("venice_parameters").or_insert_with(|| json!({})).as_object_mut() {
+            own.entry("include_venice_system_prompt").or_insert(json!(false));
+        }
+    }
     let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service(), &name, context).await };
     let mut request = state
         .client

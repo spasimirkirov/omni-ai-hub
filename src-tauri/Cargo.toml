@@ -43,6 +43,7 @@ rmcp = { version = "3.17.1", default-features = false, features = ["client", "tr
 async-trait = "0.1.95"
 whatlang = "0.18"
 tauri-plugin-dialog = "2"
+tokio-tungstenite = "0.30.0"
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = "4.2"

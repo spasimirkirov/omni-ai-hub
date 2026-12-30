@@ -24,9 +24,10 @@ function Rename({ entry, one, onDone }: { entry: ChatEntry; one: string; onDone:
 }
 
 /** The column on the left of the chats and of the studio. `gone`: what deleting one means. */
-export default function SessionList({ label, add, one, foot, gone, list, here, busy, onNew, onOpen, onRename, onDelete }: {
+export default function SessionList({ label, add, one, foot, gone, list, here, busy, onNew, onOpen, onRename, onDelete, news }: {
   label: string; add: string; one: string; foot: string; gone: string; list: ChatEntry[]; here: string; busy: boolean;
   onNew: () => void; onOpen: (id: string) => void; onRename: (id: string, name: string) => void; onDelete: (id: string) => Promise<void>;
+  /** Something was made in these since they were looked at. */ news?: ReadonlySet<string>;
 }) {
   const [dialog, setDialog] = useState<{ kind: 'rename' | 'delete'; entry: ChatEntry } | null>(null);
   return (
@@ -38,7 +39,7 @@ export default function SessionList({ label, add, one, foot, gone, list, here, b
           return (
             <li key={c.id} className={cx('group flex items-center rounded-lg pr-1', c.id === here ? 'bg-accent-soft' : 'hover:bg-raised')}>
               <button type="button" disabled={busy} aria-current={c.id === here} title={name} onClick={() => onOpen(c.id)}
-                className={cx('min-w-0 flex-1 truncate px-2.5 py-1.5 text-left text-[13px]', c.id === here && 'font-semibold text-accent')}>{name}</button>
+                className={cx('min-w-0 flex-1 truncate px-2.5 py-1.5 text-left text-[13px]', c.id === here && 'font-semibold text-accent')}>{news?.has(c.id) && <span className="mr-1.5 inline-block size-2 rounded-full bg-accent" role="img" aria-label="Something new" title="Something new" />}{name}</button>
               <span className="flex w-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
                 <button type="button" className="rounded p-1 text-muted hover:text-ink" disabled={busy} aria-label={`Rename ${name}`} title="Rename" onClick={() => setDialog({ kind: 'rename', entry: c })}><Pencil size={14} aria-hidden /></button>
                 <button type="button" className="rounded p-1 text-muted hover:text-bad" disabled={busy} aria-label={`Delete ${name}`} title="Delete" onClick={() => setDialog({ kind: 'delete', entry: c })}><Trash2 size={14} aria-hidden /></button>

@@ -300,6 +300,8 @@ pub struct OfferedModel {
     pub recommended: bool,
     /// "2026-11-09", where known.
     pub released: String,
+    /// As in `ModelEntry`.
+    pub privacy: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -351,6 +353,7 @@ fn models_url(provider: &Provider) -> String {
         // Without this it lists only the models that write text.
         "openrouter" => upstream_url(provider, "models?output_modalities=all"),
         "cohere" => format!("{}/v1/models?page_size=1000", cohere_root(provider)),
+        "venice" => upstream_url(provider, "models?type=all"),
         _ => upstream_url(provider, "models"),
     }
 }
@@ -360,16 +363,18 @@ pub fn cohere_root(provider: &Provider) -> &str {
     provider.base_url.trim_end_matches("/compatibility/v1")
 }
 
-/// OpenRouter shows its model list to anyone, so a wrong key must be found another way. The TikTok
+/// OpenRouter and Venice show their model list to anyone, so a wrong key must be found another way. The TikTok
 /// voices have no list to ask for: one word tells whether the service is still there.
 pub async fn check_key(client: &reqwest::Client, provider: &Provider, key: &str) -> Result<(), UpstreamError> {
     if provider.adapter() == "tiktok" {
         return crate::tiktok::speech(client, provider, "Hello", "en_us_001").await.map(drop);
     }
-    if provider.preset != "openrouter" {
-        return Ok(());
-    }
-    let request = client.get(upstream_url(provider, "key")).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30));
+    let path = match provider.preset.as_str() {
+        "openrouter" => "key",
+        "venice" => "api_keys/rate_limits",
+        _ => return Ok(()),
+    };
+    let request = client.get(upstream_url(provider, path)).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30));
     let response = send_retry(request).await.map_err(|e| connection_error(provider, &e))?;
     match response.status().as_u16() {
         status @ (401 | 403) => Err(map_status(provider, status, b"", &[])),

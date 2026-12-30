@@ -300,7 +300,7 @@ fn offered(files: &Files) -> Vec<OfferedModel> {
 }
 
 pub fn offer(id: String, video: bool) -> OfferedModel {
-    OfferedModel { id, free: false, services: vec![if video { "video" } else { "images" }.into()], price: None, recommended: true, released: String::new() }
+    OfferedModel { id, free: false, services: vec![if video { "video" } else { "images" }.into()], price: None, recommended: true, released: String::new(), privacy: String::new() }
 }
 
 /// Takes a job back when nobody waits for it any more.
@@ -817,6 +817,9 @@ impl Comfy {
                 if (comfy_flows::kind(&flow) == "video") != (wish.frames > 0) {
                     return Err(wrong(format!("The workflow \"{name}\" makes {}", if wish.frames > 0 { "pictures, not videos" } else { "videos, not pictures" })));
                 }
+                if wish.loose && wish.width * wish.height > 832 * 480 && recipes::made_for("", &flow.to_string()).is_some_and(|m| m.small) {
+                    (wish.width, wish.height) = recipes::like_size((wish.width, wish.height), 832 * 480);
+                }
                 recipes::fill_in(&flow, &wish).map_err(wrong)?
             }
             None => {
@@ -829,7 +832,12 @@ impl Comfy {
                 crate::comfy_loras::put_in(recipes::workflow(model, &files, &wish).map_err(wrong)?, &loras)
             }
         };
-        let answer = self.client.post(format!("{base}/prompt")).json(&json!({"prompt": graph})).timeout(Duration::from_secs(60)).send().await;
+        let listener = crate::comfy_progress::listen(base).await;
+        let mut order = json!({"prompt": graph});
+        if let Some(listener) = &listener {
+            order["client_id"] = json!(listener.client);
+        }
+        let answer = self.client.post(format!("{base}/prompt")).json(&order).timeout(Duration::from_secs(60)).send().await;
         let answer = answer.map_err(|_| no("ComfyUI stopped answering.", "comfyui_error"))?;
         let good = answer.status().is_success();
         let said: Value = answer.json().await.unwrap_or_default();
@@ -837,7 +845,7 @@ impl Comfy {
         let mut job = Job { client: self.client.clone(), base: base.into(), id: id.into(), done: false };
         let began = Instant::now();
         let mut looked: Option<Instant> = None;
-        let outputs = loop {
+        let wait = async { loop {
             tokio::time::sleep(Duration::from_millis(if began.elapsed() < Duration::from_secs(20) { 250 } else { 1000 })).await;
             if began.elapsed() > LONGEST {
                 return Err(UpstreamError::bad_answer("ComfyUI took too long.".into()));
@@ -864,8 +872,15 @@ impl Comfy {
             if entry["status"]["status_str"] == "error" {
                 return Err(failed(entry));
             }
-            break entry["outputs"].clone();
+            break Ok(entry["outputs"].clone());
+        } };
+        let tell = async {
+            match listener {
+                Some(listener) => listener.tell(id, &order["prompt"]).await,
+                None => std::future::pending().await,
+            }
         };
+        let outputs = tokio::select! { ready = wait => ready?, () = tell => return Err(UpstreamError::bad_answer("ComfyUI stopped answering.".into())) };
         let mut made = Vec::new();
         // Pictures the workflow only shows count when it saves none.
         for wanted in ["output", "temp"] {

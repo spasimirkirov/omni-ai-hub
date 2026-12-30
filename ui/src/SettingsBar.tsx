@@ -1,15 +1,15 @@
-import { Dices, Eye, EyeOff, ImagePlus, PanelRightClose, Repeat, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeftRight, Dices, Eye, EyeOff, ImagePlus, PanelRightClose, Repeat, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
 import { dataUrl, readFile } from './files.ts';
-import { choices, inUse } from './logic.ts';
+import { choices, inUse, seconds } from './logic.ts';
 import type { Choice } from './logic.ts';
 import { useHub } from './state.tsx';
 import type { Everything, Lora, LorasView, Range, Takes } from './types.ts';
 import { cx, Input, Mark, ModelSelect, Toggle } from './ui.tsx';
-import { fitting, NOTHING, readWishes, SHAPES, sizeOf, stateOf, wanted, withPick } from './wishes.ts';
-import type { Pick, Wishes } from './wishes.ts';
+import { FILMS, fitting, NOTHING, planOf, planText, QUALITY, readWishes, SHAPES, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
+import type { Custom, Pick, Plan, Wishes } from './wishes.ts';
 
 export type Making = 'images' | 'video';
 const kept: Record<Making, Wishes> = { images: readWishes(localStorage.getItem('making-images')), video: readWishes(localStorage.getItem('making-video')) };
@@ -53,7 +53,7 @@ export function useTakes(model: string, visible: boolean): { takes: Takes | null
 }
 
 const Part = ({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) => (
-  <section className="flex flex-col gap-2 border-t border-line px-3.5 py-2.5 first:border-t-0">
+  <section className="flex flex-col gap-2.5 border-t border-line px-4 py-3.5 first:border-t-0">
     <div className="flex h-5 items-center justify-between gap-2"><h3 className="text-[13px] font-semibold">{title}</h3>{side}</div>
     {children}
   </section>
@@ -73,24 +73,84 @@ function Slide({ name, range, value, step = 1, unit = '', onChange, about }: { n
   );
 }
 
-const BOX: Record<string, string> = { square: 'h-3.5 w-3.5', wide: 'h-3 w-4.5', tall: 'h-4.5 w-3', very_wide: 'h-2.5 w-5', very_tall: 'h-5 w-2.5' };
+const BOX: Record<string, string> = { square: 'h-4 w-4', portrait: 'h-4.5 w-3.5', tall: 'h-5 w-3.5', very_tall: 'h-5 w-3', wide: 'h-3.5 w-5', very_wide: 'h-3 w-5.5' };
+const press = (on: boolean) => cx('rounded-xl border transition-colors', on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-bg/40 text-muted hover:border-muted hover:text-ink');
 
-function Size({ takes, wishes, set, like }: { takes: Takes; wishes: Wishes; set: (change: Partial<Wishes>) => void; like: string }) {
-  const scales = Object.keys(takes.sizes);
-  const scale = scales.includes(wishes.scale) ? wishes.scale : scales.includes('normal') ? 'normal' : scales[0] ?? '';
-  const shapes = SHAPES.filter(([id]) => takes.sizes[scale]?.[id]);
-  const size = sizeOf(takes, wishes)?.replace('x', ' × ');
-  const press = (on: boolean) => cx('rounded-lg border text-[12px] transition-colors', on ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted hover:border-muted hover:text-ink');
+/** How long the same thing took before on this computer. */
+const TOOK = 'making-took';
+const tookKey = (takes: Takes, plan: Plan, n: number) => [takes.model, planText(takes, plan), plan.quick ? 'quick' : '', n].join('|');
+export function tookSo(takes: Takes, plan: Plan, n: number, ms: number) {
+  const all = JSON.parse(localStorage.getItem(TOOK) ?? '{}') as Record<string, number>;
+  const { [tookKey(takes, plan, n)]: _, ...rest } = all;
+  localStorage.setItem(TOOK, JSON.stringify(Object.fromEntries([...Object.entries(rest).slice(-60), [tookKey(takes, plan, n), ms]])));
+  tell();
+}
+const tookBefore = (takes: Takes, plan: Plan, n: number): number | undefined => { try { return (JSON.parse(localStorage.getItem(TOOK) ?? '{}') as Record<string, number>)[tookKey(takes, plan, n)]; } catch { return undefined; } };
+
+/** What exactly will be made, and what speaks against it. */
+function Result({ takes, plan, n, free }: { takes: Takes; plan: Plan; n: number; free: boolean }) {
+  const took = tookBefore(takes, plan, n);
+  const warning = tooMuch(takes, plan);
   return (
-    <Part title="Size" side={<span className="text-[12px] text-muted tabular-nums">{wishes.shape ? size : like}</span>}>
-      <div role="group" aria-label="Format" className="grid grid-cols-3 gap-1.5">
-        {[['', 'Auto'], ...shapes].map(([id, name]) => (
-          <button key={id} type="button" aria-pressed={wishes.shape === id} title={id ? takes.sizes[scale]![id!]!.replace('x', ' × ') : like} onClick={() => set({ shape: id! })} className={cx(press(wishes.shape === id), 'flex h-13 flex-col items-center justify-center gap-1')}>
-            <span className="grid h-5 place-items-center" aria-hidden>{id ? <span className={cx('block rounded-[3px] border-[1.5px] border-current', BOX[id])} /> : <SlidersHorizontal size={14} />}</span>{name}
-          </button>))}
-      </div>
-      {scales.length > 1 && <div role="group" aria-label="Resolution" className="flex gap-1.5">{scales.map((s) => <button key={s} type="button" aria-pressed={s === scale} onClick={() => set({ scale: s })} className={cx(press(s === scale), 'h-8 flex-1 capitalize')}>{s}</button>)}</div>}
-    </Part>
+    <div aria-live="polite" className="rounded-xl bg-raised px-3 py-2 text-[13px]">
+      <p className="font-semibold tabular-nums">{free ? 'As you ask for it in the chat' : planText(takes, plan) || 'As the model likes it'}</p>
+      <p className="min-h-5 text-[12px] text-muted">{took ? `Took ${seconds(took)} the last time` : 'The time is shown here once you have made one'}</p>
+      {warning && <p className="mt-1 text-[12px] text-warn">! {warning}</p>}
+    </div>
+  );
+}
+
+function Shapes({ takes, wishes, set, given }: { takes: Takes; wishes: Wishes; set: (change: Partial<Wishes>) => void; given: boolean }) {
+  const all = Object.values(takes.sizes);
+  const shapes = given ? [] : SHAPES.filter(([id]) => all.some((sizes) => sizes[id]));
+  const custom = takes.steps || takes.cfg || takes.seed;
+  if (!shapes.length && !custom) return null;
+  return (
+    <div role="group" aria-label="Preset" className="grid grid-cols-4 gap-1.5">
+      {[['', 'Auto', ''], ...shapes, ...(custom ? [['custom', 'Custom', '']] : [])].map(([id, name, ratio]) => (
+        <button key={id} type="button" aria-pressed={wishes.preset === id} onClick={() => set({ preset: id! })} className={cx(press(wishes.preset === id), 'flex h-16 flex-col items-center justify-center gap-0.5 text-[12px]')}>
+          <span className="grid h-6 place-items-center" aria-hidden>{BOX[id!] ? <span className={cx('block rounded-[3px] border-[1.5px] border-current', BOX[id!])} /> : id ? <SlidersHorizontal size={16} /> : <Sparkles size={16} />}</span>
+          <span className="leading-tight">{name}</span>{ratio && <span className="text-[10px] leading-none opacity-70">{ratio}</span>}
+        </button>))}
+    </div>
+  );
+}
+
+function Films({ takes, wishes, set, like }: { takes: Takes; wishes: Wishes; set: (change: Partial<Wishes>) => void; like: string }) {
+  return (
+    <div role="group" aria-label="Preset" className="grid grid-cols-2 gap-1.5">
+      {[...FILMS, ['custom', 'Custom', 'Set everything yourself']].map(([id, name, about]) => (
+        <button key={id} type="button" aria-pressed={wishes.preset === id} title={about} onClick={() => set({ preset: id! })} className={cx(press(wishes.preset === id), 'px-3 py-2 text-left', id === 'custom' && 'col-span-2')}>
+          <span className="block text-[13px] font-semibold">{name}</span><span className="block truncate text-[11px] tabular-nums opacity-80">{id === 'custom' ? about : planText(takes, planOf(takes, { ...wishes, preset: id! }, like), true)}</span>
+        </button>))}
+    </div>
+  );
+}
+
+/** A side in steps of 16, taken when one has finished writing it. */
+function Side({ name, value, most, onChange }: { name: string; value: number; most: number; onChange: (value: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const done = () => { const n = Math.min(most, Math.max(256, Math.round((Number(text) || value) / 16) * 16)); setText(String(n)); if (n !== value) onChange(n); };
+  return <label className="min-w-0 flex-1 text-[12px] text-muted">{name}<Input inputMode="numeric" aria-label={name} className="mt-1 tabular-nums" value={text} onChange={(e) => setText(e.target.value.replaceAll(/\D/g, '').slice(0, 4))} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done(); }} /></label>;
+}
+
+/** Only what the model really takes. */
+function Own({ takes, wishes, set, plan, by, given }: { takes: Takes; wishes: Wishes; set: (change: Partial<Wishes>) => void; plan: Plan; given: boolean; by: (which: 'steps' | 'cfg', value: number | undefined) => void }) {
+  const film = takes.service === 'video';
+  const [width = 0, height = 0] = (plan.size ?? '').split('x').map(Number);
+  const own = (change: Custom) => set({ custom: { ...wishes.custom, ...change } });
+  const most = film ? 1280 : 2048;
+  return (
+    <div className="flex flex-col gap-2.5">
+      {width > 0 && (film || !given) && <div className="flex items-end gap-2"><Side name="Width" value={width} most={most} onChange={(w) => own({ width: w, height })} />
+        <button type="button" title="Swap width and height" onClick={() => own({ width: height, height: width })} className="mb-0.5 rounded-lg p-2 text-muted hover:bg-raised hover:text-ink"><ArrowLeftRight size={15} aria-hidden /><span className="sr-only">Swap width and height</span></button>
+        <Side name="Height" value={height} most={most} onChange={(h) => own({ width, height: h })} /></div>}
+      {takes.seconds && <Slide name="Seconds" range={takes.seconds} value={wishes.custom.seconds} about="Longer takes much longer to make" onChange={(s) => own({ seconds: s })} />}
+      {takes.fps && <Slide name="Pictures a second" range={takes.fps} value={wishes.custom.fps} about={`FPS. The model was taught at ${takes.fps.usual}: more plays the movement faster${takes.most_frames ? ` and gives a shorter video, as it makes at most ${takes.most_frames} pictures` : ' and takes longer'}.`} onChange={(fps) => own({ fps })} />}
+      {takes.steps && <Slide name="Steps" range={takes.steps} value={wishes.steps[takes.model]} about="More steps take longer; past the usual they change little" onChange={(v) => by('steps', v)} />}
+      {takes.cfg && <Slide name="CFG" step={0.5} range={takes.cfg} value={wishes.cfg[takes.model]} about="How closely it follows the prompt" onChange={(v) => by('cfg', v)} />}
+    </div>
   );
 }
 
@@ -168,9 +228,9 @@ function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; gi
 }
 
 /** What the next picture or video is made with: only what this model takes. It folds to a narrow strip. */
-export default function SettingsBar({ kind, place, visible, given, like, top, better }: {
+export default function SettingsBar({ kind, place, visible, given, like, free, top, better }: {
   kind: Making; /** It remembers for each place whether it is folded. */ place: string; visible: boolean; given: boolean;
-  /** What the size is when it is not chosen. */ like: string; top?: ReactNode;
+  /** The size of what it starts from, or ''. */ like: string; /** What is not chosen is said in the chat. */ free?: boolean; top?: ReactNode;
   better: { on: boolean; set: (on: boolean) => void; writer: string; about?: string };
 }) {
   const { all, go } = useHub();
@@ -188,11 +248,15 @@ export default function SettingsBar({ kind, place, visible, given, like, top, be
       <button type="button" aria-expanded={false} title="Settings of what you make" onClick={() => fold(true)} className="flex h-full w-11 flex-col items-center gap-3 pt-4 text-muted transition hover:bg-raised hover:text-ink"><SlidersHorizontal size={18} aria-hidden /><span className="text-[12px] [writing-mode:vertical-rl]">Settings</span></button>
     </aside>
   );
-  const cfg = takes?.cfg && (wishes.cfg[model] ?? takes.cfg.usual);
+  const own = wishes.preset === 'custom';
+  const plan = takes ? planOf(takes, wishes, like) : {};
+  const cfg = takes?.cfg && ((own && wishes.cfg[model]) || takes.cfg.usual);
+  const scales = Object.keys(takes?.sizes ?? {});
+  const scale = scales.includes(wishes.scale) ? wishes.scale : 'normal';
   const loras = fitting(view?.loras ?? [], takes);
   const touched = JSON.stringify({ ...wishes, model: undefined }) !== JSON.stringify(NOTHING);
   return (
-    <aside aria-label="Settings" className="flex w-[272px] min-h-0 flex-col border-l border-line bg-panel">
+    <aside aria-label="Settings" className="flex w-[340px] min-h-0 flex-col border-l border-line bg-panel">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4"><h2 className="flex-1 font-semibold">Settings</h2>
         <Small title="Everything as the model likes it; the model stays" disabled={!touched} onClick={() => put(kind, { ...NOTHING, ...(wishes.model && { model: wishes.model }) })}><RotateCcw size={12} aria-hidden />Reset</Small>
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>
@@ -204,22 +268,22 @@ export default function SettingsBar({ kind, place, visible, given, like, top, be
             <Toggle label="Write my prompt better first" disabled={!better.writer} on={better.on && !!better.writer} onChange={better.set} />
           </div></Part>
         {takes && <>
-          {Object.keys(takes.sizes).length > 0 && (kind === 'video' || !given) && <Size takes={takes} wishes={wishes} set={set} like={like} />}
-          {(takes.n > 1 || takes.seconds) && <Part title={kind === 'video' ? 'Length' : 'How many'}>
-            {takes.n > 1 && <Slide name="Pictures" range={{ min: 1, max: Math.min(10, takes.n), usual: 1 }} value={wishes.n} onChange={(n) => set({ n: n ?? 1 })} />}
-            {takes.seconds && <Slide name="Seconds" range={takes.seconds} value={wishes.seconds} about="Longer takes much longer to make" onChange={(seconds) => set({ seconds })} />}
+          {(kind === 'video' ? !!takes.seconds : true) && <Part title={kind === 'video' ? 'What to make' : 'Format'}>
+            {kind === 'video' ? <Films takes={takes} wishes={wishes} set={set} like={like} /> : <Shapes takes={takes} wishes={wishes} set={set} given={given} />}
+            {own && <Own takes={takes} wishes={wishes} set={set} plan={plan} by={by} given={given} />}
+            {kind === 'images' && !given && !own && scales.length > 1 && <div role="group" aria-label="Quality" className="flex rounded-xl bg-raised p-1">{QUALITY.filter(([id]) => scales.includes(id)).map(([id, name]) => <button key={id} type="button" aria-pressed={id === scale} onClick={() => set({ scale: id })} className={cx('h-8 flex-1 rounded-lg text-[13px] transition-colors', id === scale ? 'bg-panel font-semibold text-accent shadow' : 'text-muted hover:text-ink')}>{name}</button>)}</div>}
+            {given && kind === 'images' ? <p className="text-[12px] text-muted">It keeps the size of the picture you change.</p> : <Result takes={takes} plan={plan} n={wishes.n} free={!!free && !wishes.preset} />}
           </Part>}
+          {takes.n > 1 && <Part title="How many"><Slide name="Pictures" range={{ min: 1, max: Math.min(10, takes.n), usual: 1 }} value={wishes.n} onChange={(n) => set({ n: n ?? 1 })} /></Part>}
           {takes.loras && <Part title="LoRAs" side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
             {loras.length ? <ul aria-label="LoRAs for this model" className="-my-1 divide-y divide-line">{loras.map((l) => <LoraLine key={l.id} lora={l} wishes={wishes} given={given} set={(change) => put(kind, withPick(kept[kind], l, change))} />)}</ul>
               : <p className="text-[13px] text-muted">None for this model yet.</p>}
           </Part>}
-          {(takes.steps || takes.cfg || takes.seed) && <Part title="How it is made">
-            {takes.steps && <Slide name="Steps" range={takes.steps} value={wishes.steps[model]} about="More steps take longer; past the usual they change little" onChange={(v) => by('steps', v)} />}
-            {takes.cfg && <Slide name="CFG" step={0.5} range={takes.cfg} value={wishes.cfg[model]} about="How closely it follows the prompt" onChange={(v) => by('cfg', v)} />}
-            {takes.seed && <div><div className="mb-1 flex h-5 items-center gap-3 text-[13px]" title="The same seed with the same words and settings gives the same picture"><span className="flex-1">Seed</span>
+          {takes.seed && <Part title="Seed">
+            <div><div className="mb-1 flex h-5 items-center gap-3 text-[13px]" title="The same seed with the same words and settings gives the same picture"><span className="flex-1 text-[12px] text-muted">{wishes.seed === null ? 'Another one each time' : 'The same each time'}</span>
               <Small title="Use the seed of the last one again" disabled={last === null || last === wishes.seed} onClick={() => set({ seed: last })}><Repeat size={12} aria-hidden />Last one</Small>
               <Small title="Another one each time" disabled={wishes.seed === null} onClick={() => set({ seed: null })}><Dices size={13} aria-hidden />Random</Small></div>
-              <Input aria-label="Seed" inputMode="numeric" placeholder="Random" value={wishes.seed ?? ''} onChange={(e) => { const digits = e.target.value.replaceAll(/\D/g, '').slice(0, 15); set({ seed: digits ? Number(digits) : null }); }} /></div>}
+              <Input aria-label="Seed" inputMode="numeric" placeholder="Random" value={wishes.seed ?? ''} onChange={(e) => { const digits = e.target.value.replaceAll(/\D/g, '').slice(0, 15); set({ seed: digits ? Number(digits) : null }); }} /></div>
           </Part>}
           {takes.negative_prompt && <Part title="Negative prompt">
             <textarea aria-label="Negative prompt" rows={3} placeholder="What must not be in it" value={wishes.negative} onChange={(e) => set({ negative: e.target.value.slice(0, 2000) })} className="block w-full resize-y rounded-lg border border-line bg-bg px-3 py-2 text-[13px] placeholder:text-muted/70 focus:border-accent focus:outline-none" />
