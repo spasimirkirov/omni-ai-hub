@@ -237,6 +237,20 @@ pub fn id_of(file: &str) -> String {
     [".safetensors", ".sft", ".ckpt", ".gguf", ".pt"].iter().find_map(|e| file.strip_suffix(e)).unwrap_or(&file).to_string()
 }
 
+/// The same model, maybe saved with another precision: "flux-2-klein-4b-fp8" is "flux-2-klein-4b", only lighter.
+pub fn same_model(a: &str, b: &str) -> bool {
+    const PRECISION: [&str; 10] = ["fp8", "fp16", "fp32", "bf16", "int8", "float8", "scaled", "e4m3fn", "convrot", "opt"];
+    let plain = |id: &str| -> Vec<String> {
+        let name = id.rsplit('/').next().unwrap_or(id).to_lowercase();
+        let mut words: Vec<String> = name.split(['-', '_', '.']).map(String::from).collect();
+        while words.len() > 1 && words.last().is_some_and(|w| PRECISION.contains(&w.as_str())) {
+            words.pop();
+        }
+        words
+    };
+    plain(a) == plain(b)
+}
+
 /// A workflow while it is built: ids go up by themselves.
 #[derive(Default)]
 struct Graph(Map<String, Value>);

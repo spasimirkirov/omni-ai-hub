@@ -89,9 +89,12 @@ fn is_there(file: &File, seen: Option<&Files>, models: Option<&Path>) -> bool {
 }
 
 pub fn offers(seen: Option<&Files>, models: Option<&Path>, machine: &Machine) -> Vec<Offer> {
+    let works = seen.map(|s| { let mut all = crate::comfy_recipes::offered(s).0; all.extend(crate::comfy_recipes::films(s)); all }).unwrap_or_default();
+    // The same model with another precision does too, when ComfyUI has all it needs.
+    let here = |p: &Pack| { let id = id_of(&p.files[0].name); works.iter().find(|w| **w == id).or_else(|| works.iter().find(|w| crate::comfy_recipes::same_model(w, &id))).cloned() };
     PACKS.iter().map(|p| Offer {
-        id: p.id.clone(), model: id_of(&p.files[0].name), name: p.name.clone(), good_for: p.good_for.clone(), changes: p.changes, video: p.video, license: p.license.clone(), page: p.page.clone(),
-        size: p.files.iter().map(|f| f.size).sum(), missing: p.files.iter().filter(|f| !is_there(f, seen, models)).map(|f| f.size).sum(), fit: fit(p, machine),
+        id: p.id.clone(), model: here(p).unwrap_or_else(|| id_of(&p.files[0].name)), name: p.name.clone(), good_for: p.good_for.clone(), changes: p.changes, video: p.video, license: p.license.clone(), page: p.page.clone(),
+        size: p.files.iter().map(|f| f.size).sum(), missing: if here(p).is_some() { 0 } else { p.files.iter().filter(|f| !is_there(f, seen, models)).map(|f| f.size).sum() }, fit: fit(p, machine),
     }).collect()
 }
 
@@ -258,6 +261,9 @@ mod tests {
         let seen = Files { encoders: vec!["sub\\qwen_3_4b.safetensors".into()], ..Default::default() };
         let klein = offers(Some(&seen), None, &machine(16, 64)).into_iter().find(|o| o.id == "flux2-klein-4b").unwrap();
         assert_eq!(klein.size - klein.missing, 8044982048);
+        let seen = Files { diffusion: vec!["flux-2-klein-4b-fp8.safetensors".into()], vaes: vec!["flux2-vae.safetensors".into()], ..seen };
+        let klein = offers(Some(&seen), None, &machine(16, 64)).into_iter().find(|o| o.id == "flux2-klein-4b").unwrap();
+        assert_eq!((klein.missing, klein.model.as_str()), (0, "flux-2-klein-4b-fp8"));
     }
 
     #[tokio::test]

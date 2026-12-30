@@ -107,7 +107,8 @@ pub fn root_of(provider: &Provider) -> &str {
 /// The full name of a model that is on, whatever its provider is called here.
 pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
     let provider = config.providers.iter().find(|p| p.preset == preset)?;
-    provider.models.iter().find(|m| same_name(preset, &m.id, model)).map(|m| format!("{}/{}", provider.id, m.id))
+    let lighter = || provider.models.iter().find(|m| preset == comfy::PRESET && crate::comfy_recipes::same_model(&m.id, model));
+    provider.models.iter().find(|m| same_name(preset, &m.id, model)).or_else(lighter).map(|m| format!("{}/{}", provider.id, m.id))
 }
 
 /// The same for a name as `wish` takes it, such as "comfyui/sdxl". Asks nobody.
@@ -608,6 +609,18 @@ pub fn routes() -> Router<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_that_is_here_with_another_precision_is_not_offered_again() {
+        let models = ["flux-2-klein-4b-fp8", "z_image_turbo_bf16", "animagine-xl-4.0", "qwen_image_2.1_turbo_int8_convrot"].map(|id| ModelEntry { id: id.into(), ..Default::default() });
+        let provider = Provider { id: "comfy".into(), preset: comfy::PRESET.into(), models: models.into(), ..Default::default() };
+        let config = Config { providers: vec![provider], ..Default::default() };
+        let here = |id: &str| ready(&config, &format!("{}/{id}", comfy::PRESET));
+        assert_eq!(here("flux2-klein-4b").as_deref(), Some("comfy/flux-2-klein-4b-fp8"));
+        assert_eq!(here("z-image-turbo").as_deref(), Some("comfy/z_image_turbo_bf16"));
+        assert_eq!(here("animagine-xl-4").as_deref(), Some("comfy/animagine-xl-4.0"));
+        assert_eq!((here("sdxl"), here("qwen-image-edit-2511")), (None, None));
+    }
 
     #[test]
     fn the_handbook_names_only_models_that_can_be_had() {
