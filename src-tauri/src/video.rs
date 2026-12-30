@@ -238,7 +238,7 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
         }
     }
     let from_picture = !given(&body).is_empty();
-    let better = crate::improve::on_the_way(&state, &caller, &body, if from_picture { crate::improve::Purpose::VideoFromPicture } else { crate::improve::Purpose::Video }).await;
+    let better = crate::improve::on_the_way(&state, &caller, &mut body, route.targets.first(), if from_picture { crate::improve::Purpose::VideoFromPicture } else { crate::improve::Purpose::Video }).await;
     body.remove("improve");
     if let Some(better) = &better {
         body.insert("prompt".into(), json!(better));

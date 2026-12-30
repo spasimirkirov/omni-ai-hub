@@ -553,10 +553,13 @@ one with the same words and settings and the same picture comes back. Show it, s
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
 - **LoRAs** (ComfyUI): small files that teach a model a style or a character. Without a word from you those the user turned on for the
   model are used. To choose: `"loras": ["ink-style", { "id": "my-hero", "strength": 0.8 }]`; `[]` means none. `GET /v1/hub/loras`
-  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `triggers`, `picture`, `adult`. One for another kind of model is an error `400`.
+  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `triggers`, `about` (what it does, may be empty), `picture`, `adult`. One for another kind of model is an error `400`.
   Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
   **Trigger words** wake a LoRA. The Hub puts its usual ones (`words`) before the prompt. `triggers` are all that it knows: show them as little buttons and send
   what was chosen, `{ "id": "my-hero", "words": ["red cloak"] }`; `[]` adds none. When `picture` is true, `GET /v1/hub/loras/picture?id=my-hero` gives a small one.
+  **Let the chat model choose:** `"loras": "auto"`, or `["auto", "my-hero"]` to add to your own. It reads what each LoRA does, takes at most three that clearly fit
+  the prompt, and writes their trigger words. It never takes one for adults, and when nothing fits none is added. With a chat of your own, give your model the
+  list of `GET /v1/hub/loras` instead, and let it name them in its call.
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
   `"images": ["data:image/png;base64,…"]` (or `[{ "image_url": "data:…" }]`). No links and no `mask`: say in words what to change. It needs a model that can do it.
@@ -570,7 +573,9 @@ one with the same words and settings and the same picture comes back. Show it, s
   they were. Without `improve` your prompt is not touched. Offer it as a switch; it can be
   [remembered](#5-see-what-the-hub-gives-you) for `images` and `video`. To show the words before anything is made: `POST /v1/hub/improve` with
   `{ "text": "a lihgthouse in the foog", "for": "picture" }` answers `{ "text": "…", "model": "…" }`. `for` is `picture`, `change`, `video`,
-  `video_from_picture`, or `message` for a chat message, which stays in its language.
+  `video_from_picture`, or `message` for a chat message, which stays in its language. With `auto` the chat model sees by the words which of them is meant and begins
+  with "Make a picture: ", "Change the picture: " and so on; send `"has_picture": true` when one is chosen. The prompt is written the way the image model in use likes it;
+  `"with": "comfyui/…"` names another one. `loras` in the answer are those that fit, ready for your request.
 - On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
 
 ### What can be set for a model
@@ -590,6 +595,7 @@ GET /v1/hub/models/options?model=comfyui/z_image_turbo_bf16        `image` or `v
 - **What is missing, or is false, cannot be set: do not show it.** `sizes` are ready values for `size`; empty means the size is that of the picture you give. `seconds` and `fps` are there for videos.
 - `best` is what a video model was made for, such as `{ "size": "832x480", "seconds": 5 }`. More takes many times longer and often looks worse: warn the user. `most_frames` is the most pictures
   of one video, so with more `fps` it is over sooner.
+- `about` says in a few words what the model is good for, when that is known: give it to a chat model that has to choose.
 - `loras` is the kind of model: show those of `GET /v1/hub/loras` with the same `for`. Without it the model takes none.
 - `pictures` is how many it cannot do without, `makes_new` whether words alone are enough, `from_picture` whether it takes a picture at all.
 - `404 model_not_found` when nothing is chosen, or the `model` is not known.

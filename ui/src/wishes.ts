@@ -27,6 +27,8 @@ export const QUALITY: [string, string][] = [['small', 'Draft'], ['normal', 'Norm
 
 export const fitting = (loras: Lora[], takes: Takes | null): Lora[] => (takes?.loras ? loras.filter((l) => !l.helper && l.for === takes.loras) : []);
 
+/** A LoRA the chat model chose; `words`: those of its trigger words that it wrote. */
+export interface Picked { id: string; words?: string[] }
 export interface Active { on: boolean; strength: number; off: string[] }
 export function stateOf(lora: Lora, wishes: Wishes): Active {
   const own = wishes.loras[lora.for]?.[lora.id];
@@ -116,7 +118,7 @@ export function tooMuch(takes: Takes, plan: Plan): string {
 }
 
 /** What goes into the request beside the prompt. `given`: it works on a picture; `body`: what is asked for already. */
-export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boolean, body: { size?: unknown; seconds?: unknown; quick?: unknown; negative_prompt?: unknown } = {}): Record<string, unknown> {
+export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boolean, body: { size?: unknown; seconds?: unknown; quick?: unknown; negative_prompt?: unknown; loras?: Picked[] } = {}): Record<string, unknown> {
   const film = takes.service === 'video';
   const like = typeof body.size === 'string' ? body.size : '';
   const { size, seconds, ...plan } = planOf(takes, wishes, like);
@@ -125,8 +127,10 @@ export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boole
   const negative = [wishes.negative.trim(), typeof body.negative_prompt === 'string' ? body.negative_prompt.trim() : ''].filter(Boolean).join(', ');
   const there = fitting(loras, takes);
   // One for adults never changes a picture somebody gave.
-  const used = there.map((l) => ({ l, is: stateOf(l, wishes) })).filter(({ l, is }) => is.on && !(given && l.adult));
-  const own = there.some((l) => wishes.loras[l.for]?.[l.id]);
+  // The chat model adds to what is on; it does not bring back what was turned off here.
+  const pick = (l: Lora) => (l.adult || wishes.loras[l.for]?.[l.id]?.on === false ? undefined : body.loras?.find((p) => p.id === l.id));
+  const used = there.map((l) => { const is = stateOf(l, wishes); const by = pick(l); return { l, is, words: by?.words?.filter((w) => !is.off.includes(w)) ?? (is.off.length ? l.triggers.filter((w) => !is.off.includes(w)) : undefined), on: is.on || !!by }; }).filter(({ l, on }) => on && !(given && l.adult));
+  const own = there.some((l) => wishes.loras[l.for]?.[l.id] || pick(l));
   return {
     ...(size && !itself && { size }),
     // What the chat model asks for stays where nothing was chosen.
@@ -136,7 +140,7 @@ export function wanted(takes: Takes, wishes: Wishes, loras: Lora[], given: boole
     ...(takes.seed && wishes.seed !== null && { seed: wishes.seed }),
     ...(takes.negative_prompt && negative && { negative_prompt: negative }),
     // Nothing is said when nothing was changed: the Hub uses those that are on.
-    ...(own && { loras: used.map(({ l, is }) => ({ id: l.id, strength: is.strength, ...(is.off.length && { words: l.triggers.filter((w) => !is.off.includes(w)) }) })) }),
+    ...(own && { loras: used.map(({ l, is, words }) => ({ id: l.id, strength: is.strength, ...(words && { words }) })) }),
   };
 }
 

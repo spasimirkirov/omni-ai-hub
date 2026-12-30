@@ -255,7 +255,7 @@ async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Valu
     if body.get("prompt").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
         return error_answer(&bad_request("The prompt is missing.", "invalid_prompt"));
     }
-    let better = improve::on_the_way(&state, &caller, &body, if sources.is_empty() { Purpose::Picture } else { Purpose::Change }).await;
+    let better = improve::on_the_way(&state, &caller, &mut body, route.targets.first(), if sources.is_empty() { Purpose::Picture } else { Purpose::Change }).await;
     let prompt = better.as_deref().or(body.get("prompt").and_then(Value::as_str)).unwrap_or_default();
     let n = body.get("n").and_then(Value::as_u64).filter(|n| (1..=10).contains(n)).unwrap_or(1);
     let size = body.get("size").and_then(Value::as_str);

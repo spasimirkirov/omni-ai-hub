@@ -1,7 +1,8 @@
 // The Hub's own tools for a chat: what can make pictures and videos here, getting more of it, and making them.
 import type { Item, Result, Tool } from './agent.ts';
 import { gigabytes } from './live.ts';
-import type { AtAddress, ComfyView } from './types.ts';
+import type { AtAddress, ComfyView, Lora } from './types.ts';
+import type { Picked } from './wishes.ts';
 
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): Tool =>
   ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -40,6 +41,39 @@ export const PICTURE_TOOLS: Tool[] = [
 ];
 
 export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When the user wants a picture, call make_picture at once: the model they have chosen is used by itself, so do not look at picture_models first. Translate what they want into English with care. Only the name of a person, a character or a place stays a name: write it in Latin letters, do not guess another word. Only when the user wants another model, or none is ready, look at picture_models and get the best one that fits this computer with download_picture_model. Do exactly what the user asks of a picture, no more and no less. When the user says what to change, call change_picture at once: do not describe the picture and do not ask first. Ask only when they did not say what they want. When the user says a change did not work, ask for that same change again in plainer words. Never say that a picture is ready or changed unless the tool said so, nor a video unless make_video said so.';
+
+/** The same tools for a model that chooses by itself what to make it with. */
+export const choosing = (tools: Tool[]): Tool[] => tools.map((t) => {
+  if (!['make_picture', 'change_picture', 'make_video'].includes(t.function.name)) return t;
+  const { properties = {}, ...parameters } = t.function.parameters as { properties?: Record<string, unknown> };
+  return { ...t, function: { ...t.function, parameters: { ...parameters, properties: { ...properties,
+    model: { type: 'string', description: 'The model from the list of what is here that fits best. Leave it out for the usual one.' },
+    loras: { type: 'array', items: { type: 'string' }, description: 'Names of LoRAs from the list, at most three, only when they clearly fit. Write their trigger words into the text.' } } } } };
+});
+
+export interface Here { id: string; film: boolean; for?: string; good_for: string }
+/** What is here for pictures and videos, as the chat model reads it. Those for adults are never offered: only the user turns them on. */
+export function whatIsHere(models: Here[], loras: Lora[]): string {
+  if (!models.length) return '';
+  const line = (l: Lora) => `  - LoRA ${l.id}${l.on ? ' (always on)' : ''}${l.about ? `: ${l.about.slice(0, 160)}` : ''}${l.triggers.length ? ` [trigger words: ${l.triggers.slice(0, 8).map((w) => w.slice(0, 80)).join(', ')}]` : ''}`;
+  const told = new Set<string>();
+  const list = [false, true].flatMap((film) => models.filter((m) => m.film === film).slice(0, 12).flatMap((m, i) => {
+    const mine = m.for && !told.has(m.for) ? loras.filter((l) => l.for === m.for && !l.helper && !l.adult).slice(0, 24) : [];
+    const same = m.for && told.has(m.for) && loras.some((l) => l.for === m.for && !l.helper && !l.adult);
+    if (m.for) told.add(m.for);
+    return [`- ${m.id} (${film ? 'videos' : 'pictures'}${i ? '' : ', the usual one'})${m.good_for ? `: ${m.good_for}` : ''}${same ? '. Takes the same LoRAs as the one of its kind above' : ''}`, ...mine.map(line)];
+  }));
+  return ` The user lets you choose what to make it with. Here is all that is ready:\n${list.join('\n')}\nTake the usual model unless another one clearly fits better. A LoRA teaches a model a style, a character or a thing, and works only with the model it stands under. Use one only when it clearly fits what the user asks for: give its name in loras, and write those of its trigger words that fit into the prompt, exactly as they stand. Say in a few words what you used.\n`;
+}
+
+/** What the chat model asked for, by the names that are there. The trigger words it wrote are enough; without any the Hub says all. */
+export function pickedFrom(asked: unknown, prompt: string, loras: Lora[]): Picked[] {
+  const names = (Array.isArray(asked) ? asked : typeof asked === 'string' ? asked.split(',') : []).map((n) => String((n as { id?: unknown; name?: unknown } | null)?.id ?? (n as { name?: unknown } | null)?.name ?? n).trim().replace(/^LoRA /i, '').toLowerCase());
+  return loras.filter((l) => !l.adult && !l.helper && names.includes(l.id.toLowerCase())).slice(0, 3).map((l) => {
+    const words = l.triggers.filter((w) => prompt.toLowerCase().includes(w.toLowerCase()));
+    return { id: l.id, ...(words.length && { words }) };
+  });
+}
 
 export type Which = 'newest' | 'original';
 
@@ -83,8 +117,15 @@ export interface World {
   film: (body: Record<string, unknown>) => Promise<string[]>;
   /** The pictures that are meant, as data: addresses. */
   picture: (which: Which) => Promise<string[]>;
-  /** The user means this model by what they wrote now; if not, the one chosen in the program is used. */
-  meant: (model: string) => boolean;
+  /** The user means this model by what they wrote now, or lets the chat model choose; if not, the one chosen in the program is used. */
+  meant: (model: string, film: boolean) => boolean;
+  /** The user has said which picture the next one is made from. */
+  aimed?: boolean;
+  /** false for one that cannot work on a picture. */
+  takesPicture?: (model: string) => Promise<boolean>;
+  /** The LoRAs the chat model may choose from, and the kind of each model. */
+  loras?: Lora[];
+  kindOf?: (model: string) => string | undefined;
   /** What was made, for a model that can look at it; empty for another. */
   see: (paths: string[]) => Promise<string[]>;
 }
@@ -129,31 +170,39 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   // A model writes names it saw before, often without the part of the provider.
   const said = text('model').toLowerCase();
   const named = ready.find((m) => m.id.toLowerCase() === said) ?? ready.find((m) => m.id.toLowerCase().endsWith(`/${said}`));
-  const model = said && world.meant(named?.id ?? said) ? named?.id ?? text('model') : usual;
+  const picks = pickedFrom(input.loras, wish, world.loras ?? []);
+  const kind = world.loras?.find((l) => l.id === picks[0]?.id)?.for;
+  // A LoRA was named and no model: then the first one it works with.
+  const byLora = !said && kind && world.kindOf && usual && world.kindOf(usual) !== kind ? ready.find((m) => world.kindOf!(m.id) === kind && world.meant(m.id, film))?.id : undefined;
+  const model = said && world.meant(named?.id ?? said, film) ? named?.id ?? text('model') : byLora ?? usual;
   if (!model) return { failed: true, text: `No model for ${film ? 'videos' : 'pictures'} is ready. Look at picture_models and get one.` };
   const known = ready.find((m) => m.id === model);
   if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
   if (!wish) return { failed: true, text: changes ? 'Say what to change.' : 'The prompt is empty.' };
-  const wants = changes || (film && !['', 'none'].includes(text('start')));
+  const wants = changes || (film && (text('start') ? text('start') !== 'none' : !!world.aimed && !!ready.find((m) => m.id === model)?.local));
   const sources = wants ? await world.picture(text('picture') === 'original' ? 'original' : 'newest') : [];
   if (wants && !sources.length) return { failed: true, text: 'There is no picture in this chat yet. Make one with make_picture.' };
   if (!known.local && !(await world.allow(film ? 'Make a video online?' : 'Make a picture online?', `With ${model}. It may cost ${film ? 'a few dollars' : 'money'}. “${wish.slice(0, 300)}”`))) return NO;
+  const used = picks.filter((p) => !world.kindOf || world.loras?.find((l) => l.id === p.id)?.for === world.kindOf(model));
+  const loras = used.length > 0 && known.local && { loras: used };
+  const by = ` Made with ${model.slice(model.indexOf('/') + 1)}${loras ? ` and ${used.map((p) => p.id).join(', ')}` : ''}.`;
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
     const seconds = Number(input.seconds) ? { seconds: Math.min(10, Math.max(1, Number(input.seconds))) } : {};
     const quick = input.quick === true;
     const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
-    const made = await world.film({ model, prompt: wish, ...(known.local && { ...(quick ? { quick } : { ...((text('shape') || !sources.length) && { size: shapes[text('shape')] ?? shapes.wide }), ...seconds }), ...(sources.length && { image: sources.at(-1) }) }) });
-    return { made, text: 'Done. The user sees the video now.' };
+    const made = await world.film({ model, prompt: wish, ...loras, ...(known.local && { ...(quick ? { quick } : { ...((text('shape') || !sources.length) && { size: shapes[text('shape')] ?? shapes.wide }), ...seconds }), ...(sources.length && { image: sources.at(-1) }) }) });
+    return { made, text: `Done. The user sees the video now.${by}` };
   }
   // Models often ask for a new picture where the user works on one that is there. One that only changes pictures gets it.
-  const base = !changes && known.local && !(await world.makesNew(model)) ? await world.picture('newest') : [];
+  // So does one the user has chosen a picture for: they expect to see it changed.
+  const base = !changes && known.local && (!(await world.makesNew(model)) || (world.aimed && (await world.takesPicture?.(model)))) ? await world.picture('newest') : [];
   const made = await world.make(base.length
-    ? { model, prompt: wish, images: base.map((image_url) => ({ image_url })) } : changes
-    ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, images: sources.map((image_url) => ({ image_url })) }
-    : { model, prompt: wish, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes || base.length > 0);
+    ? { model, prompt: wish, ...loras, images: base.map((image_url) => ({ image_url })) } : changes
+    ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, ...loras, images: sources.map((image_url) => ({ image_url })) }
+    : { model, prompt: wish, ...loras, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes || base.length > 0);
   const look = await world.see(made);
-  const done = 'Done. The user sees the picture now.';
+  const done = `Done. The user sees the picture now.${by}`;
   if (!look.length) return { made, text: `${done} You cannot see it, so do not describe how it looks.` };
   return { made, shown: look.length, look, text: `${done} It comes next: look at it, and tell the user in a sentence or two what is really there. If something they asked for is missing, say so and offer to try again.` };
 }

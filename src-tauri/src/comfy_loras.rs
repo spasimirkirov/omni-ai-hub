@@ -12,10 +12,10 @@ use serde_json::{json, Map, Value};
 use crate::comfy_recipes::id_of;
 
 /// The families, and how people know them.
-pub const BASES: [(&str, &str); 13] = [
+pub const BASES: [(&str, &str); 14] = [
     ("flux2-klein", "FLUX.2 Klein 4B"), ("flux2", "FLUX.2, the bigger ones"), ("flux3", "FLUX.3 Klein"), ("flux1", "FLUX.1"), ("z-image", "Z-Image"),
     ("qwen-image", "Qwen Image and Edit"), ("qwen-image-2.1", "Qwen Image 2.1"), ("sdxl", "Stable Diffusion XL"), ("sd15", "Stable Diffusion 1.5"), ("anima", "Anima"),
-    ("wan-14b", "Wan 14B (video)"), ("wan-5b", "Wan 5B (video)"), ("", "Not known"),
+    ("wan-14b", "Wan 14B (video)"), ("wan-5b", "Wan 5B (video)"), ("wan-1.3b", "Wan 1.3B (video)"), ("", "Not known"),
 ];
 
 /// What the user said about one of them.
@@ -28,6 +28,9 @@ pub struct Chosen {
     /// Words the LoRA listens to, put before the prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// What it does, as its maker said where it was downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -39,6 +42,7 @@ pub struct Chosen {
 struct Told {
     base: &'static str,
     words: String,
+    about: String,
     adult: bool,
     /// It has a small picture in it.
     pictured: bool,
@@ -57,6 +61,8 @@ pub struct Lora {
     pub on: bool,
     pub strength: f64,
     pub words: String,
+    /// What it does, in a few words; "" = nobody says. By this a chat model chooses.
+    pub about: String,
     /// The same words one by one, so that a program can use only some of them.
     pub triggers: Vec<String>,
     /// GET /v1/hub/loras/picture?id=… has one.
@@ -103,6 +109,7 @@ fn by_name(text: &str) -> &'static str {
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
     match () {
         _ if has(&["wan2_2_ti2v_5b", "wan22_5b", "wan_5b", "wan2_2_5b"]) => "wan-5b",
+        _ if has(&["wan"]) && has(&["1_3b"]) => "wan-1.3b",
         _ if has(&["wan2", "wan_2", "wan_14b", "wan22"]) => "wan-14b",
         _ if has(&["qwen_image_2_1", "qwen_image21"]) => "qwen-image-2.1",
         _ if has(&["qwen_image", "qwen_edit", "qie_2", "qie2"]) => "qwen-image",
@@ -147,6 +154,7 @@ fn by_parts(parts: &Map<String, Value>) -> &'static str {
         _ if has("blocks") && (has("self_attn") || has("cross_attn")) => match wide(&["self_attn", "cross_attn"]) {
             5120 => "wan-14b",
             3072 => "wan-5b",
+            1536 => "wan-1.3b",
             _ => "",
         },
         _ if has("lora_te2_") => "sdxl",
@@ -161,7 +169,7 @@ fn by_parts(parts: &Map<String, Value>) -> &'static str {
 pub fn is_adult(text: &str) -> bool {
     let name = plain(text);
     name.split('_').any(|w| ["nsfw", "r18", "xxx", "porn", "hentai", "nude", "nudity", "explicit", "sex", "adult", "18+", "naked"].contains(&w))
-        || ["nsfw", "hentai", "undress", "nudify", "porn", "uncensored", "sexy", "lewd", "erotic", "boob", "breast"].iter().any(|w| name.contains(w))
+        || ["nsfw", "hentai", "undress", "nudify", "porn", "uncensored", "sexy", "lewd", "erotic", "boob", "breast", "blowjob", "handjob", "deepthroat", "orgasm", "fuck", "futanari", "bondage", "bdsm", "petplay", "fetish", "cumshot", "creampie", "pussy", "penis", "vagina", "topless", "seductive", "masturbat"].iter().any(|w| name.contains(w))
 }
 
 fn is_helper(file: &str) -> bool {
@@ -183,6 +191,19 @@ fn header(path: &Path) -> Option<Map<String, Value>> {
     serde_json::from_slice(&text).ok()
 }
 
+/// What most of the pictures it was taught with were called: {"folder": {"red cloak": 20}}.
+fn most_said(counted: &str) -> String {
+    let all: Value = serde_json::from_str(counted).unwrap_or_default();
+    let mut tags: Vec<(u64, &str)> = all.as_object().into_iter().flat_map(Map::values).filter_map(Value::as_object).flatten().filter_map(|(tag, n)| Some((n.as_u64()?, tag.trim()))).filter(|(_, tag)| !tag.is_empty() && tag.len() <= 60).collect();
+    tags.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    tags.into_iter().take(8).map(|(_, tag)| tag).collect::<Vec<_>>().join(", ")
+}
+
+/// One line of a text, not too long.
+pub fn in_short(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect()
+}
+
 fn told(file: &str, header: Option<Map<String, Value>>) -> Told {
     let mut parts = header.unwrap_or_default();
     let notes = parts.remove("__metadata__").unwrap_or_default();
@@ -195,7 +216,8 @@ fn told(file: &str, header: Option<Map<String, Value>>) -> Told {
     };
     let words = note("modelspec.trigger_phrase").trim();
     let tags = ["ss_tag_frequency", "modelspec.tags", "modelspec.title", "modelspec.description"].iter().any(|n| is_adult(&note(n).replace(['"', ',', ':', '{', '}', '(', ')'], " ")));
-    Told { base, words: words.chars().take(300).collect(), adult: is_adult(file) || tags, pictured: note("modelspec.thumbnail").starts_with("data:image/") }
+    let about = [note("modelspec.description").to_string(), note("modelspec.tags").to_string(), most_said(note("ss_tag_frequency"))].iter().map(|t| in_short(t)).find(|t| !t.is_empty()).unwrap_or_default();
+    Told { base, about, words: words.chars().take(300).collect(), adult: is_adult(file) || tags, pictured: note("modelspec.thumbnail").starts_with("data:image/") }
 }
 
 /// Read once for each file.
@@ -250,7 +272,7 @@ pub fn all(files: &[(String, Option<PathBuf>)], chosen: &BTreeMap<String, Chosen
         Lora {
             picture: told.pictured || picture_file(kept, &id, path.as_deref()).is_some(), triggers: each(&words), path: path.clone(),
             base: said.base.unwrap_or_else(|| told.base.into()), on: said.on && !helper, strength: if said.strength == 0 { 1.0 } else { f64::from(said.strength) / 100.0 },
-            words, adult: said.adult.unwrap_or(told.adult), helper, id, file: file.clone(),
+            about: said.about.unwrap_or(told.about), words, adult: said.adult.unwrap_or(told.adult), helper, id, file: file.clone(),
         }
     }).collect()
 }
@@ -263,6 +285,78 @@ pub fn base_of(model: &str) -> &'static str {
         "" => "sdxl",
         base => base,
     }
+}
+
+/// What a model of ComfyUI is good for, for a chat model that has to choose; "" = not known.
+pub fn good_for(model: &str) -> &'static str {
+    let name = plain(model.rsplit('/').next().unwrap_or(model));
+    match by_name(&name) {
+        "qwen-image" if name.contains("edit") => "changes a given picture as told and keeps the faces, or joins several pictures into one",
+        "qwen-image" | "qwen-image-2.1" => "new pictures with many things in them, and with readable writing",
+        "flux2-klein" | "flux3" => "quick: photos and art, new pictures and changes to one",
+        "flux2" => "photos and art, new pictures and changes to one",
+        "flux1" => "photos and art, new pictures",
+        "z-image" => "quick: lifelike photos, new pictures",
+        "sdxl" | "sd15" => "art and drawings, new pictures",
+        "anima" => "anime and drawings, new pictures",
+        "wan-1.3b" => "small and simple videos",
+        "wan-14b" if name.contains("i2v") => "the best videos, starting from a picture",
+        "wan-14b" => "the best videos",
+        "wan-5b" => "larger videos, less exact movement",
+        _ => "",
+    }
+}
+
+/// How a prompt for it has to be written, as its makers advise.
+pub fn written_for(model: &str) -> &'static str {
+    let name = plain(model.rsplit('/').next().unwrap_or(model));
+    match by_name(&name) {
+        "qwen-image" if name.contains("edit") => "This model follows instructions: begin with a verb such as Replace, Add, Remove or Change, and name exactly what.",
+        "flux1" | "flux2" | "flux2-klein" | "flux3" => "This model wants flowing prose, as a novelist would describe the scene, with the light in it; never a list of keywords.",
+        "qwen-image" | "qwen-image-2.1" | "z-image" => "This model wants whole plain sentences that say what is where; writing that must be readable goes in quotation marks.",
+        "sdxl" | "sd15" | "anima" => "This model wants short phrases with commas between them, the most important first, at most 50 words; no whole sentences.",
+        "wan-14b" | "wan-5b" | "wan-1.3b" => "This model wants the movement of the subject first, then one movement of the camera, then how fast.",
+        _ => "",
+    }
+}
+
+/// Those a chat model may choose by itself. Never one for adults: only the user turns those on.
+pub fn to_choose<'a>(model: &str, all: &'a [Lora]) -> Vec<&'a Lora> {
+    let base = base_of(model);
+    all.iter().filter(|l| !l.helper && !l.adult && l.base == base).take(30).collect()
+}
+
+/// The list as a chat model reads it.
+pub fn as_list(loras: &[&Lora]) -> String {
+    loras.iter().map(|l| {
+        let words: Vec<String> = l.triggers.iter().take(8).map(|w| w.chars().take(80).collect()).collect();
+        format!("- {}{}{}", l.id, if l.about.is_empty() { String::new() } else { format!(": {}", l.about) }, if words.is_empty() { String::new() } else { format!(" [trigger words: {}]", words.join(", ")) })
+    }).collect::<Vec<_>>().join("\n")
+}
+
+/// "loras": "auto", or "auto" among others: the chat model adds what fits. True when it was asked for; it is taken out.
+pub fn take_auto(body: &mut Map<String, Value>) -> bool {
+    match body.get_mut("loras") {
+        Some(Value::String(one)) if one == "auto" => {
+            body.remove("loras");
+            true
+        }
+        Some(Value::Array(list)) => {
+            let before = list.len();
+            list.retain(|l| l != "auto");
+            before != list.len()
+        }
+        _ => false,
+    }
+}
+
+/// Those that were chosen, for a request. The words that stand in the prompt already are enough; without any of them all are said.
+pub fn picked(chosen: &[&Lora], prompt: &str) -> Vec<Value> {
+    let prompt = prompt.to_lowercase();
+    chosen.iter().map(|l| {
+        let there: Vec<&String> = l.triggers.iter().filter(|w| prompt.contains(&w.to_lowercase())).collect();
+        json!({"id": l.id, "strength": l.strength, "words": if there.is_empty() { l.triggers.iter().collect() } else { there }})
+    }).collect()
 }
 
 /// Which go with this picture: those the program names, else those that are on.
@@ -368,7 +462,7 @@ mod tests {
     }
 
     fn lora(id: &str, base: &str, on: bool, adult: bool) -> Lora {
-        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), triggers: vec![], picture: false, path: None, adult, helper: false }
+        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), about: String::new(), triggers: vec![], picture: false, path: None, adult, helper: false }
     }
 
     #[test]
@@ -414,6 +508,23 @@ mod tests {
         assert_eq!(prompt(json!([{"id": "ink"}])), "ink style, black lines, a cat on Paper");
         assert_eq!(prompt(json!([{"id": "ink", "words": ["black lines"]}])), "black lines, a cat on Paper");
         assert_eq!(prompt(json!([{"id": "ink", "words": []}])), "a cat on Paper");
+    }
+
+    #[test]
+    fn a_chat_model_chooses_from_those_that_fit_and_never_one_for_adults() {
+        let ink = Lora { about: "Ink drawings".into(), triggers: vec!["ink style".into(), "red ink".into()], ..lora("ink", "z-image", false, false) };
+        let all = [ink, lora("late", "z-image", true, true), lora("oil", "sdxl", false, false)];
+        let fit = to_choose("z_image_turbo", &all);
+        assert_eq!(as_list(&fit), "- ink: Ink drawings [trigger words: ink style, red ink]");
+        assert_eq!(picked(&fit, "A fox, Ink Style")[0]["words"], json!(["ink style"]));
+        assert_eq!(picked(&fit, "A fox")[0]["words"], json!(["ink style", "red ink"]));
+        let auto = |loras: Value| { let mut body = json!({ "loras": loras }).as_object().unwrap().clone(); (take_auto(&mut body), body.get("loras").cloned()) };
+        assert_eq!(auto(json!("auto")), (true, None));
+        assert_eq!(auto(json!(["auto", "oil"])), (true, Some(json!(["oil"]))));
+        assert_eq!(auto(json!(["oil"])), (false, Some(json!(["oil"]))));
+        assert_eq!(most_said(r#"{"a": {"fox": 3, "ink": 9}}"#), "ink, fox");
+        assert_eq!((base_of("wan2.1_t2v_1.3B_fp16"), base_of("wan2.2_i2v_high_noise_14B")), ("wan-1.3b", "wan-14b"));
+        assert!(good_for("qwen_image_edit_2511").contains("given picture") && good_for("something").is_empty());
     }
 
     #[test]

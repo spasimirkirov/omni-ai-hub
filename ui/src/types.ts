@@ -107,13 +107,13 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
-export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; triggers: string[]; picture: boolean; adult: boolean; helper: boolean }
+export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; /** What it does; "" = nobody says. */ about: string; triggers: string[]; picture: boolean; adult: boolean; helper: boolean }
 export interface Range { min: number; max: number; usual: number }
 /** What can be set for a picture or a video with one model; what is missing cannot. */
 export interface Takes {
   model: string; service: 'images' | 'video'; sizes: Record<string, Record<string, string>>; n: number; seed: boolean; steps?: Range; cfg?: Range; negative_prompt: boolean; seconds?: Range;
   fps?: Range; /** The most pictures of one video. */ most_frames?: number; /** What the model was made for. */ best?: { size: string; seconds: number };
-  loras?: string; makes_new: boolean; from_picture: boolean; pictures: number;
+  /** What the model is good for. */ about?: string; loras?: string; makes_new: boolean; from_picture: boolean; pictures: number;
 }
 export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null; ended: boolean }
 export interface HuggingFaceView { key_hint: string; who: string | null; ended: boolean }
@@ -128,7 +128,7 @@ export interface FoundModel {
   sizes: { tag: string; size: number; fit: 'fits' | 'slower' | 'too_big' | '' }[]; best: string;
 }
 export interface LoraWanted { from: FoundLora['from']; base: string; words: string; tag: string; newest: boolean; safe: boolean; adult: boolean; next: string }
-export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; account: boolean; hidden: number; folder: string; models: [string, string][] }
+export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; account: boolean; hidden: number; folder: string; /** Each with its kind and what it is good for. */ models: [string, string, string][] }
 export interface Found { preset: string; name: string; models: number }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;

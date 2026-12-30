@@ -18,9 +18,9 @@ async function whole(path: string, json: unknown, job: Job): Promise<{ status: n
   return { status, raw, row };
 }
 
-/** The message of the user, written better by a chat model. */
-export async function improve(model: string, text: string, job: Job): Promise<string> {
-  const { status, raw } = await whole('/hub/improve', { model, text, for: 'message' }, job);
+/** What the user wrote, made by a chat model into the prompt it needs: for a picture, a change to one, a video, or a clearer message. */
+export async function improve(model: string, text: string, picture: boolean, job: Job): Promise<string> {
+  const { status, raw } = await whole('/hub/improve', { model, text, for: 'auto', has_picture: picture }, job);
   if (status >= 300 || !status) throw new Error(api.problemIn(raw) || `HTTP ${status}`);
   return (JSON.parse(raw) as { text: string }).text;
 }

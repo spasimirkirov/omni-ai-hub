@@ -42,6 +42,9 @@ pub struct Takes {
     /// What the model was made for. More takes much longer and often looks worse.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub best: Option<Best>,
+    /// What the model is good for, in a few words.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub about: &'static str,
     /// The kind of LoRAs that fit, as `for` in the list of LoRAs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loras: Option<String>,
@@ -151,7 +154,7 @@ pub fn of_workflow(model: &str, film: bool, make: impl Fn(&Wish) -> Result<Value
         fps: usual_fps.filter(|_| film && faster()).map(|usual| Range { min: 8.0, max: 30.0, usual }),
         most_frames: best.and_then(|b| b.most),
         best: best.map(|b| Best { size: format!("{}x{}", b.size.0, b.size.1), seconds: b.seconds }),
-        loras: (!own).then(|| base.to_string()), makes_new, from_picture, pictures,
+        about: if own { "" } else { crate::comfy_loras::good_for(model) }, loras: (!own).then(|| base.to_string()), makes_new, from_picture, pictures,
     })
 }
 

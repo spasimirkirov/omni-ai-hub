@@ -1014,8 +1014,8 @@ struct LorasView {
     /// How many are not shown because of that.
     hidden: usize,
     folder: String,
-    /// The family of each model that is here.
-    models: Vec<(String, &'static str)>,
+    /// The family of each model that is here, and what it is good for.
+    models: Vec<(String, &'static str, &'static str)>,
 }
 
 #[tauri::command]
@@ -1025,7 +1025,7 @@ async fn loras_view(hub: State<'_, Hub>) -> Answer<LorasView> {
     let mut loras = hub.comfy().loras(&provider).await;
     let before = loras.len();
     loras.retain(|l| adults || !l.adult);
-    let models = provider.models.iter().filter(|m| !m.id.starts_with("workflow/")).map(|m| (m.id.clone(), crate::comfy_loras::base_of(&m.id))).collect();
+    let models = provider.models.iter().filter(|m| !m.id.starts_with("workflow/")).map(|m| (m.id.clone(), crate::comfy_loras::base_of(&m.id), crate::comfy_loras::good_for(&m.id))).collect();
     Ok(LorasView { account: at_civitai(&hub), hidden: before - loras.len(), loras, bases: crate::comfy_loras::BASES.to_vec(), adults, folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
 }
 
@@ -1035,7 +1035,8 @@ fn lora_set(hub: State<'_, Hub>, id: String, chosen: crate::comfy_loras::Chosen)
         return Err("Unknown kind of model".into());
     }
     hub.store.update(|config| {
-        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), ..chosen });
+        let about = chosen.about.clone().or_else(|| config.loras.get(&id)?.about.clone());
+        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), about, ..chosen });
         Ok(())
     })
 }
@@ -1241,6 +1242,7 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
     hub.store.update(|config| {
         let said = config.loras.entry(lora.clone()).or_default();
         said.words = Some(chosen.words).filter(|w| !w.is_empty()).or(said.words.take());
+        said.about = Some(chosen.about).filter(|a| !a.is_empty());
         said.adult = Some(true).filter(|_| chosen.adult).or(said.adult);
         if !known {
             said.base = Some(base);

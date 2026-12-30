@@ -384,6 +384,7 @@ pub struct Chosen {
     /// Where Civitai has a picture of what it does.
     pub picture: Option<String>,
     pub words: String,
+    pub about: String,
     pub adult: bool,
 }
 
@@ -425,9 +426,10 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
             (file.url, file.size) = place_of(client, site, &file.url).await?;
         }
     }
+    let about = crate::comfy_loras::in_short(&format!("{}. {}", found.name, found.about));
     let key = format!("lora-{}", files[0].name.trim_end_matches(".safetensors"));
     let pack = Pack { id: key, name: found.name, good_for: String::new(), changes: false, video: false, license: found.license, page: found.page, files };
-    Ok(Chosen { pack, picture: found.pictures.into_iter().next(), words: found.words, adult: found.adult })
+    Ok(Chosen { pack, picture: found.pictures.into_iter().next(), words: found.words, about, adult: found.adult })
 }
 
 /// Only from where Civitai keeps them. Without one the LoRA is as good.

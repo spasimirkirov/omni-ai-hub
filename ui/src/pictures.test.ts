@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isMeant, pictureOf, usePictures } from './pictures.ts';
+import { choosing, isMeant, pickedFrom, PICTURE_TOOLS, pictureOf, usePictures, whatIsHere } from './pictures.ts';
 import type { World } from './pictures.ts';
-import type { ComfyView } from './types.ts';
+import type { ComfyView, Lora } from './types.ts';
 
 const set = (id: string, more: object = {}) => ({ id, model: `${id}-file`, name: id, good_for: 'Photos.', changes: true, license: 'MIT', page: '', size: 2 ** 33, missing: 2 ** 33, fit: 'fits', ...more });
 function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
@@ -16,6 +16,40 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
   };
   return { w, done };
 }
+
+const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, adult: false, helper: false, ...more });
+const INK = [lora('ink', 'z', { about: 'Ink drawings', triggers: ['ink style', 'red ink'] }), lora('late', 'z', { adult: true, on: true }), lora('walk', 'wan')];
+
+test('a chat model reads what is here, and never of one for adults', () => {
+  const said = whatIsHere([{ id: 'c/z', film: false, for: 'z', good_for: 'photos' }, { id: 'c/z2', film: false, for: 'z', good_for: '' }, { id: 'c/wan', film: true, for: 'wan', good_for: 'videos' }], INK);
+  assert.match(said, /c\/z \(pictures, the usual one\): photos\n {2}- LoRA ink: Ink drawings \[trigger words: ink style, red ink\]\n- c\/z2 \(pictures\)\. Takes the same/);
+  assert.match(said, /c\/wan \(videos, the usual one\): videos\n {2}- LoRA walk/);
+  assert.doesNotMatch(said, /late/);
+  assert.equal(whatIsHere([], INK), '');
+  assert.deepEqual(pickedFrom(['INK', 'late', 'nothing'], 'A fox, Ink style', INK), [{ id: 'ink', words: ['ink style'] }]);
+  assert.deepEqual(pickedFrom([{ name: 'ink' }], 'A fox', INK), [{ id: 'ink' }]);
+  const [make] = choosing(PICTURE_TOOLS).filter((t) => t.function.name === 'make_picture');
+  assert.ok('loras' in (make!.function.parameters as { properties: object }).properties);
+});
+
+test('a LoRA brings the model it works with, and goes with no other', async () => {
+  const kinds: Record<string, string> = { 'c/z': 'z', 'c/other': 'o' };
+  const more = { ready: async () => [{ id: 'c/other', local: true }, { id: 'c/z', local: true }], loras: INK, kindOf: (id: string) => kinds[id] };
+  const { w, done } = world(more);
+  await usePictures('make_picture', { prompt: 'A fox, ink style', loras: ['ink'] }, w);
+  assert.deepEqual((done[0] as [{ model: string; loras: unknown }])[0].model, 'c/z');
+  assert.deepEqual((done[0] as [{ loras: unknown }])[0].loras, [{ id: 'ink', words: ['ink style'] }]);
+  await usePictures('make_picture', { prompt: 'A fox', loras: ['ink'], model: 'c/other' }, w);
+  assert.ok(!('loras' in (done[1] as [object])[0]));
+});
+
+test('the picture the user has chosen is what is worked on', async () => {
+  const { w, done } = world({ aimed: true, takesPicture: async () => true });
+  await usePictures('make_picture', { prompt: 'the fox wears a hat' }, w);
+  assert.deepEqual((done[0] as [{ images: unknown }, boolean])[0].images, [{ image_url: 'data:last' }]);
+  await usePictures('make_video', { prompt: 'it runs' }, w);
+  assert.equal((done[1] as { image: string }).image, 'data:last');
+});
 
 test('the model hears what is ready and what it can get', async () => {
   const said = JSON.parse((await usePictures('picture_models', {}, world().w)).text);

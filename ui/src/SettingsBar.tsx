@@ -9,7 +9,7 @@ import { useHub } from './state.tsx';
 import type { Everything, Lora, LorasView, Range, Takes } from './types.ts';
 import { cx, Input, Mark, ModelSelect, Slider, Toggle } from './ui.tsx';
 import { FILMS, fitting, NOTHING, planOf, planText, QUALITY, readWishes, SHAPES, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
-import type { Custom, Pick, Plan, Wishes } from './wishes.ts';
+import type { Custom, Pick, Picked, Plan, Wishes } from './wishes.ts';
 
 export type Making = 'images' | 'video';
 const kept: Record<Making, Wishes> = { images: readWishes(localStorage.getItem('making-images')), video: readWishes(localStorage.getItem('making-video')) };
@@ -24,6 +24,8 @@ function put(kind: Making, wishes: Wishes) {
   tell();
 }
 export const useWishes = (kind: Making): Wishes => useSyncExternalStore(heard, () => kept[kind]);
+/** A model was chosen in the bar, in place of the one in use. */
+export const choseModel = (kind: Making, uses: Everything['uses']) => kept[kind].model?.over === (inUse(uses, kind)[0] ?? '');
 export function remember(kind: Making, seeds: number[]) { if (seeds.length) { lastSeed[kind] = seeds[0]!; tell(); } }
 
 /** The models for it, the one that is used first. */
@@ -35,7 +37,7 @@ export function modelsFor(all: { uses: Everything['uses']; providers: Everything
 }
 
 /** What the bar adds to a request. */
-export async function asked(kind: Making, model: string, given: boolean, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+export async function asked(kind: Making, model: string, given: boolean, body: Record<string, unknown> & { loras?: Picked[] } = {}): Promise<Record<string, unknown>> {
   const [takes, view] = await Promise.all([api.modelOptions(model).catch(() => null), api.lorasView().catch(() => null)]);
   return takes ? wanted(takes, kept[kind], view?.loras ?? [], given, body) : {};
 }
@@ -257,10 +259,11 @@ function LoraList({ loras, wishes, given, set }: { loras: Lora[]; wishes: Wishes
 }
 
 /** What the next picture or video is made with: only what this model takes. It folds to a narrow strip. */
-export default function SettingsBar({ kind, place, visible, given, like, free, top, better }: {
+export default function SettingsBar({ kind, place, visible, given, like, free, top, better, chooses }: {
   kind: Making; /** It remembers for each place whether it is folded. */ place: string; visible: boolean; given: boolean;
   /** The size of what it starts from, or ''. */ like: string; /** What is not chosen is said in the chat. */ free?: boolean; top?: ReactNode;
   better: { on: boolean; set: (on: boolean) => void; writer: string; about?: string };
+  /** The chat model chooses what fits; `what`: which things. */ chooses: { on: boolean; set: (on: boolean) => void; what: string; about: string };
 }) {
   const { all, go } = useHub();
   const wishes = useWishes(kind);
@@ -292,10 +295,14 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>
       <div className="thin min-h-0 flex-1 overflow-y-auto">
         {top && <div className="px-4 py-3">{top}</div>}
-        <Part title="Model"><ModelSelect label="Model" value={model} options={options.map((o) => ({ ...o, label: o.label.replace(/^workflow\//, '') }))} onChange={(id) => set({ model: id ? { id, over: inUse(all.uses, kind)[0] ?? '' } : undefined })} />
+        <Part title="Model"><ModelSelect label="Model" value={model} options={options.map((o) => ({ ...o, label: o.label.replace(/^workflow\//, '') }))} onChange={(id) => set({ model: id && id !== inUse(all.uses, kind)[0] ? { id, over: inUse(all.uses, kind)[0] ?? '' } : undefined })} />
           <div className="flex items-center gap-2 text-[13px]" title={better.writer ? better.about ?? `${better.writer} corrects your words and writes them the way the model likes them.` : 'Choose a chat model first, under Models in use.'}>
             <span className="min-w-0 flex-1">Write my prompt better first<span className="block truncate text-[12px] text-muted">{better.writer ? `with ${better.writer.slice(better.writer.lastIndexOf('/') + 1)}` : 'needs a chat model'}</span></span>
             <Toggle label="Write my prompt better first" disabled={!better.writer} on={better.on && !!better.writer} onChange={better.set} />
+          </div>
+          <div className="flex items-center gap-2 text-[13px]" title={chooses.about}>
+            <span className="min-w-0 flex-1">Let the AI choose<span className="block truncate text-[12px] text-muted">{better.writer ? chooses.what : 'needs a chat model'}</span></span>
+            <Toggle label="Let the AI choose" disabled={!better.writer} on={chooses.on && !!better.writer} onChange={chooses.set} />
           </div></Part>
         {takes && <>
           {(kind === 'video' ? !!takes.seconds : true) && <Part title={kind === 'video' ? 'What to make' : 'Format'}>

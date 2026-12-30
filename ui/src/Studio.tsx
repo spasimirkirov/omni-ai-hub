@@ -49,6 +49,7 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
   const here = !note || busyIn === session;
   const [error, setError] = useState('');
   const [better, setBetter] = useState(() => localStorage.getItem('improve') !== 'no');
+  const [chooses, setChooses] = useState(() => localStorage.getItem('choose-studio') !== 'no');
   const [code, setCode] = useState<Record<string, unknown>>({});
   const job = useRef(newJob());
   const [before, setBefore] = useState(0);
@@ -120,6 +121,8 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
     try {
       setBefore(await api.doings().then((d) => d.at(-1)?.id ?? 0, () => 0));
       const improve = better && !!writer;
+      // Beside those that are on, if any were set here.
+      const auto = (more: Record<string, unknown>) => (chooses && writer && takes?.loras ? { loras: Array.isArray(more.loras) ? ['auto', ...(more.loras as unknown[])] : 'auto' } : {});
       const sources: string[] = [];
       for (const path of from) { const url = urlOf(path, await api.readMade(path)); sources.push(isFilm(path) ? await lastFrame(url) : url); }
       if (now.stopped) throw new Error(STOPPED);
@@ -129,12 +132,12 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
         // The Hub gives it the shape of the picture.
         const more = await asked(kind, model, given);
         setNote('Beginning the video…');
-        const { cost, ...rest } = await makeFilm(session, { model, prompt: words, improve, ...more, ...(sources.length > 1 ? { images: sources } : start && { image: start }) }, now, (t) => setNote(`The video ${t}`));
+        const { cost, ...rest } = await makeFilm(session, { model, prompt: words, improve, ...more, ...auto(more), ...(sources.length > 1 ? { images: sources } : start && { image: start }) }, now, (t) => setNote(`The video ${t}`));
         done = { ...rest, facts: [model, cost !== undefined && `cost $${cost}`].filter(Boolean).join(' · ') };
       } else {
         const more = await asked(kind, model, given);
         setNote(change ? 'Changing the picture…' : Number(more.n) > 1 ? `Making ${String(more.n)} pictures…` : 'Making the picture…');
-        const { row, ...rest } = await makePictures(session, { model, prompt: words, improve, ...more, ...(change && { images: sources.map((image_url) => ({ image_url })) }) }, change, now);
+        const { row, ...rest } = await makePictures(session, { model, prompt: words, improve, ...more, ...auto(more), ...(change && { images: sources.map((image_url) => ({ image_url })) }) }, change, now);
         done = { ...rest, facts: row ? [`${row.provider}/${row.model}`, seconds(row.total_ms), row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`].filter(Boolean).join(' · ') : '' };
       }
       remember(kind, done.seeds);
@@ -196,7 +199,8 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
         </form>
       </div>
       <SettingsBar kind={kind} place="studio" visible={visible} given={given} like={like}
-        better={{ on: better, writer, set: (on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); } }} />
+        better={{ on: better, writer, set: (on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); } }}
+        chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-studio', on ? 'yes' : 'no'); }, what: 'LoRAs that fit your words', about: 'Your chat model reads what each LoRA does and adds those that fit, with their trigger words. Those you turned on stay. One for adults is never added by itself.' }} />
     </div>
   );
 }

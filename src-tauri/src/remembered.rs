@@ -47,7 +47,7 @@ fn fits(kind: &Kind, value: &Value) -> bool {
         Number(least, most) => value.as_f64().is_some_and(|n| (*least..=*most).contains(&n)),
         Text(max) => text(*max),
         YesNo => value.is_boolean(),
-        Loras => value.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|l| l.as_str().or_else(|| l["id"].as_str()).is_some_and(|n| !n.is_empty() && n.len() <= 300))),
+        Loras => value == "auto" || value.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|l| l.as_str().or_else(|| l["id"].as_str()).is_some_and(|n| !n.is_empty() && n.len() <= 300))),
         Language => value.as_str().is_some_and(language::is_code),
         Voices => value.as_object().is_some_and(|m| m.len() <= 100 && m.iter().all(|(l, v)| language::is_code(l) && v.as_str().is_some_and(|v| !v.is_empty() && v.len() <= 120))),
     }
