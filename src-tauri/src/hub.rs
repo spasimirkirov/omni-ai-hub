@@ -822,36 +822,7 @@ fn engine_at(hub: &Hub, preset: &str) -> Option<(String, String)> {
 /// What is loaded on this computer now, and who fills the graphics card.
 #[tauri::command]
 async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
-    use crate::graphics::{in_lmstudio, in_ollama, title, Loaded};
-    let (comfy, tools) = (hub.store.config().comfy_folder.clone(), hub.tools.dir().to_path_buf());
-    let client = crate::engine::client();
-    let (ollama, lmstudio, basalt) = (engine_at(&hub, "ollama-local"), engine_at(&hub, "lmstudio-local"), engine_at(&hub, crate::basalt::PRESET));
-    let (status, ollama, lmstudio, basalt) = tokio::join!(
-        tokio::task::spawn_blocking(move || crate::graphics::look(&comfy, &tools)),
-        async { if let Some((root, _)) = &ollama { in_ollama(&client, root).await } else { vec![] } },
-        async { if let Some((root, key)) = &lmstudio { in_lmstudio(&client, root, key).await } else { vec![] } },
-        async { if let Some((root, key)) = &basalt { crate::basalt::loaded(&client, root, key).await } else { vec![] } },
-    );
-    let mut status = status.map_err(|e| e.to_string())?.with(ollama.into_iter().chain(lmstudio).chain(basalt).collect());
-    // ComfyUI does not tell which models it holds, only its program is seen.
-    let held = status.held_by("comfyui");
-    if held > 0 {
-        status.loaded.push(Loaded { engine: "comfyui", name: "Models for pictures and videos".into(), program: title("comfyui").into(), held, ..Default::default() });
-    }
-    let voices = hub.speech()?.up();
-    let on_card = voices.iter().filter(|(_, _, device, _)| device != "cpu").count();
-    for (id, name, device, pids) in voices {
-        let held = match status.held_in(&pids) {
-            _ if device == "cpu" => 0,
-            // Which one takes how much is not known: only the sum of all.
-            0 if on_card == 1 => status.held_by("speech"),
-            held => held,
-        };
-        let ram = crate::graphics::ram_of(&pids);
-        let about = if device == "cpu" { "on the processor" } else { "on the graphics card" };
-        status.loaded.push(Loaded { engine: "speech", id: id.into(), name: name.into(), program: "Voice and hearing".into(), about: about.into(), held, ram });
-    }
-    Ok(status)
+    crate::control::status(&hub.state).await
 }
 
 /// The next question to it loads it again.
@@ -1040,7 +1011,11 @@ fn comfy_delete_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
 /// Downloads a set of files for ComfyUI. Ends when the model is there and turned on; `comfy_view` tells how far it is.
 #[tauri::command]
 async fn comfy_get(hub: State<'_, Hub>, id: String) -> Answer<String> {
-    let model = hub.comfy().get_set(&hub.comfy_provider(), &id).await?;
+    get_set(&hub, &id).await
+}
+
+async fn get_set(hub: &Hub, id: &str) -> Answer<String> {
+    let model = hub.comfy().get_set(&hub.comfy_provider(), id).await?;
     let mut provider = hub.comfy_provider();
     let video = crate::comfy_get::PACKS.iter().any(|p| p.id == id && p.video);
     if !provider.models.iter().any(|m| m.id == model) {
@@ -1173,9 +1148,74 @@ fn answer_wish(hub: State<'_, Hub>, id: u64, word: crate::tool_door::Word) -> An
     hub.state.wishes.answer(id, word)
 }
 
+/// Gets a model a program asked for and turns it on. None: the user has to do something first.
+async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<String>, String> {
+    use crate::control::{entry, fetch_lmstudio, on, provider_of, pull, root_of, OLLAMA};
+    // Two programs may ask for the same: the second one finds it there.
+    static GETTING: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let getting = GETTING.lock().unwrap().entry(wish.key.clone()).or_default().clone();
+    let _one_at_a_time = getting.lock().await;
+    let name = |model: &str| on(&hub.store.config(), wish.preset, model).ok_or_else(|| format!("{} is there, but it could not be turned on.", wish.name));
+    if crate::speech::ENGINES.contains(&wish.preset) {
+        add_known(hub, wish.preset, String::new()).await?;
+        if !wish.voice.is_empty() {
+            hub.speech()?.fetch_voice(wish.preset, &wish.voice).await?;
+        }
+        return name(&wish.model).map(Some);
+    }
+    if wish.preset == comfy::PRESET {
+        if !hub.store.config().providers.iter().any(|p| p.preset == comfy::PRESET) || hub.comfy().models_folder().is_none() {
+            let Some(folder) = hub.comfy().only_one(&hub.comfy_provider()).await else { return Ok(None) };
+            use_comfy(hub, &folder).await?;
+        }
+        let model = get_set(hub, &wish.model).await?;
+        return name(&model).map(Some);
+    }
+    let preset = preset_for(wish.preset).ok_or("Unknown provider")?;
+    if let Some(there) = on(&hub.store.config(), wish.preset, &wish.model) {
+        return Ok(Some(there));
+    }
+    let provider = provider_of(&hub.store.config(), preset);
+    let (client, key) = (crate::engine::client(), hub.store.key(&provider.id));
+    if !wish.installed {
+        if wish.preset == OLLAMA {
+            pull(&client, &hub.tools.history, root_of(&provider), &wish.model, wish.size).await?;
+        } else {
+            fetch_lmstudio(&client, &hub.tools.history, root_of(&provider), &key, &wish.model).await?;
+        }
+    }
+    let offered = list_models(&client, &provider, &key).await.map_err(|e| e.message)?;
+    let new = entry(offered, wish.preset, &wish.model).ok_or_else(|| format!("{} is not in the list of {}.", wish.name, preset.name))?;
+    let id = new.id.clone();
+    // As it is now: the download took its time.
+    let known = hub.store.config().providers.iter().find(|p| p.preset == wish.preset).cloned();
+    let mut provider = known.unwrap_or_else(|| Provider { id: hub.free_id(&crate::config::slugify(preset.name)), kind: "llm".into(), ..provider });
+    if !provider.models.iter().any(|m| m.id == new.id) {
+        provider.models.push(new);
+        hub.save_provider(provider, &KeyChange::Keep, "")?;
+    }
+    name(&id).map(Some)
+}
+
+/// Does what was allowed, and says how it ended.
+async fn carry_out(app: AppHandle, want: crate::offering::Want) {
+    let hub = app.state::<Hub>();
+    let (stage, problem) = match fulfil(&hub, &want).await {
+        Ok(stage) => (stage, String::new()),
+        Err(problem) => (crate::offering::Stage::Failed, problem),
+    };
+    hub.state.wants.finish(want.id, stage, &problem);
+    let _ = app.emit("asking", ());
+}
+
 /// Installs what a program asked for, turns it on and gives it to that program.
 async fn fulfil(hub: &Hub, want: &crate::offering::Want) -> Result<crate::offering::Stage, String> {
     use crate::offering::{one_click, Kind, Stage};
+    if let Some(wish) = &want.wish {
+        let Some(model) = get_model(hub, wish).await? else { return Ok(Stage::NeedsUser) };
+        hub.state.wants.has(want.id, model);
+        return Ok(Stage::Done);
+    }
     if want.kind == Kind::Provider {
         let preset = preset_for(&want.what).ok_or("Unknown provider")?;
         if !one_click(preset) {
@@ -1210,18 +1250,16 @@ async fn fulfil(hub: &Hub, want: &crate::offering::Want) -> Result<crate::offeri
 
 /// The user's answer to a program that wants something installed. The work goes on by itself.
 #[tauri::command]
-fn answer_want(app: AppHandle, hub: State<'_, Hub>, id: u64, allow: bool) -> Answer<()> {
+fn answer_want(app: AppHandle, hub: State<'_, Hub>, id: u64, allow: bool, always: Option<bool>) -> Answer<()> {
     let want = hub.state.wants.answer(id, allow).ok_or("The program stopped waiting")?;
+    if allow && always == Some(true) {
+        hub.store.update(|config| {
+            config.apps.iter_mut().find(|a| a.id == want.app).ok_or("This app was deleted")?.may_get = true;
+            Ok(())
+        })?;
+    }
     if allow {
-        tauri::async_runtime::spawn(async move {
-            let hub = app.state::<Hub>();
-            let (stage, problem) = match fulfil(&hub, &want).await {
-                Ok(stage) => (stage, String::new()),
-                Err(problem) => (crate::offering::Stage::Failed, problem),
-            };
-            hub.state.wants.finish(want.id, stage, &problem);
-            let _ = app.emit("asking", ());
-        });
+        tauri::async_runtime::spawn(carry_out(app, want));
     }
     Ok(())
 }
@@ -1632,6 +1670,18 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                 loop {
                     state.requests.bell.notified().await;
                     show(&window);
+                    let _ = window.emit("asking", ());
+                }
+            });
+            let state = hub.state.clone();
+            tauri::async_runtime::spawn(async move { crate::control::tidy(&state).await });
+            let (state, window) = (hub.state.clone(), handle.clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    state.wants.bell.notified().await;
+                    for want in state.wants.to_begin() {
+                        tauri::async_runtime::spawn(carry_out(window.clone(), want));
+                    }
                     let _ = window.emit("asking", ());
                 }
             });

@@ -32,6 +32,8 @@ export interface AppEntry {
   uses?: Uses;
   /** What it has set for itself, for each ability. */
   settings?: Partial<Record<Service, Record<string, unknown>>>;
+  /** It has models downloaded without a question each time. */
+  may_get?: boolean;
   /** Set when the program connected by itself. */
   program?: string;
   /** The shared tools it may use: by server, those that need no question. */
@@ -40,7 +42,7 @@ export interface AppEntry {
 export interface Program { id: string; name: string; about: string; url: string; place: string; installed: boolean }
 /** Something a program asked the Hub to install or turn on. */
 export interface Want {
-  id: number; app_name: string; kind: 'tool' | 'provider'; what: string; name: string; about: string; warning: string; installed: boolean;
+  id: number; app_name: string; kind: 'tool' | 'provider' | 'model'; size: number; what: string; name: string; about: string; warning: string; installed: boolean;
   status: 'waiting' | 'working' | 'needs_user' | 'done' | 'failed' | 'denied'; problem: string;
 }
 export interface Everything {

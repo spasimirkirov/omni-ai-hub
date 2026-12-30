@@ -22,7 +22,7 @@ use Kind::*;
 
 fn names(ability: &str) -> &'static [(&'static str, Kind)] {
     match ability {
-        "chat" | "vision" => &[("temperature", Number(0.0, 2.0)), ("top_p", Number(0.0, 1.0)), ("max_tokens", Number(1.0, 1e7)), ("reasoning_effort", Text(20))],
+        "chat" | "vision" => &[("temperature", Number(0.0, 2.0)), ("top_p", Number(0.0, 1.0)), ("max_tokens", Number(1.0, 1e7)), ("reasoning_effort", Text(20)), ("context_length", Number(512.0, 2e6))],
         "images" => &[("size", Text(20)), ("quality", Text(20)), ("style", Text(40)), ("background", Text(20)), ("output_format", Text(10)), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0))],
         "video" => &[("size", Text(20)), ("seconds", Number(1.0, 60.0))],
         "tts" => &[("voice", Text(120)), ("voices", Voices), ("language", Language), ("speed", Number(0.25, 4.0)), ("response_format", Text(10)), ("instructions", Text(2000))],
@@ -159,7 +159,7 @@ pub fn speaks(voice: &Value, spoken: &str) -> bool {
 }
 
 /// The first voice for a language: of the exact place if it was named, and one without a condition in its licence.
-fn first(list: &[Value], spoken: &str) -> Option<String> {
+pub fn first(list: &[Value], spoken: &str) -> Option<String> {
     let good = |v: &&Value| v["note"].is_null();
     let mut fit = list.iter().filter(|v| speaks(v, spoken)).collect::<Vec<_>>();
     fit.sort_by_key(|v| (!v["language"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(spoken)), !good(v)));

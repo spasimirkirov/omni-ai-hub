@@ -110,7 +110,7 @@ export const forgetSettings = (id: string, ability: Service) => invoke<void>('fo
 export const deleteApp = (id: string) => invoke<void>('delete_app', { id });
 export const appKey = (id: string) => invoke<string>('app_key', { id });
 export const newKey = (id: string) => invoke<string>('new_key', { id });
-export const answerWant = (id: number, allow: boolean) => invoke<void>('answer_want', { id, allow });
+export const answerWant = (id: number, allow: boolean, always = false) => invoke<void>('answer_want', { id, allow, always });
 export const forgetWant = (id: number) => invoke<void>('forget_want', { id });
 export const answerWish = (id: number, word: 'once' | 'always' | 'no') => invoke<void>('answer_wish', { id, word });
 export const answerProgram = (id: number, allow: boolean) => invoke<void>('answer_program', { id, allow });

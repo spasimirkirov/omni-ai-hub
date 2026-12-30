@@ -375,6 +375,9 @@ pub struct AppEntry {
     /// What it has set for itself, for each ability (remembered.rs).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, crate::remembered::Settings>,
+    /// The user said it may have models downloaded without a question each time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_get: bool,
     /// The program that connected by itself (connect.rs), such as "pal-engine".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,

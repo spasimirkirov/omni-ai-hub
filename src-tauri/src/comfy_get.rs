@@ -62,7 +62,10 @@ pub struct Offer {
 
 /// ComfyUI loads the parts one after another, so the biggest one decides.
 pub fn fit(pack: &Pack, machine: &Machine) -> &'static str {
-    let biggest = pack.files.iter().map(|f| f.size).max().unwrap_or(0);
+    fit_size(pack.files.iter().map(|f| f.size).max().unwrap_or(0), machine)
+}
+
+pub fn fit_size(biggest: u64, machine: &Machine) -> &'static str {
     let card = if machine.shared { machine.ram_total * 7 / 10 } else { machine.cards.iter().map(|c| c.total).max().unwrap_or(0) };
     let ram = if machine.shared { 0 } else { machine.ram_total * 7 / 10 };
     match biggest + GB * 3 / 2 {

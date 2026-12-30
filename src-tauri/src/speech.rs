@@ -205,6 +205,11 @@ fn piper_voice(voice: &PiperVoice) -> Value {
     made
 }
 
+/// Bytes to download before it runs on the processor, without the libraries.
+pub fn size(engine: &str) -> u64 {
+    files(engine, "cpu", PIPER_FIRST).iter().map(|(_, p)| p.size).sum()
+}
+
 pub fn voices(engine: &str) -> Vec<Value> {
     match engine {
         "kokoro" => KOKORO_VOICES.split_whitespace().map(kokoro_voice).collect(),
@@ -301,6 +306,19 @@ impl Speech {
         let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
         get.end(&result);
         result.map(|_| folder)
+    }
+
+    /// The files of this voice are here.
+    pub fn has(&self, engine: &str, voice: &str) -> bool {
+        files(engine, &self.runs_on(engine), voice).iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
+    }
+
+    /// Downloads a voice without speaking.
+    pub async fn fetch_voice(&self, engine: &str, voice: &str) -> Result<(), String> {
+        let one = self.one(engine);
+        let done = self.get(one, &self.runs_on(engine), voice).await.map(drop);
+        *one.progress.lock().unwrap() = Progress::default();
+        done
     }
 
     async fn fetch(&self, one: &One, folder: &Path, missing: &[(String, Package)], size: u64, cancel: &AtomicBool, get: &Get) -> Result<(), String> {

@@ -18,6 +18,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const [limit, setLimit] = useState(app.monthly_limit === undefined ? '' : String(app.monthly_limit / 1e6));
   const [uses, setUses] = useState(app.uses ?? {});
   const [tools, setTools] = useState(app.tools ?? {});
+  const [mayGet, setMayGet] = useState(!!app.may_get);
   const [servers, setServers] = useState<{ id: string; name: string; on: boolean }[]>([]);
   useEffect(() => { void api.toolsView().then((v) => setServers(v.servers), () => {}); }, []);
   const [search, setSearch] = useState('');
@@ -28,7 +29,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const save = async () => {
     try {
       await api.saveApp({
-        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }), ...(Object.keys(uses).length && { uses }), tools,
+        id: app.id, name, enabled: app.enabled, ...(services && { services }), ...(models && { models }), ...(Object.keys(uses).length && { uses }), tools, may_get: mayGet,
         ...(limitValue !== undefined && { monthly_limit: limitValue }),
       });
       await reload();
@@ -69,6 +70,9 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
           </div>
           {!models.length && <p className="mt-2 text-warn">! Nothing is chosen, so it can use no model.</p>}
         </> : <p className="text-muted">It may use every model that is on, also ones you add later.</p>}
+      </Card>
+      <Card title="Downloads" side={<Toggle label={`${app.name} may download models without asking`} on={mayGet} onChange={setMayGet} />}>
+        <p className="text-muted">{mayGet ? `${app.name} may have models and voices for this computer downloaded by itself. You see them in Downloads.` : `You are asked each time ${app.name} wants a model or a voice downloaded.`}</p>
       </Card>
       <Card title="Shared tools" side={<Button onClick={() => go('tools')}>Open Tools</Button>}>
         <p className="mb-2 text-muted">What {app.name} may use besides the models. You are asked before it uses one.</p>

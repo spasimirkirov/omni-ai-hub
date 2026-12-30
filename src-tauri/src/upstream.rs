@@ -403,7 +403,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
         let keys = vec![key.to_string()];
         return Err(map_status(provider, status, &raw[..raw.len().min(MAX_ERROR_BODY)], &keys));
     }
-    parse_model_list(&raw, provider)
+    let mut models = parse_model_list(&raw, provider)?;
+    models.retain(|m| !m.id.starts_with(crate::control::SIZED));
+    Ok(models)
 }
 
 /// The models apps may use: exactly the ticked ones (the provider's list only adds the

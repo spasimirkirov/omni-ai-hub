@@ -13,6 +13,7 @@ mod comfy_get;
 mod comfy_recipes;
 mod config;
 mod connect;
+mod control;
 mod elevenlabs;
 mod doings;
 mod downloads;

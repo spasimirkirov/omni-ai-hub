@@ -879,3 +879,97 @@ async fn what_a_program_has_set_is_remembered_for_it_alone() {
     let (_, now) = put("tts", json!({"settings": null})).await;
     assert_eq!(now["settings"], json!({}));
 }
+
+/// An Ollama with two models; it writes down what it was told.
+async fn small_ollama() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    let told: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+    let seen = told.clone();
+    let url = serve(Router::new().fallback(move |uri: axum::http::Uri, raw: axum::body::Bytes| {
+        let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        seen.lock().unwrap().push((uri.path().into(), body.clone()));
+        let one = |name: &str| json!({"name": name, "capabilities": ["completion"]});
+        let said = match uri.path() {
+            "/api/tags" => json!({"models": [one("on:4b"), one("off:latest"), one("omni-context/on-4b:9000")]}).to_string(),
+            "/api/pull" if body["model"] == "bad:latest" => json!({"error": "no such file"}).to_string(),
+            "/api/pull" => [json!({"status": "pulling manifest"}), json!({"status": "pulling", "digest": "a", "total": 70, "completed": 30}), json!({"status": "pulling", "digest": "a", "total": 70, "completed": 70}), json!({"status": "success"})].map(|l| l.to_string()).join("\n"),
+            _ => json!({"status": "success", "choices": [{"message": {"role": "assistant", "content": "hi"}}]}).to_string(),
+        };
+        async move { ([("content-type", "application/json")], said) }
+    })).await;
+    (url, told)
+}
+
+#[tokio::test]
+async fn a_program_lists_and_asks_for_models_and_downloads_by_itself_only_when_allowed() {
+    let (ollama, _) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        config.apps.push(AppEntry { may_get: true, ..app("free", "omni-free") });
+    }).await;
+    let get = |key: &'static str, path: &str| hub.client.get(format!("{}{path}", hub.url)).bearer_auth(key);
+    let list = |key, path: &'static str| async move { get(key, path).send().await.unwrap().json::<Value>().await.unwrap() };
+    let all = list(KEY, "/v1/hub/models?service=chat").await;
+    let find = |id: &str| all["data"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap_or(Value::Null);
+    let on = find("ollama-local/on:4b");
+    assert_eq!((&on["installed"], &on["usable"], &on["model"]), (&json!(true), &json!(true), &json!("mine/on:4b")));
+    assert_eq!((&find("ollama-local/off:latest")["installed"], &find("ollama-local/off:latest")["model"]), (&json!(true), &Value::Null));
+    assert_eq!(find("ollama-local/gemma4:e4b")["installed"], false);
+    assert!(!all.to_string().contains("omni-context"), "the Hub's own entries are nobody's models");
+    assert_eq!((&all["may_download"], &list("omni-free", "/v1/hub/models").await["may_download"]), (&json!(false), &json!(true)));
+    // Only voices that know the language.
+    let voices = list(KEY, "/v1/hub/models?service=tts&language=bg").await;
+    assert!(voices["data"].as_array().unwrap().iter().all(|m| m["languages"].as_array().is_none_or(|l| l.contains(&json!("bg")))));
+    assert!(!voices["data"].as_array().unwrap().is_empty());
+
+    let want = |key, body: Value| { let hub = &hub; async move { hub.ask_as(key, "/v1/hub/requests", body).await } };
+    let there = want(KEY, json!({"model": "ollama/on:4b"})).await.2;
+    assert_eq!((&there["status"], &there["model"]), (&json!("done"), &json!("mine/on:4b")));
+    for (body, code) in [(json!({"model": "nobody/x"}), "unknown_model"), (json!({"model": "ollama/../x"}), "unknown_model"), (json!({"model": "kokoro/kokoro-82m", "language": "bg"}), "unknown_language"), (json!({"model": "ollama/off", "tool": "browser"}), "invalid_request")] {
+        assert_eq!(want(KEY, body).await.2["error"]["code"], code);
+    }
+    // The user is asked first; for the program that may, the work begins.
+    assert_eq!(want(KEY, json!({"model": "ollama/off"})).await.2["status"], "waiting");
+    assert!(hub.state.wants.to_begin().is_empty());
+    let asked = want("omni-free", json!({"model": "ollama/off"})).await.2;
+    assert_eq!(asked["status"], "working");
+    let begun = hub.state.wants.to_begin();
+    assert_eq!((begun.len(), begun[0].what.as_str(), begun[0].installed), (1, "ollama-local/off:latest", true));
+    hub.state.wants.has(begun[0].id, "mine/off:latest".into());
+    hub.state.wants.finish(begun[0].id, crate::offering::Stage::Done, "");
+    let path = format!("/v1/hub/requests/{}", asked["request"].as_str().unwrap());
+    let done: Value = get("omni-free", &path).send().await.unwrap().json().await.unwrap();
+    assert_eq!((&done["status"], &done["model"]), (&json!("done"), &json!("mine/off:latest")));
+    assert_eq!(get(KEY, &path).send().await.unwrap().json::<Value>().await.unwrap()["status"], "expired", "another program does not see it");
+}
+
+#[tokio::test]
+async fn the_context_a_program_set_is_used_and_not_sent_on() {
+    let (ollama, told) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        config.apps[0].program = Some("first".into());
+    }).await;
+    let set = hub.client.put(format!("{}/v1/hub/abilities/chat", hub.url)).bearer_auth(KEY).json(&json!({"model": "mine/on:4b", "settings": {"context_length": 9000}})).send().await.unwrap();
+    assert_eq!(set.status(), 200);
+    for _ in 0..2 {
+        assert_eq!(hub.chat("mine/on:4b").await.0, 200);
+    }
+    let told = told.lock().unwrap().clone();
+    let chats: Vec<_> = told.iter().filter(|(path, _)| path == "/v1/chat/completions").map(|(_, b)| b.clone()).collect();
+    assert!(chats.iter().all(|b| b["model"] == "omni-context/on-4b:9000" && b.get("context_length").is_none()), "{chats:?}");
+    let made: Vec<_> = told.iter().filter(|(path, _)| path == "/api/create").map(|(_, b)| b.clone()).collect();
+    assert_eq!((made.len(), &made[0]["from"], &made[0]["parameters"]["num_ctx"]), (1, &json!("on:4b"), &json!(9000)));
+    // Somebody else's provider never sees the word.
+    hub.ask("/v1/chat/completions", json!({"model": "a/ok", "context_length": 9000, "messages": [{"role": "user", "content": "x"}]})).await;
+    assert!(!format!("{:?}", hub.seen.0.lock().unwrap()).contains("context_length"));
+}
+
+#[tokio::test]
+async fn ollama_downloads_and_says_how_far_it_is() {
+    let (ollama, _) = small_ollama().await;
+    let history = crate::downloads::History::default();
+    crate::control::pull(&reqwest::Client::new(), &history, &ollama, "new:latest", 100).await.unwrap();
+    let seen = history.list().remove(0);
+    assert_eq!((seen.name.as_str(), seen.state.as_str(), seen.done, seen.size), ("new:latest", "done", 100, 100));
+    assert_eq!(crate::control::pull(&reqwest::Client::new(), &history, &ollama, "bad:latest", 0).await.unwrap_err(), "Ollama: no such file");
+}

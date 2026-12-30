@@ -175,17 +175,19 @@ enum Answer {
     Stream(HeaderMap, reqwest::Response, bool, Option<Busy>),
 }
 
-/// Asks one target. A stream comes back once the provider agreed to answer.
+/// Asks one target. A stream comes back once the provider agreed to answer. `context`: how many tokens it should read.
 async fn ask(
     state: Arc<AppState>,
     format: Format,
+    context: Option<u64>,
     mut body: Map<String, Value>,
     incoming: HeaderMap,
     target: Target,
 ) -> Result<Answer, UpstreamError> {
     let provider = &target.provider;
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    body.insert("model".into(), json!(target.model));
+    let name = crate::control::sized(&state, &target, context).await;
+    body.insert("model".into(), json!(name));
     let mut hide = false;
     if format == Format::Chat && stream && provider.preset().is_some_and(|p| p.stream_usage) {
         let options = body.entry("stream_options").or_insert_with(|| json!({}));
@@ -197,7 +199,7 @@ async fn ask(
             options.insert("include_usage".into(), json!(true));
         }
     }
-    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service()).await };
+    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service(), &name, context).await };
     let mut request = state
         .client
         .post(format.url(provider))
@@ -313,10 +315,12 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
         }
         remembered::fill(caller.app(), format.service(), &mut body);
     }
+    // Our own word: no provider knows it.
+    let context = if state.pal() || format != Format::Chat { None } else { body.remove("context_length").and_then(|n| n.as_f64()).filter(|n| (512.0..=2e6).contains(n)).map(|n| n as u64) };
     let mut call = Call::new(&state, &caller, format.service(), route.alias.clone());
     call.silent = format == Format::CountTokens;
     let answer = try_targets(&state, &route, &mut call, |target| {
-        ask(state.clone(), format, body.clone(), incoming.clone(), target)
+        ask(state.clone(), format, context, body.clone(), incoming.clone(), target)
     })
     .await;
     let (mut headers, body) = match answer {

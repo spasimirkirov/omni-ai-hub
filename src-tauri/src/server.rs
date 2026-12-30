@@ -84,6 +84,8 @@ pub struct AppState {
     pub films: video::Films,
     /// Which models the Hub keeps on the graphics card.
     pub room: crate::room::Room,
+    /// Entries of the Hub in Ollama with a size of context, made since the start.
+    pub sized: tokio::sync::Mutex<std::collections::HashSet<String>>,
     pub doings: crate::doings::Doings,
     pub window: crate::offering::Window,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
@@ -118,6 +120,7 @@ impl AppState {
             speech: OnceLock::new(),
             films: Default::default(),
             room: Default::default(),
+            sized: Default::default(),
             doings: Default::default(),
             window: Default::default(),
             unknown: Mutex::default(),
@@ -492,7 +495,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()) };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))

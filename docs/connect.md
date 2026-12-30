@@ -19,7 +19,8 @@ Your program needs no keys of providers and no list of models.
 | to be connected | `hub.json`, `POST /connect` | [1 to 3](#1-find-omni-ai-hub) |
 | to know what can be used now | `GET /v1/hub`, `GET /v1/models` | [4](#4-use-it), [5](#5-see-what-the-hub-gives-you) |
 | your own model, voice and settings | `PUT /v1/hub/abilities/{id}` | [5](#choose-for-your-own-program-open-the-hub) |
-| something that is not installed yet | `POST /v1/hub/requests` | [6](#6-ask-for-what-is-missing) |
+| to list, download, load and unload models | `GET /v1/hub/models`, `POST /v1/hub/requests`, `/v1/hub/load`, `/v1/hub/unload` | [6](#6-get-and-control-models) |
+| a tool or a provider that is not installed yet | `POST /v1/hub/requests` | [6](#tools-and-providers) |
 | web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
 | to speak and to hear | `POST /v1/audio/speech`, `/v1/audio/transcriptions` | [8](#8-voices-and-hearing-from-the-hub) |
 | chat, and questions about pictures | `POST /v1/chat/completions` | [9](#9-chat-and-vision) |
@@ -143,6 +144,7 @@ your program may use:
   `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
 - `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
   20 seconds: use it on your settings page, not at every start.
+- **Test for the fields, not for the version.** What is missing means an older Hub.
 - Which models there are: `GET /v1/models`. Which voices: `GET /v1/audio/voices`.
 
 ### Choose for your own program, open the Hub
@@ -171,7 +173,7 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 |---|---|
 | `tts` | `voice`, `voices` (`{"bg": "…", "en": "…"}`), `language`, `speed`, `response_format`, `instructions` |
 | `stt` | `language`, `prompt` |
-| `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort` (in `/v1/chat/completions`) |
+| `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
 | `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg` |
 | `video` | `size`, `seconds` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
@@ -184,17 +186,106 @@ chooses again, and your voice is back when that provider is. The user sees all t
 `POST /v1/hub/open` brings the window of the Hub up, with `{ "page": "program" }` on the settings of your program. It takes the
 focus: call it only when the user asked for it.
 
-## 6. Ask for what is missing
+## 6. Get and control models
+
+As with Ollama or LM Studio, but one way for all of them: your program can show every model that can be had, have one downloaded,
+load it, unload it and say how much it reads. `404` for `/v1/hub/models` means an older Hub.
+
+### What there is
+
+`GET /v1/hub/models` lists what runs on this computer: what is here already, and what can be downloaded.
+
+```json
+{ "object": "list", "may_download": false,
+  "engines": { "ollama": { "answers": true, "any_name": true }, "lmstudio": { "answers": false, "any_name": true }, "comfyui": { "answers": true, "any_name": false }, "hub": { "answers": true, "any_name": false } },
+  "data": [{ "id": "piper/piper", "object": "model", "name": "Piper", "about": "…", "services": ["tts"], "languages": ["bg", "de", "en"], "engine": "hub",
+    "size": 63200000, "fit": "fits", "installed": false, "model": null, "usable": false }] }
+```
+
+| Filter | |
+|---|---|
+| `?service=` | `chat`, `vision`, `tts`, `stt`, `image`, `video`, `decision`, `embeddings` |
+| `?language=` | `bg`: voices and hearing that know it, and those that do not say |
+| `?search=` | words in the name or the text |
+| `?installed=` | `true` or `false` |
+
+- `id` is what you ask for below. `model` is what you send in a request; null until it is on in the Hub. `usable`: your program can use it now.
+- `size` is in bytes, 0 when not known. `fit` is `fits`, `slower` (a part goes to the memory of the computer), `too_big` or `""`.
+- `any_name`: that program takes names that are not in the list too: `ollama/<name>` for everything in [Ollama's library](https://ollama.com/library),
+  `lmstudio/<name>` for LM Studio's. `answers` is false when it is not running or not installed: tell the user to start it.
+- `may_download`: the user has allowed your program to download without a question.
+
+### Download
+
+```http
+POST /v1/hub/requests
+{ "model": "ollama/gemma4:e4b" }        or        { "model": "piper/piper", "language": "bg" }
+```
+
+For Piper every voice is a file of its own: say the `language`, or the `voice`, to have the right one. The Hub downloads it, adds what
+is missing (such as Ollama as a provider) and turns the model on. It is not put in use for anybody: choose it with
+[`PUT /v1/hub/abilities/{id}`](#choose-for-your-own-program-open-the-hub).
+
+**The user is asked in the window of the Hub**, and can answer **Always allow**: from then on models and voices for this computer come
+without a question, until the user turns it off in Connections. A model that is too big for the computer is refused.
+
+`202` answers `{ "request": "123", "status": "waiting" }`, or `working` when no question is needed. `"status": "done"` with
+`"request": null` means it is here already. Then ask `GET /v1/hub/requests/123` every second or two:
+
+```json
+{ "request": "123", "status": "working", "problem": "", "progress": { "done": 1200000000, "size": 6580000000, "waiting": false, "note": "", "can_stop": true } }
+{ "request": "123", "status": "done", "problem": "", "model": "ollama-local/gemma4:e4b" }
+```
+
+- `progress` is there only while something is being downloaded. `size` can be 0 at first. `waiting`: another download goes first.
+- `model` at the end is the name for your requests.
+- `DELETE /v1/hub/requests/123` takes the question back, or stops the download. LM Studio's own cannot be stopped from outside (`can_stop` is false).
+
+Errors: `400 unknown_model`, `too_big`, `unknown_language` or `invalid_voice`; `503 engine_not_running` (Ollama or LM Studio does not answer).
+Your program cannot delete models: the user does that.
+
+### Load, unload, what is loaded
+
+```http
+POST /v1/hub/load      { "model": "ollama-local/gemma4:e4b", "context_length": 16384 }
+POST /v1/hub/unload    { "model": "ollama-local/gemma4:e4b" }
+GET  /v1/hub/loaded
+```
+
+- `load` answers when the model is in memory, which can take a minute. You do not have to call it: a question loads the model by itself.
+  Call it when the user opens a chat, so that the first answer is quick. `model` can also be a word such as `chat` or `tts`.
+- `load` and `unload` are for models that are on and run on this computer (`400 not_local` for the others). `409 busy`: it is answering somebody now.
+- `loaded` gives `data` with `model`, `name`, `program`, `about`, `card_bytes` and `ram_bytes`, and `card` with `total` and `used`. `model` is null for one that
+  is not yours to use.
+- The memory is shared by all programs: the Hub makes room by itself when another model is needed.
+
+### How much a model reads: `context_length`
+
+In tokens, 512 to 2000000. For one request it goes into the body of `/v1/chat/completions`; for all of yours, into your settings:
+
+```http
+PUT /v1/hub/abilities/chat
+{ "settings": { "context_length": 16384 } }
+```
+
+- **Ollama:** the Hub keeps an entry of its own there, `omni-context/…`, with the same files, so it takes no place on the disk. The `model` in the answer
+  is that entry; `x-omni-model` has the name you know.
+- **LM Studio:** a model that is loaded with less is loaded again.
+- **Basalt and online providers** have no such setting: it is left out.
+- Bigger takes more memory and is slower. Two programs with different sizes make the model load again each time they take turns, so set it only when you need it.
+
+### Tools and providers
 
 ```http
 POST /v1/hub/requests
 { "tool": "browser" }        or        { "provider": "kokoro" }
 ```
 
-with an `id` from the list. The window of the Hub asks the user, and after a yes the Hub installs it, turns it on and, for a
+with an `id` from `GET /v1/hub`. The window of the Hub asks the user, and after a yes the Hub installs it, turns it on and, for a
 tool, gives it to your program. A provider that needs a key opens its page: the user types the key there, never in your program.
+**Always allow** covers providers that run on this computer, never a tool or one that is online.
 
-`202` answers `{ "request": "123", "status": "waiting" }`; `"status": "done"` without a request means you have it already.
+The answers are the same as for a model:
 Then `GET /v1/hub/requests/123` every second or two:
 
 | `status` | |
@@ -206,7 +297,7 @@ Then `GET /v1/hub/requests/123` every second or two:
 | `failed` | see `problem` |
 | `denied`, `expired` | stop, and do not ask again by yourself |
 
-`DELETE` takes the question back. Ask only when the user presses a button.
+Ask only when the user presses a button.
 
 ## 7. Use the shared tools
 
@@ -316,7 +407,7 @@ The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, neve
 - `n` is 1 to 10. For ComfyUI also `negative_prompt`, `seed`, `steps`, `cfg`; for providers that speak OpenAI's words `quality`,
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
-  `"images": ["data:image/png;base64,…"]`. No links and no `mask`: say in words what to change. It needs a model that can do it.
+  `"images": ["data:image/png;base64,…"]` (or `[{ "image_url": "data:…" }]`). No links and no `mask`: say in words what to change. It needs a model that can do it.
 - On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
 
 ## 11. Videos
@@ -377,6 +468,7 @@ status and `code`. (`/v1/messages` answers in Anthropic's shape.)
 | 403 | `app_disabled`, `not_allowed` | the user turned your program off, or does not give it this. Keep the key |
 | 403 | `origin_forbidden` | you ask from a web page: ask from the main process |
 | 404 | `model_not_found`, `provider_not_found` | nothing is chosen for this, or the model is gone: offer to open the Hub |
+| 409 | `busy` | the model you want to unload is answering somebody: try again in a moment |
 | 413 | `too_large` | a recording over 25 MB |
 | 429 | `rate_limited`, `too_many_requests` | wait, then try again |
 | 502, 503, 504 | `upstream_…`, `comfyui_not_running`, `local_…` | the provider or program behind the Hub does not answer. Try again later |
@@ -498,6 +590,7 @@ with hub.audio.speech.with_streaming_response.create(model="tts", voice="auto", 
 - [ ] The port is read from `hub.json` at every start.
 - [ ] You ask for `chat`, `tts`, `stt`… and not for a model by name, unless the user picked one in your program.
 - [ ] `error.message` is shown to the user.
+- [ ] Models, voices and languages can be chosen in your own settings, from `GET /v1/hub/models`, and a missing one is downloaded with its progress shown.
 
 ## Rules
 

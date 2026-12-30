@@ -54,6 +54,9 @@ leaves it running in the tray.
   fails the next one answers, or the requests are spread between them.
 - **Programs connect with one click:** they find the app, you press Allow, nothing is copied.
   [For developers: everything a program needs](docs/connect.md)
+- **Programs can run it from their own window**, as with Ollama or LM Studio: list the models, voices and languages, download a missing one with
+  its progress, load and unload it, and set how much it reads. You are asked before a download, or allow a program once and for all.
+  [How it works](docs/connect.md#6-get-and-control-models)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
@@ -79,7 +82,11 @@ The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs
 
 | Endpoint | |
 |---|---|
-| `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added; `POST /v1/hub/requests` asks the user to add it |
+| `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added |
+| `GET /v1/hub/models` | [every model for this computer](docs/connect.md#6-get-and-control-models): what is here and what can be downloaded |
+| `POST /v1/hub/requests`, `GET` and `DELETE /v1/hub/requests/{id}` | download a model, or add a tool or a provider: ask, follow, stop |
+| `POST /v1/hub/load`, `/v1/hub/unload`, `GET /v1/hub/loaded` | what is in memory |
+| `PUT /v1/hub/abilities/{id}` | the model and the settings of this program alone |
 | `/mcp` | the [shared tools](docs/tools.md#for-your-other-programs) this program was given (MCP) |
 | `GET /v1/providers` | the providers this app key can use: local or not, what they can do, how many models |
 | `GET /v1/providers/{id}/models` | the models of one provider |

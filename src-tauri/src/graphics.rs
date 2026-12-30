@@ -303,8 +303,19 @@ pub async fn load_ollama(client: &reqwest::Client, root: &str, id: &str) -> bool
     answer.is_ok_and(|a| a.status().is_success())
 }
 
-pub async fn load_lmstudio(client: &reqwest::Client, root: &str, key: &str, id: &str) -> bool {
-    let answer = with_key(client.post(format!("{root}/api/v1/models/load")), key).json(&json!({"model": id})).timeout(LOADING).send().await;
+/// The loaded copies of a model there, and how many tokens each reads.
+pub async fn sizes_in_lmstudio(client: &reqwest::Client, root: &str, key: &str, id: &str) -> Vec<(String, u64)> {
+    let said = read(with_key(client.get(format!("{root}/api/v1/models")), key)).await.unwrap_or_default();
+    let one = said["models"].as_array().into_iter().flatten().filter(|m| m["key"] == id).flat_map(|m| m["loaded_instances"].as_array().into_iter().flatten());
+    one.filter_map(|i| Some((i["id"].as_str()?.to_string(), i["config"]["context_length"].as_u64().unwrap_or(0)))).collect()
+}
+
+pub async fn load_lmstudio(client: &reqwest::Client, root: &str, key: &str, id: &str, context: Option<u64>) -> bool {
+    let mut wish = json!({"model": id});
+    if let Some(tokens) = context {
+        wish["context_length"] = json!(tokens);
+    }
+    let answer = with_key(client.post(format!("{root}/api/v1/models/load")), key).json(&wish).timeout(LOADING).send().await;
     answer.is_ok_and(|a| a.status().is_success())
 }
 
