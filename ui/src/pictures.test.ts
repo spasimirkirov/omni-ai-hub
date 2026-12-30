@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filmSize, usePictures } from './pictures.ts';
+import { filmSize, pictureOf, usePictures } from './pictures.ts';
 import type { World } from './pictures.ts';
 import type { ComfyView } from './types.ts';
 
@@ -12,7 +12,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
-    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], see: async (paths) => paths.map((p) => `data:${p}`), ...more,
+    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], usual: () => '', see: async (paths) => paths.map((p) => `data:${p}`), ...more,
   };
   return { w, done };
 }
@@ -55,19 +55,43 @@ test('a change says only what changes, and the rest is kept', async () => {
   const last = world();
   await usePictures('change_picture', { change: 'Make the hair red.' }, last.w);
   assert.deepEqual(last.done, [[{ model: 'comfyui/here-file', prompt: 'Make the hair red. Keep everything else exactly as it is in the picture.', images: [{ image_url: 'data:last' }] }, true]]);
-  const sent = world({ attached: () => ['data:sent'] });
-  await usePictures('change_picture', { change: 'a blue sky', picture: 'attached' }, sent.w);
-  assert.deepEqual((sent.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:sent' }]);
-  // It names the wrong one, but there is only one it can mean.
-  const other = world({ attached: () => ['data:sent'], last: async () => [] });
-  await usePictures('change_picture', { change: 'a blue sky' }, other.w);
-  assert.deepEqual((other.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:sent' }]);
-  assert.match((await usePictures('change_picture', { change: 'a blue sky' }, world({ last: async () => [] }).w)).text, /make_picture/);
+  const first = world();
+  await usePictures('change_picture', { change: 'a blue sky', picture: 'original' }, first.w);
+  assert.deepEqual((first.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:first' }]);
+  // Whatever else a model writes there means the newest one.
+  const odd = world();
+  await usePictures('change_picture', { change: 'a blue sky', picture: 'attached' }, odd.w);
+  assert.deepEqual((odd.done[0] as [{ images: unknown }])[0].images, [{ image_url: 'data:last' }]);
+  assert.match((await usePictures('change_picture', { change: 'a blue sky' }, world({ picture: async () => [] }).w)).text, /make_picture/);
   assert.equal((await usePictures('change_picture', {}, world().w)).failed, true);
 });
 
+test('the newest picture is meant, whoever it came from', () => {
+  const sent = (...images: string[]) => ({ role: 'user' as const, text: 'x', images });
+  const made = (...paths: string[]) => ({ role: 'assistant' as const, text: '', calls: [{ id: '1', name: 'make_picture', args: '', result: { text: '', made: paths } }] });
+  assert.deepEqual(pictureOf([made('a.png'), sent('data:me')], 'newest'), { urls: ['data:me'] });
+  assert.deepEqual(pictureOf([sent('data:me'), made('a.png', 'b.png'), { role: 'user', text: 'more' }], 'newest'), { path: 'b.png' });
+  assert.deepEqual(pictureOf([made('a.png'), sent('data:1', 'data:2'), made('b.png'), made('film.mp4')], 'newest'), { path: 'b.png' });
+  assert.deepEqual(pictureOf([made('a.png'), sent('data:1', 'data:2'), made('b.png')], 'original'), { urls: ['data:1', 'data:2'] });
+  assert.deepEqual(pictureOf([made('a.png'), made('b.png')], 'original'), { path: 'a.png' });
+  assert.deepEqual(pictureOf([{ role: 'user', text: 'x', unseen: ['data:u'] }], 'newest'), { urls: ['data:u'] });
+  assert.equal(pictureOf([{ role: 'user', text: 'x' }], 'newest'), null);
+});
+
+test('another model chosen under Pictures is used at once, also when the chat repeats the old name', async () => {
+  const now = world({ ready: async () => [{ id: 'comfyui/new', local: true }, { id: 'comfyui/old', local: true }, { id: 'comfyui/third', local: true }], usual: () => 'comfyui/old' });
+  const used = async (input: object) => { now.done.length = 0; const r = await usePictures('change_picture', { change: 'x', ...input }, now.w); return [(now.done[0] as [{ model: string }])[0].model, r.usual, r.text.includes('comfyui/')]; };
+  assert.deepEqual(await used({}), ['comfyui/new', 'comfyui/new', false]);
+  assert.deepEqual(await used({ model: 'comfyui/old' }), ['comfyui/new', 'comfyui/new', false]);
+  assert.deepEqual(await used({ model: 'comfyui/third' }), ['comfyui/third', 'comfyui/new', false]);
+  // Nothing was chosen since: the user may well have asked for it by name.
+  const same = world({ usual: () => 'comfyui/here-file' });
+  await usePictures('make_picture', { prompt: 'x', model: 'comfyui/here-file' }, same.w);
+  assert.equal((same.done[0] as [{ model: string }])[0].model, 'comfyui/here-file');
+});
+
 test('a new picture never fails because it names one to change', async () => {
-  const { w, done } = world({ last: async () => [] });
+  const { w, done } = world({ picture: async () => [] });
   assert.deepEqual((await usePictures('make_picture', { prompt: 'a fox', change: 'last' }, w)).made, ['a.png']);
   assert.equal((done[0] as [unknown, boolean])[1], false);
 });

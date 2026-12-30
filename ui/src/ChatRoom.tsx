@@ -10,7 +10,7 @@ import type { Message } from './context.ts';
 import { gigabytes } from './live.ts';
 import { choices, count, inUse, moment, money, seconds } from './logic.ts';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
-import { PICTURE_ADVICE, PICTURE_TOOLS, usePictures } from './pictures.ts';
+import { PICTURE_ADVICE, PICTURE_TOOLS, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
 import { Words } from './Words.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
@@ -242,7 +242,6 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     setBusy(true);
     talk.begin();
     await keep(now);
-    const made = () => now.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).flatMap((c) => c.result?.made ?? []);
     let mine: ReturnType<typeof readyTools> = [];
     const known = new Set(started.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).map((c) => c.name));
     const useMine = async (tool: (typeof mine)[number], input: Record<string, unknown>): Promise<Result> => {
@@ -275,8 +274,8 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: (body, change) => make(now.id, body, change), film: (body) => film(now.id, body),
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
-      attached: () => now.items.flatMap((i) => (i.role === 'user' && (i.images ?? i.unseen) ? [(i.images ?? i.unseen)!] : [])).at(-1) ?? [],
-      last: async () => { const path = made().filter((p) => !isFilm(p)).at(-1); return path ? [dataUrl(await api.readMade(path))] : []; },
+      picture: async (which) => { const p = pictureOf(now.items, which); return !p ? [] : 'urls' in p ? p.urls : [dataUrl(await api.readMade(p.path))]; },
+      usual: (film) => now.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).filter((c) => (c.name === 'make_video') === film && c.result?.usual).at(-1)?.result?.usual ?? '',
       see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
     });
     try {
@@ -289,7 +288,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
         mine = readyTools((await api.toolsView()).servers, on);
       }
       const limit = (await api.contextSize(model).catch(() => null)) ?? UNKNOWN_SIZE;
-      const about = attached.length && !can('vision') ? ' The user attached a picture. You cannot see it, but change_picture can change it.' : '';
+      const about = attached.length ? ` The user has just sent a picture${can('vision') ? '' : ', which you cannot see'}. If the message says what to change in it, call change_picture now, without a word before it: it changes that picture.` : '';
       await turn({
         items: started.items, summary: started.summary, sizes: { limit, reserve: 4096 }, sees: can('vision'), use,
         tools: () => [...(started.pictures ? PICTURE_TOOLS : []), ...told(mine, known)],

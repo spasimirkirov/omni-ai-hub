@@ -1,5 +1,5 @@
 // The Hub's own tools for a chat: what can make pictures and videos here, getting more of it, and making them.
-import type { Result, Tool } from './agent.ts';
+import type { Item, Result, Tool } from './agent.ts';
 import { gigabytes } from './live.ts';
 import type { AtAddress, ComfyView } from './types.ts';
 
@@ -20,21 +20,21 @@ export const PICTURE_TOOLS: Tool[] = [
     { address: { type: 'string', description: 'https://huggingface.co/owner/model/blob/main/file.safetensors' } }, ['address']),
   tool('make_picture', 'Makes a new picture. The user sees it at once. Describe it in detail, in English. To change a picture that is there already, use change_picture.', {
     prompt: { type: 'string', description: 'What is in the picture' },
-    model: { type: 'string', description: 'A ready model from picture_models. Leave it out for the usual one.' },
+    model: { type: 'string', description: 'Leave it out: the model the user has chosen in the program is used. Only when the user names another one in the chat: its id from picture_models' },
     shape: { type: 'string', enum: Object.keys(SHAPES) },
     negative_prompt: { type: 'string', description: 'What must not be in it' },
   }, ['prompt']),
-  tool('change_picture', 'Changes a picture that is there: the one made last, or the one the user sent. Everything that is not named stays as it is. The user sees the new picture at once.', {
+  tool('change_picture', 'Changes the newest picture of the chat: the one the user has just sent, or the one made last. The program takes the picture by itself, so call this at once when the user says what to change. Everything that is not named stays as it is. The user sees the new picture at once.', {
     change: { type: 'string', description: 'Only what the user asked to change, as a short instruction in English, such as "Replace the red car with a blue bicycle". Do not describe the rest of the picture, and add nothing the user did not ask for.' },
-    picture: { type: 'string', enum: ['last', 'attached'], description: 'last = the one made last; attached = what the user sent last' },
-    model: { type: 'string', description: 'A ready model from picture_models. Leave it out for the usual one.' },
+    picture: { type: 'string', enum: ['newest', 'original'], description: 'Leave it out. Only when the user wants to begin again from the picture before all changes: original' },
+    model: { type: 'string', description: 'Leave it out: the model the user has chosen in the program is used. Only when the user names another one in the chat: its id from picture_models' },
   }, ['change']),
   tool('make_video', 'Makes a short video, from words alone or starting from a picture. It takes minutes. The user sees it when it is ready. Describe what happens and how the camera moves, in English.', {
     prompt: { type: 'string', description: 'What happens in the video' },
     model: { type: 'string', description: 'A ready model that makes videos, from picture_models. Leave it out for the usual one.' },
     shape: { type: 'string', enum: Object.keys(FILM_SHAPES) },
     seconds: { type: 'number', description: 'From 1 to 10; 3 when left out. Longer takes much longer.' },
-    start: { type: 'string', enum: ['none', 'attached', 'last'], description: 'The first picture of the video: none, the one the user sent, or the one made last' },
+    start: { type: 'string', enum: ['none', 'newest'], description: 'The first picture of the video: none, or the newest one of the chat, sent by the user or made here' },
   }, ['prompt']),
 ];
 
@@ -45,7 +45,18 @@ export function filmSize(model: string, width: number, height: number): string {
   return shapes[ratio > 1.2 ? 'wide' : ratio < 0.83 ? 'tall' : 'square']!;
 }
 
-export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Do exactly what the user asks of a picture, no more and no less; when the wish is not clear, ask. When the user says a change did not work, ask for that same change again in plainer words. Never say that a picture is ready or changed unless the tool said so, nor a video unless make_video said so.';
+export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Do exactly what the user asks of a picture, no more and no less. When the user says what to change, call change_picture at once: do not describe the picture and do not ask first. Ask only when they did not say what they want. When the user says a change did not work, ask for that same change again in plainer words. Never say that a picture is ready or changed unless the tool said so, nor a video unless make_video said so.';
+
+export type Which = 'newest' | 'original';
+
+/** The newest picture of a chat, whoever it came from, or the one all changes began with: sent by the user, or a file made here. */
+export function pictureOf(items: Item[], which: Which): { urls: string[] } | { path: string } | null {
+  const all = items.flatMap((i): ({ urls: string[] } | { path: string })[] => {
+    if (i.role === 'user') { const urls = i.images ?? i.unseen; return urls?.length ? [{ urls }] : []; }
+    return (i.calls ?? []).flatMap((c) => c.result?.made ?? []).filter((path) => !/\.(mp4|webm)$/.test(path)).map((path) => ({ path }));
+  });
+  return (which === 'newest' ? all.at(-1) : all.findLast((p) => 'urls' in p) ?? all[0]) ?? null;
+}
 
 export interface Ready { id: string; local: boolean }
 export interface World {
@@ -62,9 +73,10 @@ export interface World {
   getAddress: (address: string) => Promise<string>;
   make: (body: Record<string, unknown>, change: boolean) => Promise<string[]>;
   film: (body: Record<string, unknown>) => Promise<string[]>;
-  /** The pictures the user sent last, and those made last, as data: addresses. */
-  attached: () => string[];
-  last: () => Promise<string[]>;
+  /** The pictures that are meant, as data: addresses. */
+  picture: (which: Which) => Promise<string[]>;
+  /** The model that was the chosen one when this chat last made something of this kind; '' when it did not yet. */
+  usual: (film: boolean) => string;
   /** What was made, for a model that can look at it; empty for another. */
   see: (paths: string[]) => Promise<string[]>;
 }
@@ -105,30 +117,29 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   const changes = name === 'change_picture';
   const wish = text(changes ? 'change' : 'prompt');
   const ready = await (film ? world.readyFilms() : world.ready());
-  const model = text('model') || ready[0]?.id;
+  const usual = ready[0]?.id;
+  // A chat repeats the name it used before; when the user has chosen another model since, that one counts.
+  const model = (text('model') === world.usual(film) ? '' : text('model')) || usual;
   if (!model) return { failed: true, text: `No model for ${film ? 'videos' : 'pictures'} is ready. Look at picture_models and get one.` };
   const known = ready.find((m) => m.id === model);
   if (!known) return { failed: true, text: `"${model}" is not ready. Ready are: ${ready.map((m) => m.id).join(', ') || 'none'}.` };
   if (!wish) return { failed: true, text: changes ? 'Say what to change.' : 'The prompt is empty.' };
-  const from = film ? text('start') : changes ? text('picture') || 'last' : '';
-  let sources = from === 'attached' ? world.attached() : from === 'last' ? await world.last() : [];
-  // Only one of the two is there, so that one is meant.
-  if (changes && !sources.length) sources = from === 'attached' ? await world.last() : world.attached();
-  if (changes && !sources.length) return { failed: true, text: 'There is no picture in this chat yet. Make one with make_picture.' };
-  if (from && from !== 'none' && !sources.length) return { failed: true, text: from === 'last' ? 'No picture was made in this chat yet.' : 'The user has not sent a picture.' };
+  const wants = changes || (film && !['', 'none'].includes(text('start')));
+  const sources = wants ? await world.picture(text('picture') === 'original' ? 'original' : 'newest') : [];
+  if (wants && !sources.length) return { failed: true, text: 'There is no picture in this chat yet. Make one with make_picture.' };
   if (!known.local && !(await world.allow(film ? 'Make a video online?' : 'Make a picture online?', `With ${model}. It may cost ${film ? 'a few dollars' : 'money'}. “${wish.slice(0, 300)}”`))) return NO;
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
     const seconds = Math.min(10, Math.max(1, Number(input.seconds) || 3));
     const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
     const made = await world.film({ model, prompt: wish, ...(known.local && { size: shapes[text('shape')] ?? shapes.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
-    return { made, text: `Done with ${model}. The user sees the video now.` };
+    return { made, usual, text: 'Done. The user sees the video now.' };
   }
   const made = await world.make(changes
     ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, images: sources.map((image_url) => ({ image_url })) }
     : { model, prompt: wish, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes);
   const look = await world.see(made);
-  const said = `Done with ${model}. The user sees the picture now.`;
-  if (!look.length) return { made, text: `${said} You cannot see it, so do not describe how it looks.` };
-  return { made, shown: look.length, look, text: `${said} It comes next: look at it, and tell the user in a sentence or two what is really there. If something they asked for is missing, say so and offer to try again.` };
+  const said = 'Done. The user sees the picture now.';
+  if (!look.length) return { made, usual, text: `${said} You cannot see it, so do not describe how it looks.` };
+  return { made, usual, shown: look.length, look, text: `${said} It comes next: look at it, and tell the user in a sentence or two what is really there. If something they asked for is missing, say so and offer to try again.` };
 }

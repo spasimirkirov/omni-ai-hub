@@ -10,6 +10,8 @@ export interface Tool { type: 'function'; function: { name: string; description:
 /** `made`: files that were made, by their paths. */
 export interface Result {
   text: string; failed?: boolean; made?: string[];
+  /** The model that was chosen for this in the program at that time. */
+  usual?: string;
   /** So many pictures the model should see, and the pictures themselves; those are not kept with the chat. */
   shown?: number; look?: string[];
 }
