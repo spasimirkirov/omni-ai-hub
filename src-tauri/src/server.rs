@@ -84,6 +84,7 @@ pub struct AppState {
     pub films: video::Films,
     /// Which models the Hub keeps on the graphics card.
     pub room: crate::room::Room,
+    pub doings: crate::doings::Doings,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -116,6 +117,7 @@ impl AppState {
             speech: OnceLock::new(),
             films: Default::default(),
             room: Default::default(),
+            doings: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),
             tools: OnceLock::new(),

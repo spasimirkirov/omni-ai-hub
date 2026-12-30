@@ -482,7 +482,7 @@ async fn a_running_basalt_answers_in_every_format() {
 async fn another_chat_model_takes_the_place_of_the_one_before_it() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let note = |State(seen): State<Arc<Mutex<Vec<String>>>>, uri: Uri, Json(body): Json<Value>| async move {
-        let what = if uri.path() == "/api/generate" { format!("unload {} {}", body["model"], body["keep_alive"]) } else { format!("ask {}", body["model"]) };
+        let what = if uri.path() == "/api/generate" { format!("{} {}", if body["keep_alive"] == 0 { "unload" } else { "load" }, body["model"]) } else { format!("ask {}", body["model"]) };
         seen.lock().unwrap().push(what.replace('"', ""));
         Json(json!({"ok": true}))
     };
@@ -515,6 +515,6 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
             assert_eq!(answer.status(), 200, "{path} {}", answer.text().await.unwrap());
         }
         let list = seen.lock().unwrap().join(", ");
-        assert_eq!(list, if on { "ask a, ask small, unload a 0, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
+        assert_eq!(list, if on { "load a, ask a, load small, ask small, unload a, load b, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
     }
 }

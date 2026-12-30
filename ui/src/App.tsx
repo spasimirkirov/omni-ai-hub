@@ -19,6 +19,7 @@ import { ABILITIES, can, choices, inUse, RARE, SERVICE_LABELS } from './logic.ts
 import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
+import { DoingNow } from './Doings.tsx';
 import Update from './Update.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
@@ -88,6 +89,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
         <Title>Manage</Title>
         {LAST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <div className="mt-auto pt-3"><Update /></div>
+        <DoingNow />
         <div className="px-2 text-[12px] text-muted">
           <span className={all.running ? 'text-good' : 'text-bad'} aria-hidden>● </span>
           {all.running ? `Running on port ${all.port}` : 'Not running'}

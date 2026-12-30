@@ -204,6 +204,7 @@ pub fn look(comfy: &str, tools: &Path) -> Status {
 }
 
 const SOON: Duration = Duration::from_secs(3);
+const LOADING: Duration = Duration::from_secs(300);
 
 async fn read(request: reqwest::RequestBuilder) -> Option<Value> {
     request.timeout(SOON).send().await.ok()?.error_for_status().ok()?.json().await.ok()
@@ -254,6 +255,17 @@ fn with_key(request: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuil
 async fn tell(request: reqwest::RequestBuilder, who: &str) -> Result<(), String> {
     let answer = request.timeout(Duration::from_secs(20)).send().await.map_err(|_| format!("{who} did not answer."))?;
     if answer.status().is_success() { Ok(()) } else { Err(format!("{who} did not unload it ({}).", answer.status().as_u16())) }
+}
+
+/// Ends when it is in memory. A big one from a slow disk takes minutes.
+pub async fn load_ollama(client: &reqwest::Client, root: &str, id: &str) -> bool {
+    let answer = client.post(format!("{root}/api/generate")).json(&json!({"model": id})).timeout(LOADING).send().await;
+    answer.is_ok_and(|a| a.status().is_success())
+}
+
+pub async fn load_lmstudio(client: &reqwest::Client, root: &str, key: &str, id: &str) -> bool {
+    let answer = with_key(client.post(format!("{root}/api/v1/models/load")), key).json(&json!({"model": id})).timeout(LOADING).send().await;
+    answer.is_ok_and(|a| a.status().is_success())
 }
 
 /// After the answer it is writing now.

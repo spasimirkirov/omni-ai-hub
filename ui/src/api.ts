@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -31,6 +31,8 @@ export const addressGet = (address: string) => invoke<string>('address_get', { a
 export const comfyView = () => invoke<ComfyView>('comfy_view');
 /** Starts the ComfyUI in this folder and turns on its models; '' uses the one that runs. */
 export const comfyUse = (folder: string) => invoke<Provider>('comfy_use', { folder });
+export const doings = () => invoke<Doing[]>('doings');
+export const loadModel = (ability: Service, model: string) => invoke<void>('load_model', { ability, model });
 export const status = () => invoke<Status>('status');
 export const unload = (engine: string, id: string) => invoke<void>('unload', { engine, id });
 export const comfyRest = () => invoke<void>('comfy_rest');

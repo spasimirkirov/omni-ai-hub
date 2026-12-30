@@ -530,7 +530,25 @@ fn delete_alias(hub: State<'_, Hub>, name: String) -> Answer<()> {
 /// Chooses who answers for an ability: the model in use, then its backups. None: nobody.
 #[tauri::command(async)]
 fn use_model(hub: State<'_, Hub>, ability: String, models: Vec<String>) -> Answer<()> {
-    hub.store.update(|config| config.use_for(&ability, models))
+    let before = hub.store.config().uses.get(&ability).and_then(|list| list.first().cloned());
+    let first = models.first().cloned();
+    hub.store.update(|config| config.use_for(&ability, models))?;
+    if let Some(first) = first.filter(|f| before.as_ref() != Some(f)) {
+        tauri::async_runtime::spawn(crate::room::choose(hub.state.clone(), ability, first));
+    }
+    Ok(())
+}
+
+/// A model was chosen only for one chat: it is loaded now.
+#[tauri::command(async)]
+fn load_model(hub: State<'_, Hub>, ability: String, model: String) {
+    tauri::async_runtime::spawn(crate::room::choose(hub.state.clone(), ability, model));
+}
+
+/// The steps the Hub takes, for the window.
+#[tauri::command]
+fn doings(hub: State<'_, Hub>) -> Vec<crate::doings::Doing> {
+    hub.state.doings.list()
 }
 
 #[tauri::command(async)]
@@ -1430,7 +1448,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, status, unload, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

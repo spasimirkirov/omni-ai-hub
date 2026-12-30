@@ -25,7 +25,7 @@ const LONGEST: Duration = Duration::from_secs(60 * 60);
 const START: Duration = Duration::from_secs(180);
 const SOON: Duration = Duration::from_secs(20);
 const MAX_PICTURE: usize = 100 * 1024 * 1024;
-const OWN: &str = "workflow/";
+pub const OWN: &str = "workflow/";
 
 /// One copy of ComfyUI on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize)]

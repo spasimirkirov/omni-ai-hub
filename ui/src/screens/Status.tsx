@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
+import { Step, useDoings } from '../Doings.tsx';
 import { gigabytes } from '../live.ts';
 import type { Loaded, Status } from '../types.ts';
 import { useHub } from '../state.tsx';
+import { appName } from './Home.tsx';
 import { Button, Card, Note, Screen, Toggle } from '../ui.tsx';
 
 const keyOf = (m: Loaded) => `${m.engine}/${m.id}`;
@@ -12,6 +14,7 @@ export default function StatusScreen() {
   const { all, reload } = useHub();
   const [now, setNow] = useState<Status | null>(null);
   // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
+  const steps = useDoings(1000).slice(-12).reverse();
   const seen = useRef(new Map<string, Loaded>());
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -67,6 +70,12 @@ export default function StatusScreen() {
           <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
         </div>
         {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}
+      </Card>
+      <Card title="What the Hub does">
+        {/* As high as it can get: the page below must not move. */}
+        <ul className="h-72 overflow-hidden">
+          {steps.length ? steps.map((d) => <Step key={d.id} step={d} side={`${d.app ? `${appName(all.apps, d.app)} · ` : ''}${new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`} />) : <li className="text-muted">Nothing since it started.</li>}
+        </ul>
       </Card>
       {card && now.programs.length > 0 && (
         <Card title="What fills the graphics card">

@@ -16,7 +16,10 @@ export interface Result {
 export interface Used extends Call { result?: Result }
 /** `unseen`: pictures for the tools, of a model that cannot look at them. */
 export interface Question { role: 'user'; text: string; images?: string[]; unseen?: string[] }
-export interface Answer { role: 'assistant'; text: string; thinking?: string; calls?: Used[]; error?: string; facts?: string }
+export interface Answer { role: 'assistant'; text: string; thinking?: string; calls?: Used[]; error?: string; facts?: string;
+  /** What the Hub did for it, for the user only. */
+  steps?: { text: string; state: 'now' | 'done' | 'failed'; took_ms: number }[];
+}
 export type Item = Question | Answer;
 /** So many of the first messages are told by `text`. */
 export interface Summary { count: number; text: string }

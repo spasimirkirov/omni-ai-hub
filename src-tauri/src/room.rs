@@ -31,6 +31,9 @@ pub struct Room {
     used: Mutex<BTreeMap<String, Vec<Model>>>,
     asked: Mutex<HashMap<Model, Instant>>,
     busy: Arc<Mutex<HashMap<Model, u32>>>,
+    /// The newest choice for each thing; one that is no longer the newest is not loaded any more.
+    chosen: Mutex<BTreeMap<String, String>>,
+    loading: tokio::sync::Mutex<()>,
 }
 
 /// While it lives its model is answering and is not unloaded.
@@ -122,6 +125,7 @@ fn address(state: &Shared, engine: &str) -> Option<(String, String)> {
 
 async fn unload(state: &Shared, old: &Model) -> bool {
     let Some((root, key)) = address(state, old.engine) else { return false };
+    let step = state.doings.begin("", format!("Unloading {} from {}", old.id, graphics::title(old.engine)));
     let done = match old.engine {
         "ollama" => graphics::unload_ollama(&state.client, &root, &old.id).await,
         _ => graphics::unload_lmstudio(&state.client, &root, &key, &old.id).await,
@@ -131,12 +135,25 @@ async fn unload(state: &Shared, old: &Model) -> bool {
     if done.is_ok() {
         info!("{} leaves the graphics card: another model does its work now", old.full);
     }
-    done.is_ok()
+    let good = done.is_ok();
+    step.end(good);
+    good
 }
 
 /// What a model of this size on the disk takes on the card, about.
 fn need(size: u64) -> u64 {
     size + size / 5 + 512 * MB
+}
+
+/// It is in memory when this ends, if it can be.
+async fn load(state: &Shared, me: &Model, root: &str, key: &str) -> bool {
+    let step = state.doings.begin("", format!("Loading {} into {}", me.id, graphics::title(me.engine)));
+    let good = match me.engine {
+        "ollama" => graphics::load_ollama(&state.client, root, &me.id).await,
+        _ => graphics::load_lmstudio(&state.client, root, key, &me.id).await,
+    };
+    step.end(good);
+    good
 }
 
 /// Still too little room: models nobody chose for anything leave, then what ComfyUI keeps ready.
@@ -146,8 +163,20 @@ async fn fit(state: &Shared, me: &Model, role: &str) {
         "ollama" => (graphics::in_ollama(&state.client, &root).await, graphics::size_in_ollama(&state.client, &root, &me.id).await),
         _ => (graphics::in_lmstudio(&state.client, &root, &key).await, graphics::size_in_lmstudio(&state.client, &root, &key, &me.id).await),
     };
-    let Some(size) = size else { return };
-    if loaded.iter().any(|m| m.id == me.id) || enough(size).await {
+    if loaded.iter().any(|m| m.id == me.id) {
+        return;
+    }
+    if let Some(size) = size {
+        clear(state, me, role, &loaded, size).await;
+    }
+    // LM Studio loads at the question by itself, and then also lets go of it by itself.
+    if me.engine == "ollama" {
+        load(state, me, &root, &key).await;
+    }
+}
+
+async fn clear(state: &Shared, me: &Model, role: &str, loaded: &[Loaded], size: u64) {
+    if enough(size).await {
         return;
     }
     let config = state.store.config();
@@ -164,8 +193,62 @@ async fn fit(state: &Shared, me: &Model, role: &str) {
     }
     let Some(comfy) = state.comfy.get().filter(|c| !c.is_working()) else { return };
     if let Some(provider) = config.providers.iter().find(|p| p.preset == crate::comfy::PRESET) {
+        let step = state.doings.begin("", "Unloading the models of ComfyUI".into());
         comfy.free(provider).await;
         tokio::time::sleep(SETTLE).await;
+        step.end(true);
+    }
+}
+
+/// Somebody chose this model for `ability`: it is loaded now, not at the first question.
+pub async fn choose(state: Shared, ability: String, full: String) {
+    let config = state.store.config();
+    let Some(provider) = config.providers.iter().find(|p| full.starts_with(&format!("{}/", p.id))).cloned() else { return };
+    if state.pal() {
+        return;
+    }
+    let model = full[provider.id.len() + 1..].to_string();
+    state.room.chosen.lock().unwrap().insert(ability.clone(), full.clone());
+    let _one = state.room.loading.lock().await;
+    if state.room.chosen.lock().unwrap().get(&ability) != Some(&full) {
+        return;
+    }
+    let step = |state: &Shared| state.doings.begin("", format!("Loading {model} into {}", provider.name));
+    match provider.preset.as_str() {
+        "ollama-local" | "lmstudio-local" => {
+            let service = if ability == "vision" { "chat" } else { ability.as_str() };
+            let target = Target { key: state.store.key(&provider.id), model: model.clone(), provider: provider.clone() };
+            let _busy = make(&state, &target, service).await;
+            let (Some((root, key)), Some(engine)) = (address(&state, engine_of(&provider.preset).unwrap_or_default()), engine_of(&provider.preset)) else { return };
+            // Ollama has it already, unless room is not made here.
+            let loaded = if engine == "ollama" { graphics::in_ollama(&state.client, &root).await } else { graphics::in_lmstudio(&state.client, &root, &key).await };
+            if !loaded.iter().any(|m| m.id == model) {
+                load(&state, &Model { engine, full, id: model }, &root, &key).await;
+            }
+        }
+        crate::comfy::PRESET if ability == "images" => {
+            let Some(comfy) = state.comfy.get().filter(|c| !c.is_working() && !model.starts_with(crate::comfy::OWN) && !model.contains("edit")) else { return };
+            let step = step(&state);
+            // One that only changes pictures needs one, so it is loaded at the first question.
+            // ComfyUI loads a model only to make something: one step of a small picture nobody keeps.
+            let wish = crate::comfy_recipes::Wish { prompt: "grey".into(), width: 256, height: 256, steps: Some(1), ..Default::default() };
+            step.end(comfy.make(&provider, &model, wish, &[]).await.is_ok());
+        }
+        // Piper is there in a second, and another voice of it may not be downloaded yet.
+        engine @ ("kokoro" | "whisper" | "parakeet") => {
+            let Some(speech) = state.speech.get() else { return };
+            if config.settings.make_room {
+                let other: &[&str] = if engine == "kokoro" { &["piper"] } else { &["whisper", "parakeet"] };
+                for old in speech.up().into_iter().filter(|(id, ..)| *id != engine && other.contains(id)) {
+                    let step = state.doings.begin("", format!("Unloading {}", old.1));
+                    speech.unload(old.0).await;
+                    step.end(true);
+                }
+            }
+            let step = step(&state);
+            step.end(speech.check(engine).await.is_ok());
+        }
+        _ => {}
     }
 }
 

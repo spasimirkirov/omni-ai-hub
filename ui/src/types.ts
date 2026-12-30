@@ -104,3 +104,5 @@ export type Played =
 /** A model that is in memory now. `held`: bytes, 0 when the program does not tell. */
 export interface Loaded { engine: string; id: string; name: string; program: string; about: string; held: number }
 export interface Status { card: { name: string; total: number; used: number } | null; loaded: Loaded[]; programs: { name: string; held: number }[]; rest: number }
+/** One step of the Hub. `app`: the program that asked, '' for the Hub's own work. */
+export interface Doing { id: number; at: number; text: string; app: string; state: 'now' | 'done' | 'failed'; took_ms: number }
