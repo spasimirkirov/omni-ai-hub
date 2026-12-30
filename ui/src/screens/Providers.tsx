@@ -11,7 +11,8 @@ import GetModels from '../GetModels.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
 import { HuggingFaceCard } from '../HuggingFace.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
-import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
+import type { ModelLine } from '../logic.ts';
+import { allowedServices, does, doing, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
 import { Tabs } from '../Sections.tsx';
 import SignIn from '../SignIn.tsx';
@@ -20,8 +21,10 @@ import { partOf } from '../downloads.ts';
 import { saysOf, useDownload, useWork } from '../working.ts';
 import { OwnVoices } from '../OwnVoices.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
+import { AllSwitches, DataTable, Filters } from '../Table.tsx';
+import type { Column } from '../Table.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Tabs as Switch, Toast, Toggle, useParts, useSwitched } from '../ui.tsx';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Tabs as Switch, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
@@ -202,8 +205,6 @@ function ComfyUse({ id, services }: { id: string; services: Service[] }) {
   return <Button className="!px-3 !py-1 text-[13px]" title={`Use it for ${SERVICE_LABELS[ability]}`} onClick={() => void api.useModel(ability, [id, ...uses.slice(1).filter((u) => u !== id)]).then(reload, () => {})}>Use</Button>;
 }
 
-const SHOWN = 50;
-
 function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   { provider: Provider | null; preset: Preset; /** One more on another computer. */ another: boolean; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
   const { all, reload } = useHub();
@@ -216,7 +217,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
   const [offered, setOffered] = useState<OfferedModel[] | null>(null);
   const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<Service | ''>('');
+  const [kinds, setKinds] = useState<Service[]>([]);
   const [dialog, setDialog] = useState<'manual' | 'delete' | null>(null);
   const [changing, setChanging] = useState('');
   const [state, setState] = useState<{ busy: '' | 'load' | 'save'; tone: 'good' | 'bad'; text: string }>({ busy: '', tone: 'good', text: '' });
@@ -238,8 +239,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const comfy = isComfy || gets ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
   const { all: lines, shown, tabs: which, tab: which_ } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
-    (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
-  const { part, pager } = useParts(shown, SHOWN, `${which_} ${kind} ${search}`);
+    (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && kinds.every((k) => does(l).includes(k)));
   const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
@@ -282,7 +282,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
     } catch (e) { setState({ busy: '', tone: 'bad', text: api.errorText(e) }); }
   };
   const put = (m: ModelEntry) => setModels((all) => (all.some((x) => x.id === m.id) ? all.map((x) => (x.id === m.id ? m : x)) : [...all, m]));
-  const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.price && { price: l.price }), ...(l.manual && { manual: true }), ...(l.privacy && { privacy: l.privacy }) });
+  const entry = (l: ModelEntry): ModelEntry => ({ id: l.id, services: l.services, ...(l.off?.length && { off: l.off }), ...(l.price && { price: l.price }), ...(l.manual && { manual: true }), ...(l.privacy && { privacy: l.privacy }) });
   const unofficial = preset.category === 'unofficial';
   const fixed = preset.category === 'cloud' || unofficial;
 
@@ -317,43 +317,58 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       </Card>
   );
   const whatIs = (id: string) => (isComfy ? comfyModel(mine.view, id) : null);
+  const every = (ids: string[], on: boolean) => setModels((all) => on ? [...all, ...lines.filter((l) => ids.includes(l.id) && !all.some((m) => m.id === l.id)).map(entry)] : all.filter((m) => !ids.includes(m.id)));
+  const has_ = allowed.filter((k) => lines.some((l) => does(l).includes(k)));
+  const price = (l: ModelLine) => l.price ?? l.catalogPrice ?? (l.free ? { in: 0, out: 0 } : null);
+  const costs = lines.some((l) => l.price ?? l.catalogPrice);
+  const columns: Column<ModelLine>[] = [
+    { id: 'on', title: 'In the Hub', className: 'w-24', cell: (l) => <Toggle label={l.id} on={l.on} onChange={(on) => every([l.id], on)} /> },
+    { id: 'name', title: 'Model', by: (l) => (whatIs(l.id)?.name ?? l.id).toLowerCase(), cell: (l) => (
+      <span className="block min-w-0" title={l.id}>
+        <span className={cx('block truncate', whatIs(l.id) && 'font-semibold')}>{whatIs(l.id)?.name ?? l.id}</span>
+        {whatIs(l.id) && <span className="block truncate text-[13px] text-muted">{whatIs(l.id)!.about}</span>}
+        {whatIs(l.id) && <span className="block truncate text-[12px] text-muted/70">{l.id}</span>}
+        <span className="flex flex-wrap gap-x-2 text-[12px]">
+          {l.free && <span className="text-good">free</span>}
+          {l.privacy && <span className={l.privacy === 'anonymized' ? 'text-muted' : 'text-good'} title={PRIVACY[l.privacy][1]}>{PRIVACY[l.privacy][0]}</span>}
+          {l.manual && <span className="text-muted">by hand</span>}
+          {l.on && !l.services.length && <span className="text-muted" title="Switched off under Models in use">programs do not see it</span>}
+          {offered && !l.listed && !l.manual && <span className="text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}
+        </span>
+      </span>) },
+    { id: 'does', title: 'What it does', by: (l) => does(l).join(' '), className: costs ? 'w-1/4 max-[1000px]:hidden' : 'w-1/3', cell: (l) => (changing === l.id && l.on
+      ? <Abilities allowed={allowed} services={does(l)} onChange={(services) => services.length && put(doing(entry(l), services))} /> : <Chips services={does(l)} />) },
+    ...(costs ? [
+      { id: 'in', title: '$ in', by: (l) => price(l)?.in, right: true, className: 'w-20', cell: (l) => (price(l) ? perMillion(price(l)!.in) : <span className="text-muted">–</span>) },
+      { id: 'out', title: '$ out', by: (l) => price(l)?.out, right: true, className: 'w-20', cell: (l) => (price(l) ? perMillion(price(l)!.out) : <span className="text-muted">–</span>) },
+    ] satisfies Column<ModelLine>[] : []),
+    ...(allowed.length > 1 || isComfy ? [{ id: 'more', title: 'Actions', quiet: true, right: true, className: isComfy ? 'w-48' : 'w-20', cell: (l) => (
+      <span className="inline-flex flex-wrap justify-end gap-1">
+        {isComfy && provider && <ComfyUse id={`${provider.id}/${l.id}`} services={does(l)} />}
+        {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
+        {isComfy && !!mine.view?.folder && !l.id.startsWith('workflow/') && <Button look="quiet" className="!px-1.5 !py-0 text-[13px]" aria-label={`Delete ${l.id} from the disk`} onClick={() => setDeleting(l.id)}>Delete</Button>}
+      </span>) }] satisfies Column<ModelLine>[] : []),
+  ];
   const list = (
       <Card title={`Models (${models.length} on)`} side={<>
         {!offered && quiet && !state.busy && <span role="status" className={cx('text-[13px]', quiet === 'failed' ? 'text-warn' : 'text-muted')}>{quiet === 'asking' ? 'Looking for all its models…' : '! It does not answer, so only those you added are here.'}</span>}
         <Button onClick={() => setDialog('manual')}>Add by hand</Button>
         {!mine.view?.models.length && <Button look={offered || quiet === 'asking' ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered || quiet ? 'Load again' : 'Test and load models'}</Button>}
       </>}>
-        {isComfy && <p className="-mt-2 mb-4 max-w-[100ch] text-muted">These are on your disk. A switch that is on means your programs may ask for the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
-        {lines.length > 0 && (
-          <div className="mb-2 flex gap-2">
+        {isComfy && <p className="-mt-2 mb-4 max-w-[100ch] text-muted">These are on your disk. A switch that is on means the Hub has the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
+        {lines.length > 0 && <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             {which}
-            <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <Select aria-label="Kind" className="!w-44" value={kind} onChange={(e) => setKind(e.target.value as Service | '')}>
-              <option value="">Every kind</option>{allowed.map((s) => <option key={s} value={s}>{SERVICE_LABELS[s]}</option>)}
-            </Select>
+            <Input aria-label="Search models" placeholder="Search" className="!w-auto min-w-40 flex-1" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <AllSwitches rows={shown} onSwitch={every} />
           </div>
-        )}
-        {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those your programs may use.</p>}
+          {has_.length > 1 && <div className="mb-3"><Filters label="What a model has to do" value={kinds} onChange={setKinds}
+            options={has_.map((k) => ({ id: k, name: SERVICE_LABELS[k], count: lines.filter((l) => does(l).includes(k)).length, title: `Only those that do ${SERVICE_LABELS[k]}. Press more than one for models that do all of them.` }))} /></div>}
+        </>}
+        {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those you want in the Hub.</p>}
+        {!isComfy && lines.length > 0 && <p className="-mt-1 mb-3 text-[13px] text-muted">Those that are on come under Models in use. There you choose which of them the Playground and your programs see.</p>}
         {isComfy && !!mine.view?.missing.length && <p className="mb-2 text-[13px] text-warn">! {mine.view.missing.map(([id, name]) => `${id} also needs ${name}`).join('; ')}.</p>}
-        <ul>
-          {part.map((l) => (
-            <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
-              <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
-              <span className="min-w-[200px] flex-1 truncate" title={l.id}>{whatIs(l.id) ? <><b className="font-semibold">{whatIs(l.id)!.name}</b><span className="ml-2 text-[13px] text-muted">{whatIs(l.id)!.about}</span><span className="block truncate text-[12px] text-muted/70">{l.id}</span></> : l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
-                {l.privacy && <span className={cx('ml-2 text-[12px]', l.privacy === 'anonymized' ? 'text-muted' : 'text-good')} title={PRIVACY[l.privacy][1]}>{PRIVACY[l.privacy][0]}</span>}
-                {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
-                {offered && !l.listed && !l.manual && <span className="ml-2 text-[12px] text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}</span>
-              {changing === l.id && l.on
-                ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
-                : <Chips services={l.services} />}
-              {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
-              {isComfy && !!mine.view?.folder && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', l.id.startsWith('workflow/') && 'invisible')} aria-label={`Delete ${l.id} from the disk`} onClick={() => setDeleting(l.id)}>Delete</Button>}
-              {isComfy ? <span className="w-28 text-right">{provider && <ComfyUse id={`${provider.id}/${l.id}`} services={l.services} />}</span> : <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>}
-            </li>
-          ))}
-        </ul>
-        {lines.length > 0 && !shown.length && <p className="py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
-        {pager}
+        {lines.length > 0 && <DataTable id={`models-${isComfy ? 'comfy' : 'all'}`} label="Models" rows={shown} columns={columns} keyOf={(l) => l.id} of={`${which_} ${kinds} ${search}`} empty="Nothing here. Look under another tab, or press fewer filters." />}
         {lines.some((l) => l.price ?? l.catalogPrice) && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
   );

@@ -79,7 +79,7 @@ const CHAPTERS: Chapter[] = [
       'The wand under the message writes the prompt for you, in English when it is for a picture or a video. Read it, change it, and send it. Press again to get your own words back.',
       'Turn a LoRA on there and the next picture is made with it. Its trigger words open with the little arrow beside it: press those you want. What is on under Providers stays as it is.',
       'A seed is the number a picture grows from. Press it under a picture you like: the same seed with the same words gives the same picture, so you can change one thing at a time.',
-      'Text to Image, Image Edit, Upscale, ControlNet: Providers, ComfyUI, Get workflows. Choose by the picture, press Set up, and the Hub gets every file it needs.',
+      'Text to Image, Image Edit, Upscale, ControlNet: Providers, ComfyUI, Get workflows. Choose what it does, press Look and set up, and the Hub shows and gets the files it needs.',
       'Video packs, on the same page, are a video model with LoRAs that go with it: camera moves, effects, styles, and NSFW ones. Look inside, take away what you do not want, and press once.',
       'Delete, beside a model under Models, removes its files from your disk, with the LoRAs that only it can use. You see the whole list first.',
       'NSFW LoRAs are off. They need your Civitai account and your word that you are 18 or older.',
@@ -197,7 +197,7 @@ function How() {
       <Card title="How to begin">
         <ol>
           <Step n={1} title="Add a provider" side={<Button onClick={() => go('providers')}>Open Providers</Button>}>A provider is where models come from: a program on your computer, such as Ollama, or a service online, such as OpenRouter. One is enough to begin.</Step>
-          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do. Press Use beside a model. Under “If it fails” choose a second one, and it answers when the first does not.</Step>
+          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do, with the models you turned on in Providers. The switch says whether the Playground and your programs see one. Press Use beside the one that is to answer. Under “If it fails” choose a second one, and it answers when the first does not.</Step>
           <Step n={3} title="Try it" side={<Button onClick={() => go('play')}>Open the Playground</Button>}>Talk to it, let it make a picture, or have it read aloud, without any other program.</Step>
           <Step n={4} title="Connect your programs" side={<Button onClick={() => go('connections')}>Open Connections</Button>}>A program that knows the Hub asks by itself, and you press Allow. Any other gets the address {base}/v1 and a key.</Step>
         </ol>
@@ -412,7 +412,7 @@ const HELP: [string, ReactNode][] = [
   ['A picture is not what I asked for', 'Under Playground, Pictures open “The prompt it got”. If your chat model changed your wish, turn off “Write my prompt better first”, or say it in shorter sentences.'],
   ['A workflow says it needs a picture', 'It works on one. In the Playground choose a picture under the big one, or press Upload. When it needs two, press + on the second.'],
   ['A picture or a video was not made', 'The reason stands in red under the call, whatever the model says of it. When it is not clear, the model can search the web for it, if Web search is on under Tools, and tells you what to do.'],
-  ['A workflow needs nodes I do not have', 'They are small programs made by others, so the Hub does not install them. Open ComfyUI, press Manager and install the pack that is named, then set the workflow up again.'],
+  ['A workflow needs nodes I do not have', 'They are small programs made by others, so the Hub does not install them. The Hub gets the other files and puts the workflow in ComfyUI. Open it there, press Manager, Install missing custom nodes, then take it under UI workflows.'],
   ['It says it cannot search or open files', 'Turn on the tool under the message. If it still does not use it, the model cannot call tools: take one from this book.'],
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],
   ['The Edge voices closed the connection', 'Microsoft does that at times. The Hub tries five times by itself. Try again in a minute, or take another voice.'],

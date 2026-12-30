@@ -59,6 +59,11 @@ pub fn kind(flow: &Value) -> &'static str {
     }
 }
 
+/// Nodes that only the window knows: notes, and wires without a line (KJNodes, rgthree). They do no work.
+pub fn is_only_drawn(class: &str) -> bool {
+    matches!(class, "Note" | "MarkdownNote" | "Reroute" | "PrimitiveNode" | "SetNode" | "GetNode" | "Label (rgthree)" | "Bookmark (rgthree)" | "Fast Groups Muter (rgthree)" | "Fast Groups Bypasser (rgthree)" | "Fast Muter (rgthree)" | "Fast Bypasser (rgthree)")
+}
+
 /// Has it a place for words? Without the nodes of ComfyUI at hand this is told by their names.
 pub fn takes_words(flow: &Value) -> bool {
     nodes(flow).into_iter().filter(|n| on(n)).filter_map(|n| n["type"].as_str()).any(|t| t.contains("TextEncode"))
@@ -177,6 +182,12 @@ impl<'a> Scope<'a> {
         if class == "Reroute" {
             return self.from(all, &node["inputs"][0]["link"], left);
         }
+        if class == "GetNode" {
+            // The other end of a wire without a line has the same name.
+            let name = node["widgets_values"].get(0)?;
+            let set = self.nodes.values().find(|n| n["type"] == "SetNode" && n["widgets_values"].get(0) == Some(name))?;
+            return self.from(all, &set["inputs"][0]["link"], left);
+        }
         if class == "PrimitiveNode" {
             return node["widgets_values"].get(0).cloned().map(From::Is);
         }
@@ -191,7 +202,7 @@ impl<'a> Scope<'a> {
     fn write(&self, all: &'a Value, info: &Value, out: &mut Map<String, Value>, deep: usize) -> Result<(), String> {
         for (id, node) in self.nodes.iter().filter(|(_, n)| on(n)) {
             let Some(class) = node["type"].as_str() else { continue };
-            if matches!(class, "Note" | "MarkdownNote" | "Reroute" | "PrimitiveNode") {
+            if is_only_drawn(class) {
                 continue;
             }
             if let Some(flow) = subgraphs(all).find(|s| s["id"] == class) {
@@ -360,6 +371,14 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].name.as_str(), found[0].kind, found[0].steps, found[0].lacks.clone()), ("faces/one", "image", 11, vec!["words.safetensors".to_string()]));
         assert!(opened.0.is_some() && opened.1.is_none());
+    }
+
+    #[test]
+    fn a_wire_without_a_line_goes_to_where_its_name_begins() {
+        let flow = json!({"nodes": [{"id": 1, "type": "Loader", "outputs": [{"type": "MODEL"}]}, {"id": 2, "type": "SetNode", "inputs": [{"name": "MODEL", "type": "MODEL", "link": 5}], "widgets_values": ["wan"]},
+            {"id": 3, "type": "GetNode", "outputs": [{"type": "MODEL"}], "widgets_values": ["wan"]}, {"id": 4, "type": "Sampler", "inputs": [{"name": "model", "type": "MODEL", "link": 6}]}], "links": [[5, 1, 0, 2, 0, "MODEL"], [6, 3, 0, 4, 0, "MODEL"]]});
+        let made = for_programs(&flow, &json!({"Loader": {"input": {}}, "Sampler": {"input": {"required": {"model": ["MODEL"]}}}})).unwrap();
+        assert_eq!((made.as_object().unwrap().len(), &made["4"]["inputs"]["model"]), (2, &json!(["1", 0])));
     }
 
     /// By hand, with a folder of ready workflows: COMFY_FLOWS=... COMFY_INFO=object_info.json cargo test ready_ones -- --ignored --nocapture

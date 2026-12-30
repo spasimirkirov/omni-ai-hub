@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { about, begun, seconds, steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { about, begun, flowsFor, seconds, steady, sorted, does, doing, couldDo, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
-import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
+import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses, MarketFlow } from './types.ts';
 
 const offered = (id: string, extra: Partial<OfferedModel> = {}): OfferedModel =>
   ({ id, free: false, services: ['chat'], price: null, recommended: false, released: '', ...extra });
@@ -109,18 +109,32 @@ test('every snippet has the address, and a quote cannot leave the command', () =
   assert.ok(asCurl('http://x', '/chat', { a: "it's" }).includes("it'\\''s"));
 });
 
-test('an ability shows the one in use first, then what is on, then the rest', () => {
-  const p = (id: string, local: boolean, models: [string, Service[]][]) =>
-    ({ id, name: id, local, models: models.map(([m, services]) => ({ id: m, services })) }) as unknown as Provider;
-  const providers = [p('far', false, [['a', ['chat']], ['b', ['chat', 'vision']]]), p('near', true, [['c', ['chat']], ['say', ['tts']]])];
-  const offers = [{ provider: 'far', problem: null, models: ['a', 'new'].map((id) => offered(id, { services: ['chat', 'vision'] })) }];
-  const ids = (ability: Service) => abilityLines(providers, offers, ability).map((l) => l.id + (l.on ? '' : ' off'));
-  assert.deepEqual(ids('chat'), ['near/c', 'far/a', 'far/b', 'far/new off']);
-  assert.deepEqual(ids('vision'), ['far/a off', 'far/b', 'far/new off']);
-  assert.deepEqual(ids('decision'), ['near/c', 'far/a', 'far/b'], 'a chat model decides too');
-  const judge = [{ provider: 'near', problem: null, models: [offered('tev1', { services: ['decision'] })] }];
-  assert.equal(abilityLines(providers, judge, 'decision')[0]?.id, 'near/tev1', 'one made for it comes before the chat models');
+test('an ability shows what the Hub has, also what programs do not see', () => {
+  const p = (id: string, local: boolean, models: [string, Service[], Service[]?][]) =>
+    ({ id, name: id, local, preset: id, models: models.map(([m, services, off]) => ({ id: m, services, ...(off && { off }) })) }) as unknown as Provider;
+  const providers = [p('far', false, [['a', ['chat']], ['b', ['chat', 'vision']], ['quiet', [], ['chat', 'vision']]]), p('near', true, [['c', ['chat']], ['say', ['tts']], ['tev1', ['decision']]])];
+  const ids = (ability: Service) => abilityLines(providers, ability).map((l) => l.id + (l.on ? '' : ' off'));
+  assert.deepEqual(ids('chat'), ['near/c', 'far/a', 'far/b', 'far/quiet off']);
+  assert.deepEqual(ids('vision'), ['far/b', 'far/quiet off']);
+  assert.deepEqual(ids('decision'), ['near/tev1', 'near/c', 'far/a', 'far/b', 'far/quiet off'], 'a chat model decides too, one made for it comes first');
+  assert.ok(!choices(providers, []).some((c) => c.id === 'far/quiet'), 'the Playground and the programs do not see it');
+  const presets = [{ id: 'far', services: ['chat', 'images'] }, { id: 'near', services: ['chat'] }] as unknown as Preset[];
+  assert.deepEqual([couldDo(providers, presets, 'images').map((x) => x.id), couldDo(providers, presets, 'chat').length], [['far'], 0]);
   assert.deepEqual([inUse({ chat: ['x'] }, 'vision'), inUse({ chat: ['x'], vision: ['y'] }, 'vision'), inUse({ chat: ['x'] }, 'tts')], [['x'], ['y'], []]);
+});
+
+test('changing what a model does keeps what is switched off', () => {
+  const model = { id: 'm', services: ['chat'] as Service[], off: ['vision'] as Service[], manual: true };
+  assert.deepEqual(does(model), ['chat', 'vision']);
+  assert.deepEqual(doing(model, ['chat', 'vision', 'tts']), { id: 'm', services: ['chat', 'tts'], off: ['vision'], manual: true });
+  assert.deepEqual(doing(model, ['chat']), { id: 'm', services: ['chat'], manual: true });
+});
+
+test('a table is sorted by a column, and what is not known stays last', () => {
+  const rows = [{ n: 'b', p: 5 }, { n: 'a10', p: null }, { n: 'a2', p: 0 }, { n: 'c', p: 5 }];
+  assert.deepEqual(sorted(rows, (r) => r.p, false).map((r) => r.n), ['a2', 'b', 'c', 'a10']);
+  assert.deepEqual(sorted(rows, (r) => r.p, true).map((r) => r.n), ['b', 'c', 'a2', 'a10']);
+  assert.deepEqual(sorted(rows, (r) => r.n, false).map((r) => r.n), ['a2', 'a10', 'b', 'c']);
 });
 
 test('a list does not jump when something in it is switched', () => {
@@ -136,14 +150,12 @@ test('a recording becomes a wav file', () => {
   assert.deepEqual([...new Int16Array(file.buffer, 44)], [0, 32767, -32767]);
 });
 
-test('a provider that is silent is told only where it matters', () => {
-  const provider = (id: string, preset: string, models: number) => ({ id, name: id, preset, models: Array(models).fill({ id: 'm', services: [] }) }) as unknown as Provider;
-  const presets = [{ id: 'comfyui', services: ['images', 'video'] }, { id: 'groq', services: ['chat', 'stt'] }] as unknown as Preset[];
-  const offers = (id: string) => [{ provider: id, models: [], problem: 'does not answer' }];
-  const seen = (p: Provider, ability: Service) => troublesHere([p], presets, offers(p.id), ability).length;
-  assert.equal(seen(provider('c', 'comfyui', 0), 'chat'), 0);
-  assert.equal(seen(provider('c', 'comfyui', 0), 'images'), 1);
-  assert.equal(seen(provider('c', 'comfyui', 3), 'images'), 0);
-  assert.equal(seen(provider('g', 'groq', 1), 'stt'), 1);
-  assert.equal(seen(provider('g', 'groq', 1), 'tts'), 0);
+test('the catalogue hides only paid ones unasked, and says what each filter hides', () => {
+  const flow = (id: string, runs: string, kinds: string[]) => ({ id, name: id, about: '', by: '', tags: [], files: [], forms: [], source: 'github/0', kinds, runs }) as unknown as MarketFlow;
+  const all = [flow('a', 'native', ['lip-sync']), flow('b', 'unknown', ['upscale']), flow('c', 'incompatible', ['upscale']), flow('d', 'cloud', ['upscale'])];
+  const none = { words: '', kinds: [], runs: [], forms: [], sources: [] };
+  const ids = (wish: object) => flowsFor(all, { ...none, ...wish }).shown.map((f) => f.id).join('');
+  assert.equal(ids({}), 'abc');
+  assert.deepEqual(flowsFor(all, none).hidden, { 'Runs in a paid cloud': 1 });
+  assert.deepEqual([ids({ runs: ['cloud'] }), ids({ runs: ['cloud', 'unknown'] }), ids({ kinds: ['upscale'] }), ids({ words: 'A' }), ids({ sources: ['github'] })], ['d', 'bd', 'bc', 'a', 'abc']);
 });

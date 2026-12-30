@@ -431,7 +431,7 @@ pub async fn provider_models(client: &reqwest::Client, provider: &Provider, key:
         return Ok(offered.into_iter().map(|m| GivenModel { id: m.id, free: m.free, services: vec!["chat".into()] }).collect());
     }
     let offered = list_models(client, provider, key).await.unwrap_or_default();
-    let mut ticked = provider.models.clone();
+    let mut ticked: Vec<_> = provider.models.iter().filter(|m| !m.services.is_empty()).cloned().collect();
     ticked.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(ticked
         .into_iter()

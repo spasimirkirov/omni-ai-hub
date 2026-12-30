@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, ReadyFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -20,9 +20,8 @@ export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>(
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
 /** The model in use for an ability, then its backups. */
 export const useModel = (ability: Service | 'compact', models: string[]) => invoke<void>('use_model', { ability, models });
-/** `offers`: all it can do, for one that was off altogether. */
 export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
-export const offers = () => invoke<Offers[]>('offers');
+export const switchModels = (ability: Service, models: string[], on: boolean) => invoke<void>('switch_models', { ability, models, on });
 /** Reads the folders with models again. */
 export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
 /** The download is called "address" in the view of ComfyUI. */
@@ -41,10 +40,12 @@ export const status = () => invoke<Status>('status');
 export const unload = (engine: string, id: string) => invoke<void>('unload', { engine, id });
 export const comfySearch = () => invoke<number>('comfy_search');
 export const comfyOpen = () => invoke<void>('comfy_open');
-export const readyList = () => invoke<ReadyFlow[]>('ready_list');
-export const readyPicture = (id: string) => invoke<string | null>('ready_picture', { id });
+/** `refresh`: read it again from its sources; otherwise as it was read last. */
+export const marketView = (refresh: boolean) => invoke<Market>('market_view', { refresh });
+export const marketFind = (words: string) => invoke<MarketFlow[]>('market_find', { words });
 export const workflowPlan = (source: FlowSource) => invoke<FlowPlan>('workflow_plan', { source });
 /** Ends when everything is there. Gives the full name of the model. */
+/** The model it became, or '' when it only works in the window of ComfyUI and was put there. */
 export const workflowSetUp = (source: FlowSource) => invoke<string>('workflow_set_up', { source });
 export const comfyRest = () => invoke<void>('comfy_rest');
 /** Ends when the files are there: `comfyView` tells how far it is. Gives the name of the new model. */

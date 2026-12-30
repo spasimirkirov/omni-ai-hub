@@ -13,16 +13,47 @@ program that asks for one.
 
 ## Get workflows
 
-The easiest way to new things: **Providers › ComfyUI › Get workflows** shows the workflows that come with ComfyUI, each with a picture and what it does. The tabs are
-**Text to Image**, **Image Edit**, **Upscale**, **ControlNet**, **Inpaint + Outpaint**, **Text to Video**, **Image to Video** and **First + Last Frame**. Press **Set up**. You see every file it needs, which ones you have already and how much is
-left to download. One press more, and the Hub gets them, checks each by its SHA-256, puts it where ComfyUI looks for it and makes a model of the workflow. Then it is
-in the Playground under **Model**, and programs can use it.
+**Providers › ComfyUI › Get workflows** is a catalogue of workflows from many places. Opening it reads only names and previews; nothing is
+downloaded before you press **Download**.
 
-- Before anything is downloaded the Hub makes sure that it can run the workflow. Paid ones, those that need nodes of other people and those that work on a sound, a video or a mask painted by hand are not in the list.
-- **Only what fits** hides what is too big for your graphics card to hold whole. Turn it off to see all: those work too, but slower.
-- When a workflow has a quick way (a “4 steps” or “Lightning” LoRA), the Hub turns it on.
-- The files come from Hugging Face. When the makers want an account, the window says so: [sign in](#loras) once.
-- The list is that of your ComfyUI: update ComfyUI and there are more.
+| Source | What it has |
+|---|---|
+| [ComfyUI, official templates](https://github.com/Comfy-Org/workflow_templates) | hundreds, kept up to date by the makers of ComfyUI |
+| [ComfyUI Hub](https://comfy.org/hub/) | shared by its community |
+| GitHub | [Comfy-Org/workflows](https://github.com/Comfy-Org/workflows), [WanVideoWrapper](https://github.com/kijai/ComfyUI-WanVideoWrapper), [LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) |
+| [Civitai](https://civitai.com) | the most downloaded ones. **Look in Civitai too** asks it for others with your words |
+
+The list is kept on your computer. It is read again when it is older than a day, or when you press **Refresh catalog**. If a source does not
+answer, what was read from it before stays. **Where from, and what is left out?** says how many each source has, how many you see, and why
+the others are not there. Civitai's workflows for adults are left out.
+
+**Finding one.** Choose what it does: Text to Video, Video Editing, Video Upscale, Frame Interpolation, Motion Transfer, Character
+Replacement, Lip Sync, Video Extension, Audio to Video and more. The other filters are where it runs, the form of its model (GGUF, FP8,
+INT8, low VRAM) and the source. Any number of them can be pressed.
+
+| Mark | Meaning |
+|---|---|
+| Native GPU | its biggest part goes whole on your graphics card |
+| GPU + RAM Offload | it works, but slower: a part waits in the memory of the computer |
+| Unknown | nobody says how big it is. Open it, and the Hub asks for the size of every file |
+| Incompatible | it needs a newer ComfyUI, or more memory than this computer has |
+| Paid cloud | it runs on somebody's servers for money. Hidden until you press this filter |
+
+These are estimates from the sizes of the files, not measurements.
+
+**Look and set up** shows every file and add-on it needs, what is here already, the licences and the pages. Then one press, and the Hub gets
+the files, checks each by its SHA-256 and puts it where ComfyUI looks for it. After that there are two ways:
+
+- A workflow that takes only words and pictures becomes a model, `comfyui/workflow/<name>`, for the Playground and your programs. When it has a quick way
+  (a "4 steps" or "Lightning" LoRA), the Hub turns it on.
+- One that needs add-ons, a video, a sound or a mask, or that is paid, is put in the window of your ComfyUI, under **Workflows › Omni AI Hub**. The page
+  says why.
+
+**Add-ons (custom nodes)** are programs of other people, so the Hub does not install them. It shows what the
+[registry of ComfyUI](https://registry.comfy.org) says about each, its licence and its page. Install them in ComfyUI with **Manager › Install missing
+custom nodes**. A file whose place nobody tells is named too: you put it in its folder yourself.
+
+Civitai gives the files of workflows only to people with an account: sign in or save a key under **Providers › LoRAs**.
 
 **A workflow you found or made** is set up the same way: **Add a file** under **Image workflows** or **Video workflows**, or **Get what is missing** beside one you saved in ComfyUI. The Hub finds the files
 whose addresses are written in it. A picture (`.png`) that ComfyUI saved holds its workflow and works too. If it needs nodes you do not have, the Hub names them and shows their

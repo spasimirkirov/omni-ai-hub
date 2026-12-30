@@ -1,5 +1,5 @@
 // What the screens show and decide, without React: tested in logic.test.ts.
-import type { Alias, Fit, ModelEntry, OfferedModel, Offers, Preset, Provider, Service, Uses } from './types.ts';
+import type { Alias, Fit, MarketFlow, ModelEntry, OfferedModel, Preset, Provider, Service, Uses } from './types.ts';
 
 export const SERVICE_LABELS: Record<Service, string> = {
   chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice (TTS)', images: 'Pictures', stt: 'Hearing (STT)',
@@ -28,6 +28,16 @@ export function toggleService(services: Service[], service: Service): Service[] 
 }
 
 export interface ModelLine extends ModelEntry { on: boolean; free: boolean; listed: boolean; catalogPrice: OfferedModel['price'] }
+
+/** Everything a model can do, also what is switched off for programs. */
+export const does = (m: ModelEntry): Service[] => ORDER.filter((s) => m.services.includes(s) || m.off?.includes(s));
+
+/** The same model that does these. What was switched off for programs stays off. */
+export function doing(m: ModelEntry, services: Service[]): ModelEntry {
+  const { off: before = [], ...rest } = m;
+  const off = services.filter((s) => before.includes(s));
+  return { ...rest, services: services.filter((s) => !off.includes(s)), ...(off.length && { off }) };
+}
 
 /** The provider's list and what is saved, as one table. Its order never depends on what is on. */
 export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, allowed: Service[]): ModelLine[] {
@@ -70,29 +80,26 @@ export const can = (services: Service[], ability: Service): boolean => services.
 export interface AbilityLine { id: string; name: string; provider: string; local: boolean; on: boolean; free: boolean; services: Service[] }
 
 /** Every model that can do it, also those that are off: those made for it first, then those on this computer. */
-export function abilityLines(providers: Provider[], offers: Offers[], ability: Service): AbilityLine[] {
-  const lines = providers.flatMap((p) => {
-    const offered = offers.find((o) => o.provider === p.id)?.models ?? [];
-    const line = (id: string, on: boolean, services: Service[]) =>
-      ({ id: `${p.id}/${id}`, name: id, provider: p.name, local: p.local, on, services, free: offered.find((m) => m.id === id)?.free ?? false });
-    const on = p.models.filter((m) => can(m.services, ability)).map((m) => line(m.id, true, m.services));
-    const known = new Set(on.map((l) => l.name));
-    // Hundreds of chat models are not offered for decisions: they are turned on in Chat.
-    return [...on, ...offered.filter((m) => !known.has(m.id) && m.services.includes(ability)).map((m) => line(m.id, false, m.services))];
-  });
+export function abilityLines(providers: Provider[], ability: Service): AbilityLine[] {
+  const lines = providers.flatMap((p) => p.models.filter((m) => can(does(m), ability)).map((m) =>
+    ({ id: `${p.id}/${m.id}`, name: m.id, provider: p.name, local: p.local, on: can(m.services, ability), services: does(m), free: m.id.endsWith(':free') })));
   const made = (l: AbilityLine) => Number(l.services.includes(ability));
   return lines.sort((a, b) => made(b) - made(a) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
 }
 
-/** What a provider that did not answer means for this ability; nothing when it has nothing to do with it.
- *  ComfyUI rests until a picture is asked for: that is no problem. */
-export function troublesHere(providers: Provider[], presets: Preset[], offers: Offers[], ability: Service): { name: string; problem: string }[] {
-  return offers.flatMap((o) => {
-    const p = providers.find((x) => x.id === o.provider);
-    if (!p || !o.problem || (p.preset === 'comfyui' && p.models.length)) return [];
-    const able = presets.find((x) => x.id === p.preset)?.services.includes(ability) ?? true;
-    return able ? [{ name: p.name, problem: o.problem }] : [];
-  });
+/** Providers that could do this, but the Hub has none of their models for it. */
+export const couldDo = (providers: Provider[], presets: Preset[], ability: Service): Provider[] =>
+  providers.filter((p) => presets.find((x) => x.id === p.preset)?.services.includes(ability) && !p.models.some((m) => can(does(m), ability)));
+
+export interface Sort { by: string; down: boolean }
+/** Those without a value stay last, whichever way it is sorted; equal ones keep their order. */
+export function sorted<T>(rows: T[], by: (row: T) => string | number | null | undefined, down: boolean): T[] {
+  const of = rows.map((row) => ({ row, value: by(row) ?? null }));
+  return of.sort((a, b) => {
+    if (a.value === null || b.value === null) return Number(a.value === null) - Number(b.value === null);
+    const order = typeof a.value === 'number' && typeof b.value === 'number' ? a.value - b.value : String(a.value).localeCompare(String(b.value), 'en', { numeric: true });
+    return down ? -order : order;
+  }).map((x) => x.row);
 }
 
 /** A recording as a .wav file, which every hearing model reads. */
@@ -137,7 +144,7 @@ export interface Choice { id: string; label: string; services: Service[]; group:
 /** Everything a program can ask for: the user's own names first. */
 export function choices(providers: Provider[], aliases: Alias[], service?: Service): Choice[] {
   const models = providers.flatMap((p) =>
-    p.models.map((m) => ({ id: `${p.id}/${m.id}`, label: m.id, services: m.services, group: p.name })));
+    p.models.filter((m) => m.services.length).map((m) => ({ id: `${p.id}/${m.id}`, label: m.id, services: m.services, group: p.name })));
   const byId = new Map(models.map((m) => [m.id, m]));
   const names = aliases.map((a) => ({
     id: a.name, label: a.name, group: 'Your names',
@@ -226,4 +233,26 @@ export function everyDay<T extends { name: string }>(days: T[], count: number, e
     const name = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     return known.get(name) ?? empty(name);
   });
+}
+
+export interface FlowWish { words: string; kinds: string[]; runs: string[]; forms: string[]; sources: string[] }
+/** Those of the catalogue that fit, and how many each filter hides. Paid ones are shown only when asked for; nothing else is hidden unasked. */
+export function flowsFor(all: MarketFlow[], wish: FlowWish): { shown: MarketFlow[]; hidden: Record<string, number> } {
+  const asked = wish.words.toLowerCase().split(/\s+/).filter(Boolean);
+  const some = (chosen: string[], has: string[]) => !chosen.length || has.some((h) => chosen.includes(h));
+  const checks: [string, (f: MarketFlow) => boolean][] = [
+    ['Runs in a paid cloud', (f) => f.runs !== 'cloud' || wish.runs.includes('cloud')],
+    ['Other words', (f) => { if (!asked.length) return true; const text = `${f.name} ${f.about} ${f.by} ${f.tags.join(' ')} ${f.files.join(' ')}`.toLowerCase(); return asked.every((w) => text.includes(w)); }],
+    ['Does something else', (f) => some(wish.kinds, f.kinds)],
+    ['Runs in another way', (f) => some(wish.runs, [f.runs])],
+    ['Another form of the model', (f) => some(wish.forms, f.forms)],
+    ['Another source', (f) => some(wish.sources, [f.source.split('/')[0]!])],
+  ];
+  const hidden: Record<string, number> = {};
+  const shown = all.filter((f) => {
+    const why = checks.find(([, fits]) => !fits(f))?.[0];
+    if (why) hidden[why] = (hidden[why] ?? 0) + 1;
+    return !why;
+  });
+  return { shown, hidden };
 }

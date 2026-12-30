@@ -74,7 +74,7 @@ pub struct Page {
 }
 
 /// Never shown, whatever the user turned on: made for undressing people, or about children.
-fn is_refused(text: &str) -> bool {
+pub fn is_refused(text: &str) -> bool {
     let name = text.to_lowercase().replace(['-', '_', '.'], " ");
     ["undress", "nudify", "deepnude", "remove clothes", "clothes remov", "clothing remov", "remove clothing", "strip clothes", "underage", "loli", "shota", "jailbait"].iter().any(|w| name.contains(w))
 }
@@ -106,7 +106,7 @@ pub struct Site {
 
 impl Site {
     /// The key goes only to the address the user gave and to Civitai's own two.
-    fn takes_key(&self, address: &str) -> bool {
+    pub fn takes_key(&self, address: &str) -> bool {
         let host = |a: &str| url::Url::parse(a).ok().filter(|u| u.scheme() == "https").and_then(|u| u.host_str().map(String::from));
         host(address).is_some_and(|h| ["civitai.com", "civitai.red"].contains(&h.as_str()) || !self.signed_in && Some(h) == host(&self.address))
     }
@@ -163,7 +163,7 @@ fn text(v: &Value) -> String {
 }
 
 /// The start of a description in HTML as plain text.
-fn plain(html: &str, name: &str) -> String {
+pub fn plain(html: &str, name: &str) -> String {
     static PARTS: std::sync::LazyLock<[regex::Regex; 3]> = std::sync::LazyLock::new(|| [r"(?is)<(script|style)\b.*?</(script|style)>", r"(?s)<[^>]*>", r"https?://\S+"].map(|r| regex::Regex::new(r).expect("a good pattern")));
     let mut text = html.replace("</strong>", "").replace("<strong>", "");
     for part in PARTS.iter() {

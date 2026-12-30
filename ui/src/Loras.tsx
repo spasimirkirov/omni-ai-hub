@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import * as api from './api.ts';
 import type { Lora, LorasView } from './types.ts';
 import { CivitaiCard } from './Civitai.tsx';
+import { AllSwitches } from './Table.tsx';
 import { Button, Card, Confirm, Input, Modal, Select, Toast, Toggle } from './ui.tsx';
 
 /** What the user has to know before those for adults are shown. */
@@ -29,10 +30,16 @@ export default function Loras({ using }: { using: string }) {
   useEffect(() => { void look(); const timer = setInterval(() => { if (!document.hidden) void look(); }, 5000); return () => clearInterval(timer); }, [look]);
   if (!view) return error ? <Toast onClose={() => setError('')}>{error}</Toast> : <Card><p className="text-muted">Reading your LoRAs…</p></Card>;
   const run = (job: Promise<void>) => void job.then(look, (e) => setError(api.errorText(e)));
+  const save = (l: Lora) => api.loraSet(l.id, { on: l.on, strength: Math.round(l.strength * 100), words: l.words, base: l.for, adult: l.adult });
   const set = (l: Lora, change: Partial<Lora>) => {
     const next = { ...l, ...change };
     setView({ ...view, loras: view.loras.map((x) => (x.id === l.id ? next : x)) });
-    run(api.loraSet(l.id, { on: next.on, strength: Math.round(next.strength * 100), words: next.words, base: next.for, adult: next.adult }));
+    run(save(next));
+  };
+  const every = (ids: string[], on: boolean) => {
+    const next = view.loras.map((l) => (ids.includes(l.id) ? { ...l, on } : l));
+    setView({ ...view, loras: next });
+    run((async () => { for (const l of next) if (ids.includes(l.id)) await save(l); })());
   };
   const now = view.models.find(([id]) => using.endsWith(`/${id}`))?.[1];
   const own = view.loras.filter((l) => !l.helper);
@@ -52,7 +59,7 @@ export default function Loras({ using }: { using: string }) {
       {groups.map(([base, name]) => {
         const with_ = view.models.filter(([, of]) => of === base).map(([id]) => id);
         return (
-          <Card key={base} title={base ? `For ${name}` : 'Not recognised'}>
+          <Card key={base} title={base ? `For ${name}` : 'Not recognised'} side={base && own.filter((l) => l.for === base).length > 1 && <AllSwitches rows={own.filter((l) => l.for === base)} onSwitch={every} />}>
             <p className="-mt-1 mb-2 text-[13px] text-muted">{!base ? 'Say which model each one is for, under Change.' : base === now ? 'For the model you use now.' : with_.length ? `Used when a picture is made with ${with_.join(', ')}.` : 'You have no such model turned on.'}</p>
             <ul>{own.filter((l) => l.for === base).map((l) => (
               <li key={l.id} className="border-t border-line py-2">

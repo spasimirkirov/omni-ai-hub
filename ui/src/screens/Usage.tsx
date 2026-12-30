@@ -7,6 +7,7 @@ import { useHub } from '../state.tsx';
 import type { Report, Row, Service, Sum } from '../types.ts';
 import { valueOf } from '../usageChart.ts';
 import type { Measure } from '../usageChart.ts';
+import { DataTable } from '../Table.tsx';
 import { shortDay, UsageChart } from '../UsageColumns.tsx';
 import { Button, Card, Confirm, Note, Screen, Select, Tabs, Toast } from '../ui.tsx';
 import { appName, Requests } from './Home.tsx';
@@ -17,21 +18,15 @@ const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 
 function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string; measure: Measure }) {
   const most = Math.max(...rows.map((r) => valueOf(r, measure)), 0);
-  return (
-    <div className="overflow-auto">
-      <table className="w-full text-left text-[13px]">
-        <thead className="sticky top-0 bg-panel text-muted"><tr>{['', '', 'Cost', 'Requests', 'Failed', 'Tokens in', 'Tokens out'].map((h, i) => <th key={i} className={`py-1 pr-3 font-medium ${i > 1 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((r) => (
-          <tr key={r.name} className="border-t border-line tabular-nums">
-            <td className="max-w-[300px] truncate py-1.5 pr-3" title={name(r)}>{name(r)}</td>
-            <td className="w-32 pr-3"><div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /></td>
-            <td className="pr-3 text-right whitespace-nowrap">{sumMoney(r)}{r.unknown > 0 && r.cost_nano > 0 && <span className="text-muted" title={`${r.unknown} requests without a known price`}> + ?</span>}</td>
-            {[r.requests, r.errors, r.input, r.output].map((n, i) => <td key={i} className="pr-3 text-right">{count(n)}</td>)}
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-  );
+  return <DataTable id="usage" label="Who used what" rows={rows} keyOf={(r) => r.name} of={`${rows.length} ${rows[0]?.name}`} empty="Nothing yet." columns={[
+    { id: 'name', title: 'Name', by: (r) => name(r).toLowerCase(), cell: (r) => <span className="block truncate" title={name(r)}>{name(r)}</span> },
+    { id: 'bar', title: 'How much of the most', quiet: true, className: 'w-32 max-[1000px]:hidden', cell: (r) => <div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /> },
+    { id: 'cost', title: 'Cost', by: (r) => r.cost_nano, right: true, biggest: true, className: 'w-24', cell: (r) => <>{sumMoney(r)}{r.unknown > 0 && r.cost_nano > 0 && <span className="text-muted" title={`${r.unknown} requests without a known price`}> + ?</span>}</> },
+    { id: 'requests', title: 'Requests', by: (r) => r.requests, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.requests) },
+    { id: 'failed', title: 'Failed', by: (r) => r.errors, right: true, biggest: true, className: 'w-20 max-[1000px]:hidden', cell: (r) => count(r.errors) },
+    { id: 'in', title: 'Tokens in', by: (r) => r.input, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.input) },
+    { id: 'out', title: 'Tokens out', by: (r) => r.output, right: true, biggest: true, className: 'w-28 max-[1000px]:hidden', cell: (r) => count(r.output) },
+  ]} />;
 }
 
 const PERIODS: [number, string][] = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']];

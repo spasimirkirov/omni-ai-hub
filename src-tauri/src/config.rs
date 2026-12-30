@@ -44,7 +44,11 @@ pub struct Price {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
+    /// What programs may ask it for.
     pub services: Vec<String>,
+    /// What else it can do, switched off under "Models in use": the Hub shows it there, programs do not see it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
     /// Typed by the user: wins over what the catalog says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Price>,
@@ -84,7 +88,25 @@ fn default_preset() -> String {
     "custom".into()
 }
 
+impl ModelEntry {
+    /// Switches it on for these again, or for the first time.
+    fn turn_on(&mut self, services: &[String]) {
+        self.services.extend(services.iter().cloned());
+        self.services = normalize_services(&self.services);
+        self.off.retain(|s| !self.services.contains(s));
+    }
+}
+
 impl Provider {
+    /// One that was just got or set up is on, also when it was there and switched off.
+    pub fn add_model(&mut self, new: ModelEntry) {
+        match self.models.iter_mut().find(|m| m.id == new.id) {
+            Some(there) if there.services.is_empty() => there.turn_on(&new.services),
+            Some(_) => {}
+            None => self.models.push(new),
+        }
+    }
+
     pub fn preset(&self) -> Option<&'static Preset> {
         preset_for(&self.preset)
     }
@@ -254,16 +276,15 @@ pub fn normalize_services(raw: &[String]) -> Vec<String> {
 pub fn normalize_models(raw: &Value) -> Vec<ModelEntry> {
     let mut models: Vec<ModelEntry> = Vec::new();
     for item in raw.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-        let (id, services) = match item {
-            Value::String(id) => (id.clone(), vec!["chat".to_string()]),
+        let list = |map: &serde_json::Map<String, Value>, key: &str| -> Vec<String> { map.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default() };
+        let (id, services, off) = match item {
+            Value::String(id) => (id.clone(), vec!["chat".to_string()], vec![]),
             Value::Object(map) => match map.get("id").and_then(Value::as_str) {
                 Some(id) => {
-                    let services: Vec<String> = map
-                        .get("services")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-                        .unwrap_or_default();
-                    (id.to_string(), normalize_services(&services))
+                    let (services, off) = (list(map, "services"), list(map, "off"));
+                    let services = if services.is_empty() && !off.is_empty() { services } else { normalize_services(&services) };
+                    let off = SERVICES.iter().filter(|s| off.iter().any(|o| o == *s) && !services.iter().any(|x| x == *s)).map(|s| s.to_string()).collect();
+                    (id.to_string(), services, off)
                 }
                 None => continue,
             },
@@ -274,7 +295,7 @@ pub fn normalize_models(raw: &Value) -> Vec<ModelEntry> {
             let price = item.get("price").and_then(|p| serde_json::from_value(p.clone()).ok());
             let manual = item.get("manual").and_then(Value::as_bool).unwrap_or(false);
             let privacy = item.get("privacy").and_then(Value::as_str).filter(|p| ["tee", "private", "anonymized"].contains(p)).unwrap_or("").to_string();
-            models.push(ModelEntry { id, services, price, manual, privacy });
+            models.push(ModelEntry { id, services, off, price, manual, privacy });
         }
     }
     models
@@ -709,24 +730,30 @@ impl Config {
         self.uses = uses;
     }
 
-    /// Turns a model on or off for one ability. One that was off altogether comes with everything it
-    /// `offers`; one that can do nothing any more goes off altogether.
+    /// Lets programs ask a model for one ability, or not. It stays in the Hub either way. One the Hub does not
+    /// have yet comes with everything it `offers`.
     pub fn switch_model(&mut self, ability: &str, id: &str, on: bool, offers: &[String]) -> Result<(), String> {
         let ability = ability_named(ability).ok_or("Unknown ability")?;
         let (provider, model) = id.split_once('/').filter(|(_, m)| !m.is_empty()).ok_or("Unknown model")?;
         let provider = self.providers.iter_mut().find(|p| p.id == provider).ok_or("This provider was deleted")?;
-        let entry = provider.models.iter().position(|m| m.id == model);
-        let mut services = entry.map_or_else(|| offers.to_vec(), |i| provider.models[i].services.clone());
-        if on {
-            services.push(ability.into());
-        } else {
-            // Seeing and thinking are things a chat model does.
-            services.retain(|s| s != ability && !(ability == "chat" && (s == "vision" || s == "reasoning")));
-        }
-        match entry {
-            Some(i) if services.is_empty() => drop(provider.models.remove(i)),
-            Some(i) => provider.models[i].services = normalize_services(&services),
-            None if on => provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() }),
+        // Seeing and thinking are things a chat model does: they go and come back with it.
+        let with_it = |s: &str| s == ability || ability == "chat" && matches!(s, "vision" | "reasoning");
+        match provider.models.iter_mut().find(|m| m.id == model) {
+            Some(entry) if on => {
+                let mut back: Vec<String> = entry.off.iter().filter(|s| with_it(s)).cloned().collect();
+                back.push(ability.into());
+                entry.turn_on(&back);
+            }
+            Some(entry) => {
+                let (gone, left): (Vec<String>, Vec<String>) = std::mem::take(&mut entry.services).into_iter().partition(|s| with_it(s));
+                entry.services = left;
+                entry.off.extend(gone);
+                entry.off = SERVICES.iter().filter(|s| entry.off.iter().any(|o| o == *s)).map(|s| s.to_string()).collect();
+            }
+            None if on => {
+                let services = [offers, &[ability.to_string()]].concat();
+                provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() });
+            }
             None => {}
         }
         if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision" | COMPACT) {
@@ -746,10 +773,7 @@ impl Config {
             if !self.can(&id, ability) {
                 let models = &mut self.providers[provider].models;
                 match models.iter_mut().find(|m| m.id == model) {
-                    Some(entry) => {
-                        entry.services.push(if ability == COMPACT { "chat" } else { ability }.into());
-                        entry.services = normalize_services(&entry.services);
-                    }
+                    Some(entry) => entry.turn_on(&[if ability == COMPACT { "chat" } else { ability }.to_string()]),
                     None => models.push(ModelEntry { id: model.into(), services: normalize_services(&[ability.into()]), ..Default::default() }),
                 }
             }
@@ -962,10 +986,17 @@ mod tests {
         config.switch_model("vision", "a/m", false, &[]).unwrap();
         assert_eq!(services(&config).unwrap(), ["chat", "reasoning"]);
         config.switch_model("chat", "a/m", false, &[]).unwrap();
-        assert!(services(&config).is_none() && config.uses.is_empty(), "it does nothing any more, so it is off");
+        assert!(services(&config).unwrap().is_empty() && config.uses.is_empty(), "programs do not see it");
+        assert_eq!(config.providers[0].models[0].off, ["chat", "vision", "reasoning"], "the Hub still has it");
+        config = Config::parse(&config.to_json());
+        config.switch_model("chat", "a/m", true, &[]).unwrap();
+        assert_eq!((services(&config).unwrap().len(), config.providers[0].models[0].off.len()), (3, 0), "it comes back whole");
         config.switch_model("image", "a/new", true, &["images".into(), "chat".into(), "dance".into()]).unwrap();
         assert_eq!(config.providers[0].model_services("new").unwrap(), ["chat", "images"], "a new one comes with all it can do");
         assert_eq!(config.uses["images"], ["a/new"], "nothing was chosen yet");
+        config.switch_model("images", "a/new", false, &[]).unwrap();
+        config.providers[0].add_model(ModelEntry { id: "new".into(), services: vec!["images".into()], ..Default::default() });
+        assert_eq!(config.providers[0].model_services("new").unwrap(), ["chat"], "one that does something stays as the user left it");
         assert!(config.switch_model("chat", "none/m", true, &[]).is_err());
     }
 }

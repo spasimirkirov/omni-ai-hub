@@ -31,7 +31,7 @@ export default function Connect({ appId }: { appId: string }) {
           <Copy text={needsKey ? withKey : current.code} label={needsKey ? 'Copy with key' : 'Copy'} />
         </span>
       </div>
-      <pre className="mt-2 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-[13px] leading-5" style={{ minHeight: lines * 20 + 26 }}>{current.code}</pre>
+      <pre className="mt-2 overflow-hidden rounded-lg border border-line bg-bg p-3 font-mono text-[13px] leading-5 break-words whitespace-pre-wrap" style={{ minHeight: lines * 20 + 26 }}>{current.code}</pre>
       {!found && all.providers.length > 0 && <div className="mt-2"><Note tone="warn">None of the models that are on can answer this program yet.</Note></div>}
       <p className="mt-1 min-h-10 text-[13px] text-muted">{current.hint}</p>
     </div>

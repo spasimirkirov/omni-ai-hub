@@ -110,8 +110,9 @@ pub fn root_of(provider: &Provider) -> &str {
 /// The full name of a model that is on, whatever its provider is called here.
 pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
     let find = |provider: &Provider| {
-        let lighter = || provider.models.iter().find(|m| preset == comfy::PRESET && crate::comfy_recipes::same_model(&m.id, model));
-        provider.models.iter().find(|m| same_name(preset, &m.id, model)).or_else(lighter).map(|m| format!("{}/{}", provider.id, m.id))
+        let used = || provider.models.iter().filter(|m| !m.services.is_empty());
+        let lighter = || used().find(|m| preset == comfy::PRESET && crate::comfy_recipes::same_model(&m.id, model));
+        used().find(|m| same_name(preset, &m.id, model)).or_else(lighter).map(|m| format!("{}/{}", provider.id, m.id))
     };
     // The one on this computer first, then those on others.
     let mut all: Vec<&Provider> = config.providers.iter().filter(|p| p.preset == preset).collect();

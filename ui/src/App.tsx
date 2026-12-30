@@ -127,7 +127,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
   const { all } = useHub();
   const [narrow, setNarrow] = useState(() => localStorage.getItem('menu') === 'narrow');
   const running = `${all.running ? `Running on port ${all.port}` : 'Not running'} · ${all.version}`;
-  if (!all.welcomed) return <main className="h-full overflow-auto"><Safe><Welcome /></Safe></main>;
+  if (!all.welcomed) return <main className="h-full overflow-x-hidden overflow-y-auto"><Safe><Welcome /></Safe></main>;
   return (
     <Narrow value={narrow}>
     <WorkMenu />
@@ -136,7 +136,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         <div className={cx('flex items-center gap-2 pt-0.5 pb-3 text-[15px] font-bold', narrow ? 'flex-col' : 'pl-2')}><img src={logo} alt="" className="size-6" />{!narrow && <span className="flex-1">Omni AI Hub</span>}
           <button type="button" aria-expanded={!narrow} title={narrow ? 'Open the menu' : 'Fold the menu'} onClick={() => { setNarrow(!narrow); localStorage.setItem('menu', narrow ? 'wide' : 'narrow'); }} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink">{narrow ? <PanelLeftOpen size={17} aria-hidden /> : <PanelLeftClose size={17} aria-hidden />}<span className="sr-only">{narrow ? 'Open the menu' : 'Fold the menu'}</span></button></div>
         {/* Only the menus scroll: what is below them always stays in sight. */}
-        <div className={cx('flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto', narrow ? '[scrollbar-width:none]' : 'thin -mr-2 pr-2')}>
+        <div className={cx('flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto', narrow ? '[scrollbar-width:none]' : 'thin -mr-2 pr-2')}>
         {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         <Title>Manage</Title>
@@ -154,7 +154,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {narrow ? <div className="mt-1"><Item here={false} icon={Power} name="Close Omni AI Hub" onClick={() => void api.quit()} /></div> : <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>}
       </nav>
-      <main className={cx('min-h-0 overflow-auto', place !== 'play' && '[scrollbar-gutter:stable]')}>
+      <main className={cx('min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
           {place === 'handbook' && <Handbook />}

@@ -362,7 +362,7 @@ async fn health(State(state): State<Shared>) -> Response {
 async fn given_models(state: &Shared, provider: &Provider) -> Result<Vec<GivenModel>, UpstreamError> {
     if !state.pal && !provider.legacy_all_chat {
         let given = |m: &crate::config::ModelEntry| GivenModel { id: m.id.clone(), free: m.id.ends_with(":free"), services: m.services.clone() };
-        return Ok(provider.models.iter().map(given).collect());
+        return Ok(provider.models.iter().filter(|m| !m.services.is_empty()).map(given).collect());
     }
     let key = state.store.key(&provider.id);
     let signature = format!("{}|{}|{}", provider.base_url, serde_json::to_string(&provider.models).unwrap_or_default(), !key.is_empty());

@@ -7,7 +7,8 @@ export type Service =
 export interface Price { in: number; out: number; cached?: number | null }
 /** What the provider says it does with what is sent; '' = it says nothing. */
 export type Privacy = '' | 'tee' | 'private' | 'anonymized';
-export interface ModelEntry { id: string; services: Service[]; price?: Price; manual?: boolean; privacy?: Privacy }
+/** `services`: what programs may ask it for. `off`: what else it can do, switched off under "Models in use". */
+export interface ModelEntry { id: string; services: Service[]; off?: Service[]; price?: Price; manual?: boolean; privacy?: Privacy }
 export interface OfferedModel {
   id: string; free: boolean; services: Service[]; price: Price | null; recommended: boolean; released: string; privacy?: Privacy;
 }
@@ -27,7 +28,6 @@ export interface Preset {
 export interface Alias { name: string; spread: boolean; targets: { model: string; weight: number }[] }
 /** For each ability the model in use, then its backups. 'compact' shortens long chats; any chat model can. */
 export type Uses = Partial<Record<Service | 'compact', string[]>>;
-export interface Offers { provider: string; models: OfferedModel[]; problem: string | null }
 export interface AppEntry {
   id: string; name: string; enabled: boolean; key_sha256?: string; services?: Service[]; models?: string[]; monthly_limit?: number;
   /** Other models in use than everybody's. */
@@ -91,12 +91,22 @@ export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; tex
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
 /** A workflow that comes with ComfyUI. */
-export interface ReadyFlow { id: string; name: string; about: string; video: boolean; task: string; tags: string[]; pictures: number; size: number; missing: number; fit: Fit; have: boolean }
-export type FlowSource = { from: 'ready'; id: string } | { from: 'saved'; name: string } | { from: 'file'; name: string; text: string };
-/** What a workflow needs, before anything is downloaded. `problem`: why it cannot be used. */
+export type Runs = 'native' | 'offload' | 'unknown' | 'incompatible' | 'cloud';
+/** One of the catalogue of workflows (src-tauri/src/comfy_market.rs). `paid` null: nobody says. `missing` null: known when it is opened. */
+export interface MarketFlow {
+  id: string; source: string; name: string; model: string; about: string; by: string; tags: string[]; kinds: string[]; forms: string[]; picture: string; film: string; page: string;
+  license: string; size: number; paid: boolean | null; packs: string[]; files: string[]; version: string; used: number;
+  runs: Runs; why: string; lacks: string[]; missing: number | null; have: boolean;
+}
+export interface MarketSource { id: string; name: string; page: string; found: number; more: boolean; left_out: Record<string, number>; problem: string }
+/** `at`: seconds since 1970, 0 = never read. */
+export interface Market { at: number; sources: MarketSource[]; entries: MarketFlow[] }
+export type FlowSource = { from: 'ready'; id: string } | { from: 'saved'; name: string } | { from: 'file'; name: string; text: string } | { from: 'market'; id: string; inside?: string };
+/** What a workflow needs, before anything is downloaded. `problem`: why nothing can be done. `in_comfy`: why it is no model, and only goes to the window of ComfyUI. */
 export interface FlowPlan {
   name: string; video: boolean; pictures: number; files: { folder: string; name: string; size: number; here: boolean; page: string }[]; missing: number; fit: Fit;
-  unknown: string[]; nodes: { node: string; pack: string; page: string }[]; problem: string;
+  unknown: string[]; nodes: { node: string; pack: string; page: string; repo: string; license: string; warning: string }[]; problem: string;
+  in_comfy: string; paid: boolean; choices: string[]; inside: string; page: string; license: string;
 }
 export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */

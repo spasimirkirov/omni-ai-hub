@@ -12,6 +12,7 @@ mod comfy_flows;
 mod comfy_get;
 mod comfy_loras;
 mod comfy_lora_shop;
+mod comfy_market;
 mod comfy_progress;
 mod comfy_ready;
 mod comfy_recipes;

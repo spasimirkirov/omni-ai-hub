@@ -315,7 +315,7 @@ it needs, and then it is a model like any other. `GET /v1/hub/workflows?task=ima
 - `GET /v1/hub/workflows/picture?id=comfyui/ready/video_wan2_2_14B_i2v` gives a small picture (WebP) for your list. It asks for your key, as every request does.
 - To have one: `POST /v1/hub/requests` with `{ "model": "comfyui/ready/video_wan2_2_14B_i2v" }`, exactly as for a [download](#download). The user is asked; the answer, the progress and
   `DELETE` are the same. At the end `model` is its name, such as `comfyui/workflow/Wan 2.2 14B Image to Video`.
-- An empty list means that the user has no ComfyUI on this computer yet, or one that brings no workflows. Only workflows that take words and pictures are in it, and none that need nodes of others.
+- An empty list means that the user has no ComfyUI on this computer yet, or one that brings no workflows. Only workflows that take words and pictures are in it, and none that need nodes of others. The window of the Hub has a bigger catalogue, with those of the community, for the user to choose from.
 
 ### Load, unload, what is loaded
 

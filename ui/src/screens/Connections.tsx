@@ -5,6 +5,7 @@ import { Sections } from '../Sections.tsx';
 import Connect from '../Connect.tsx';
 import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS, settingsText } from '../logic.ts';
 import { useHub } from '../state.tsx';
+import { AllSwitches } from '../Table.tsx';
 import type { AppEntry, Program, Service } from '../types.ts';
 import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
 
@@ -56,14 +57,15 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
         </div>
       </Card>
       <Card title="Kinds of models" side={<><span className="text-muted">Everything</span><Toggle label="Every kind of model" on={!services} onChange={(on) => setServices(on ? undefined : [...all.services])} /></>}>
-        {services ? <div className="flex flex-wrap gap-x-5 gap-y-2">{all.services.filter((s) => s !== 'reasoning').map((s) => (
+        {services ? <><div className="mb-3 flex justify-end"><AllSwitches rows={all.services.filter((s) => s !== 'reasoning').map((id) => ({ id, on: services.includes(id) }))} onSwitch={(ids, on) => setServices(on ? [...services, ...(ids as Service[])] : services.filter((x) => !ids.includes(x)))} /></div><div className="flex flex-wrap gap-x-5 gap-y-2">{all.services.filter((s) => s !== 'reasoning').map((s) => (
           <label key={s} className="flex items-center gap-2"><input type="checkbox" className="accent-accent" checked={services.includes(s)} onChange={() => setServices(flip(services, s))} />{SERVICE_LABELS[s]}</label>
-        ))}</div> : <p className="text-muted">It may use every kind of model.</p>}
+        ))}</div></> : <p className="text-muted">It may use every kind of model.</p>}
       </Card>
       <Card title="Models" side={<><span className="text-muted">Everything</span><Toggle label="Every model" on={!models} onChange={(on) => setModels(on ? undefined : [])} /></>}>
         {models ? <>
-          <div className="flex gap-2">{tabs}<Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-          <div className="mt-2 grid h-72 content-start grid-cols-2 gap-x-5 gap-y-1.5 overflow-auto">
+          <div className="flex flex-wrap gap-2">{tabs}<Input aria-label="Search models" placeholder="Search" className="!w-auto min-w-40 flex-1" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <AllSwitches rows={shown} onSwitch={(ids, on) => setModels(on ? [...models, ...ids] : models.filter((m) => !ids.includes(m)))} /></div>
+          <div className="mt-2 grid h-72 content-start grid-cols-2 gap-x-5 gap-y-1.5 overflow-x-hidden overflow-y-auto">
             {shown.map(({ id: m }) => (
               <label key={m} className="flex min-w-0 items-center gap-2"><input type="checkbox" className="accent-accent" checked={models.includes(m)} onChange={() => setModels(flip(models, m))} /><span className="truncate" title={m}>{m}</span></label>
             ))}
@@ -77,6 +79,8 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
       <Card title="Shared tools" side={<Button onClick={() => go('tools')}>Open Tools</Button>}>
         <p className="mb-2 text-muted">What {app.name} may use besides the models. You are asked before it uses one.</p>
         {!servers.length && <p className="text-muted">No tools are installed yet.</p>}
+        {servers.length > 1 && <div className="mb-1 flex justify-end"><AllSwitches rows={servers.map((s) => ({ id: s.id, on: !!tools[s.id] }))}
+          onSwitch={(ids, on) => setTools(on ? { ...Object.fromEntries(ids.map((id) => [id, {}])), ...tools } : Object.fromEntries(Object.entries(tools).filter(([id]) => !ids.includes(id))))} /></div>}
         <div className="divide-y divide-line">
           {servers.map((s) => {
             const free = Object.keys(tools[s.id] ?? {});

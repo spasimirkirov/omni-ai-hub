@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
 import { Tabs } from '../Sections.tsx';
+import { AllSwitches } from '../Table.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
 import { Button, Card, Confirm, Field, Input, Link, Linked, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
 
@@ -78,7 +79,9 @@ function More({ server, act, onClose }: { server: ToolServer; act: Doing['act'];
   return (
     <Modal title={server.name} onClose={onClose}>
       {server.status.problem && <Note tone="bad"><span className="whitespace-pre-wrap select-text">{server.status.problem}</span></Note>}
-      <ul className="max-h-[60vh] overflow-auto">
+      {server.tools.length > 1 && <div className="mb-2 flex justify-end"><AllSwitches rows={server.tools.map((t) => ({ id: t.name, on: t.on }))}
+        onSwitch={(ids, on) => act(async () => { for (const t of server.tools) if (ids.includes(t.name)) await api.toolsSet(server.id, t.name, on, on && t.allowed); })} /></div>}
+      <ul className="max-h-[60vh] overflow-x-hidden overflow-y-auto">
         {server.tools.map((t) => (
           <li key={t.name} className="flex items-center gap-3 border-t border-line py-1.5 text-[13px] first:border-0">
             <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-4 text-muted" title={t.about}>{t.about}</span></span>
@@ -238,7 +241,7 @@ export default function Tools() {
         { id: 'search', title: 'Search for more', icon: Search }, { id: 'own', title: 'Add your own', icon: Plus },
       ]}>
         {tab === 'yours' && (view.servers.length > 0
-          ? <Card className="!py-1"><ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
+          ? <Card className="!py-1">{view.servers.length > 1 && <div className="flex justify-end border-b border-line py-2"><AllSwitches rows={view.servers} onSwitch={(ids, on) => act(async () => { for (const id of ids) await api.toolsSwitch(id, on); })} /></div>}<ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
           : <div className="grid place-items-center gap-3 py-16 text-muted"><Wrench size={28} aria-hidden /><p>Nothing is installed yet.</p><Button look="main" onClick={() => setOpened('ready')}>See what is ready to install</Button></div>)}
         {tab === 'ready' && <ul className={GRID}>{view.ready.filter((o) => !o.on_request).map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
         {tab === 'search' && <div className="flex flex-col gap-4">

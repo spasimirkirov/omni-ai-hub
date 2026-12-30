@@ -22,13 +22,13 @@ pub struct Need {
     pub url: String,
 }
 
-fn plain(part: &str) -> bool {
+pub fn plain(part: &str) -> bool {
     !part.is_empty() && !part.starts_with('.') && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.()+".contains(c))
 }
 
 /// Only what cannot hold a program, and only into a folder of models.
 fn is_safe(need: &Need) -> bool {
-    need.folder.split('/').all(plain) && plain(&need.name) && need.name.ends_with(".safetensors") && crate::address::is_file(&need.url)
+    need.folder.split('/').all(plain) && plain(&need.name) && [".safetensors", ".gguf"].iter().any(|e| need.name.ends_with(e)) && crate::address::is_file(&need.url)
 }
 
 /// What the nodes that are on ask for. An address that is not taken is left out: the file then counts as not found.
@@ -40,18 +40,34 @@ pub fn needs(flow: &Value) -> Vec<Need> {
     all.into_iter().filter(|n| seen.insert((n.folder.clone(), n.name.clone()))).collect()
 }
 
+/// Also those it only names, when it is known where they are. The rest: (folder, name), and only the user can get them.
+pub fn all_needs(flow: &Value, known: &BTreeMap<String, String>) -> (Vec<Need>, Vec<(String, String)>) {
+    let mut told = needs(flow);
+    let mut unknown = Vec::new();
+    for (folder, name) in crate::comfy_market::named_files(flow) {
+        if told.iter().any(|n| n.name == name) {
+            continue;
+        }
+        match known.get(&name).map(|url| Need { folder: folder.clone(), name: name.clone(), url: url.clone() }).filter(is_safe) {
+            Some(need) => told.push(need),
+            None => unknown.push((folder, name)),
+        }
+    }
+    (told, unknown)
+}
+
 /// Kinds of nodes that ComfyUI does not have here.
 fn strange(flow: &Value, info: &Value) -> BTreeSet<String> {
     let inner: BTreeSet<&str> = flow["definitions"]["subgraphs"].as_array().into_iter().flatten().filter_map(|s| s["id"].as_str()).collect();
     nodes(flow).into_iter().filter(|n| on(n)).filter_map(|n| n["type"].as_str())
-        .filter(|t| !matches!(*t, "Note" | "MarkdownNote" | "Reroute" | "PrimitiveNode") && !inner.contains(t) && info.get(*t).is_none()).map(String::from).collect()
+        .filter(|t| !comfy_flows::is_only_drawn(t) && !inner.contains(t) && info.get(*t).is_none()).map(String::from).collect()
 }
 
 /// Something the Hub cannot give a workflow: only words and pictures go in.
 fn asks_for_more(flow: &Value) -> bool {
     // The second output of LoadImage is what was painted over by hand.
     let painted = |n: &Value| n["type"] == "LoadImage" && n["outputs"][1]["links"].as_array().is_some_and(|l| !l.is_empty());
-    nodes(flow).into_iter().filter(|n| on(n)).any(|n| painted(n) || matches!(n["type"].as_str(), Some("LoadVideo" | "LoadAudio" | "LoadImageMask" | "Load3D" | "VHS_LoadVideo")))
+    nodes(flow).into_iter().filter(|n| on(n)).any(|n| painted(n) || matches!(n["type"].as_str(), Some("LoadVideo" | "LoadAudio" | "LoadImageMask" | "Load3D" | "VHS_LoadVideo" | "VHS_LoadVideoPath" | "VHS_LoadAudio" | "VHS_LoadAudioUpload" | "VHS_LoadImages")))
 }
 
 pub fn pictures(flow: &Value) -> usize {
@@ -130,7 +146,7 @@ pub struct Ready {
 }
 
 /// "Krea-2: Text to Image" becomes the name of a file and of a model.
-fn name_of(title: &str) -> String {
+pub fn name_of(title: &str) -> String {
     let kept: String = title.replace(": ", " ").chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '-' }).take(60).collect();
     kept.trim_matches([' ', '.']).into()
 }
@@ -244,6 +260,11 @@ pub enum Source {
     /// One saved in the window of ComfyUI.
     Saved { name: String },
     File { name: String, text: String },
+    /// One of the catalogue; `inside`: which one, when there are more in its archive.
+    Market { id: String, #[serde(default)] inside: String },
+    /// The same, read already. Only the Hub makes it.
+    #[serde(skip)]
+    Opened(Box<crate::comfy_market::Opened>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -261,6 +282,11 @@ pub struct Lacking {
     pub node: String,
     pub pack: String,
     pub page: String,
+    /// Where its program is, and under which licence.
+    pub repo: String,
+    pub license: String,
+    /// What the registry has against it.
+    pub warning: String,
 }
 
 /// All that will happen, before anything does.
@@ -276,53 +302,106 @@ pub struct Plan {
     /// Files it names without a good address.
     pub unknown: Vec<String>,
     pub nodes: Vec<Lacking>,
-    /// Why it cannot be used, when it cannot.
+    /// Why it cannot be a model of the Hub. It is then put in the window of ComfyUI, with its files.
+    pub in_comfy: String,
+    /// It runs on somebody's servers for money.
+    pub paid: bool,
+    /// The others in the same archive, and which one this is.
+    pub choices: Vec<String>,
+    pub inside: String,
+    pub page: String,
+    pub license: String,
+    /// Why nothing can be done, when nothing can.
     pub problem: String,
     #[serde(skip)]
     pub pack: Option<Pack>,
 }
 
-/// Where the Comfy Registry has the pack with this node. Only the name of the node is sent.
-async fn pack_of(client: &reqwest::Client, node: String) -> Lacking {
-    let mut address = url::Url::parse("https://api.comfy.org/comfy-nodes/").expect("a good address");
-    if let Ok(mut path) = address.path_segments_mut() {
-        path.pop_if_empty().push(&node).push("node");
-    }
-    let found = async {
+/// What the Comfy Registry knows of the pack with this node. Only the names of the node and its pack are sent.
+/// `told`: the pack as the workflow itself names it.
+async fn pack_of(client: &reqwest::Client, node: String, told: String) -> Lacking {
+    let ask = async |parts: &[&str]| {
+        let mut address = url::Url::parse("https://api.comfy.org").ok()?;
+        address.path_segments_mut().ok()?.extend(parts);
         let answer = client.get(address).timeout(std::time::Duration::from_secs(8)).send().await.ok()?.error_for_status().ok()?;
         let said: Value = serde_json::from_slice(&crate::upstream::read_limited(answer, 1024 * 1024).await.ok()?).ok()?;
-        let id = said["id"].as_str().filter(|id| plain(id))?;
-        Some((said["name"].as_str().unwrap_or(id).chars().take(80).collect(), format!("https://registry.comfy.org/nodes/{id}")))
+        said["id"].as_str().is_some_and(plain).then_some(said)
     };
-    let (pack, page) = found.await.unwrap_or_default();
-    Lacking { node, pack, page }
+    let mut found = ask(&["comfy-nodes", &node, "node"]).await;
+    if found.is_none() && plain(&told) {
+        found = ask(&["nodes", &told]).await;
+    }
+    let Some(said) = found else {
+        // "owner/name" on GitHub is all that is known of one outside of the registry.
+        let repo = told.split_once('/').filter(|(a, b)| plain(a) && plain(b)).map(|_| format!("https://github.com/{told}")).unwrap_or_default();
+        return Lacking { node, pack: told, page: repo.clone(), warning: if repo.is_empty() { String::new() } else { "It is not in the registry of ComfyUI, so nobody has checked it.".into() }, repo, license: String::new() };
+    };
+    let id = said["id"].as_str().unwrap_or_default();
+    let states = format!("{} {}", said["status"].as_str().unwrap_or_default(), said["latest_version"]["status"].as_str().unwrap_or_default());
+    let warning = match () {
+        _ if states.contains("Banned") => "The registry of ComfyUI has banned it. Do not install it.",
+        _ if states.contains("Flagged") => "The registry of ComfyUI has marked its newest version for a check. Look at its page first.",
+        _ if said["latest_version"]["deprecated"] == true => "Its maker does not keep it up any more.",
+        _ => "",
+    };
+    Lacking {
+        node, pack: said["name"].as_str().unwrap_or(id).chars().take(80).collect(), page: format!("https://registry.comfy.org/nodes/{id}"), warning: warning.into(),
+        repo: said["repository"].as_str().filter(|r| r.starts_with("https://github.com/")).unwrap_or_default().trim_end_matches('/').trim_end_matches(".git").into(), license: String::new(),
+    }
 }
 
-/// `graph`: the workflow for programs, or why there is none. `there`: the files that are here, by folder.
-pub async fn plan(client: &reqwest::Client, name: &str, flow: &Value, info: &Value, there: &BTreeMap<String, BTreeSet<String>>, machine: &Machine, key: Option<&str>) -> Plan {
-    let mut plan = Plan { name: name_of(name), video: comfy_flows::kind(flow) == "video", pictures: pictures(flow), ..Default::default() };
-    let strange = strange(flow, info);
-    plan.nodes = futures_util::future::join_all(strange.into_iter().take(12).map(|n| pack_of(client, n))).await;
-    if !plan.nodes.is_empty() {
-        plan.problem = "It needs nodes your ComfyUI does not have. They are programs made by others, so the Hub does not install them: get them in ComfyUI, under Manager, and come back.".into();
-        return plan;
+/// The packs that are missing, each with its licence.
+async fn packs_of(client: &reqwest::Client, flow: &Value, strange: BTreeSet<String>) -> Vec<Lacking> {
+    let told = |class: &str| nodes(flow).into_iter().find(|n| n["type"] == class).and_then(|n| n["properties"]["aux_id"].as_str().or(n["properties"]["cnr_id"].as_str())).unwrap_or_default().to_string();
+    let asked: Vec<(String, String)> = strange.into_iter().take(40).map(|n| { let pack = told(&n); (n, pack) }).collect();
+    let mut found = futures_util::future::join_all(asked.into_iter().map(|(node, pack)| pack_of(client, node, pack))).await;
+    let repos: BTreeSet<String> = found.iter().map(|l| l.repo.clone()).filter(|r| !r.is_empty()).collect();
+    let licenses: BTreeMap<String, String> = futures_util::future::join_all(repos.into_iter().take(12).map(|repo| async move {
+        let address = repo.replacen("https://github.com/", "https://api.github.com/repos/", 1);
+        let about = async {
+            let answer = client.get(address).timeout(std::time::Duration::from_secs(8)).send().await.ok()?.error_for_status().ok()?;
+            serde_json::from_slice::<Value>(&crate::upstream::read_limited(answer, 1024 * 1024).await.ok()?).ok()
+        };
+        let license = match about.await {
+            None => "Look at its page",
+            Some(about) => return (repo, match about["license"]["spdx_id"].as_str() { None => "No licence given".to_string(), Some("NOASSERTION") => "A licence of its own".into(), Some(known) => known.into() }),
+        };
+        (repo, license.to_string())
+    })).await.into_iter().collect();
+    for one in &mut found {
+        one.license = licenses.get(&one.repo).cloned().unwrap_or_default();
     }
+    found
+}
+
+/// The workflow as a model of the Hub, and the files it lacks; or why it cannot be one.
+fn as_model(flow: &Value, info: &Value) -> Result<Vec<String>, String> {
     if asks_for_more(flow) {
-        plan.problem = "It works on a video, a sound or a mask. The Hub gives a workflow only words and pictures.".into();
-        return plan;
+        return Err("It works on a video, a sound or a mask. The Hub gives a model only words and pictures, so you give it those in the window of ComfyUI.".into());
     }
-    let mut graph = match comfy_flows::for_programs(flow, info) {
-        Ok(graph) => graph,
-        Err(why) => { plan.problem = why; return plan }
-    };
+    if !matches!(comfy_flows::kind(flow), "image" | "video") {
+        return Err("It does not make a picture or a video, so it cannot be a model of the Hub.".into());
+    }
+    let mut graph = comfy_flows::for_programs(flow, info)?;
     let lacks = settle(&mut graph, info);
-    if let Err(why) = crate::comfy_recipes::fill_in(&graph, &wish_for(plan.pictures)) {
-        plan.problem = why;
-        return plan;
-    }
-    let is_here = |n: &Need| there.get(&n.folder).is_some_and(|all| all.contains(&n.name));
-    let needs = needs(flow);
-    let sizes = futures_util::future::join_all(needs.iter().map(|n| async move { if is_here(n) { Ok(None) } else { crate::address::file(client, &n.url, key).await.map(Some) } })).await;
+    crate::comfy_recipes::fill_in(&graph, &wish_for(pictures(flow)))?;
+    Ok(lacks)
+}
+
+/// `there`: the files that are here, by folder. `known`: where files are that it only names.
+#[allow(clippy::too_many_arguments)]
+pub async fn plan(client: &reqwest::Client, name: &str, flow: &Value, info: &Value, there: &BTreeMap<String, BTreeSet<String>>, machine: &Machine, key: Option<&str>, known: &BTreeMap<String, String>) -> Plan {
+    let mut plan = Plan { name: name_of(name), video: comfy_flows::kind(flow) == "video", pictures: pictures(flow), ..Default::default() };
+    plan.nodes = packs_of(client, flow, strange(flow, info)).await;
+    plan.paid = nodes(flow).into_iter().any(|n| on(n) && n["type"].as_str().is_some_and(|t| info[t]["api_node"] == true));
+    let lacks = match () {
+        _ if !plan.nodes.is_empty() => Err("It needs add-ons your ComfyUI does not have. They are programs made by others, so the Hub does not install them: look at each below. When the workflow is open in ComfyUI, its Manager can install them.".to_string()),
+        _ if plan.paid => Err("It sends the work to somebody’s servers for money. That goes through your account in the window of ComfyUI.".to_string()),
+        _ => as_model(flow, info),
+    };
+    let is_here = |folder: &str, name: &str| there.get(folder).is_some_and(|all| all.contains(name));
+    let (needs, mut unknown) = all_needs(flow, known);
+    let sizes = futures_util::future::join_all(needs.iter().map(|n| async move { if there.get(&n.folder).is_some_and(|all| all.contains(&n.name)) { Ok(None) } else { crate::address::file(client, &n.url, key).await.map(Some) } })).await;
     let mut files = Vec::new();
     for (need, size) in needs.iter().zip(sizes) {
         let page = need.url.split("/resolve/").next().unwrap_or_default().split("/blob/").next().unwrap_or_default().to_string();
@@ -342,10 +421,15 @@ pub async fn plan(client: &reqwest::Client, name: &str, flow: &Value, info: &Val
         }
     }
     let named: BTreeSet<&str> = needs.iter().map(|n| n.name.as_str()).collect();
-    plan.unknown = lacks.into_iter().filter(|l| !named.contains(l.as_str())).collect::<BTreeSet<_>>().into_iter().collect();
-    if !plan.unknown.is_empty() && plan.problem.is_empty() {
-        plan.problem = "It does not say where to get some of its files. Put them in the folders of ComfyUI yourself, and come back.".into();
-    }
+    // ComfyUI knows best what it sees; without its word the disk is asked.
+    unknown.retain(|(folder, name)| match &lacks { Ok(lacks) => lacks.contains(name), Err(_) => !is_here(folder, name) });
+    let more = lacks.iter().flatten().filter(|l| !named.contains(l.as_str())).cloned();
+    plan.unknown = unknown.into_iter().map(|(_, name)| name).chain(more).collect::<BTreeSet<_>>().into_iter().collect();
+    plan.in_comfy = match lacks {
+        Err(why) => why,
+        Ok(_) if !plan.unknown.is_empty() => "It does not say where to get some of its files. The Hub gets the others; put these in the folders of ComfyUI yourself, and set it up again from Workflows of ComfyUI.".into(),
+        Ok(_) => String::new(),
+    };
     plan.missing = files.iter().map(|f| f.size).sum();
     plan.fit = fit_size(files.iter().map(|f| f.size).max().unwrap_or(0), machine);
     plan.pack = Some(Pack { id: key_of(&plan.name), name: plan.name.clone(), good_for: String::new(), changes: false, video: plan.video, license: String::new(), page: String::new(), files });
@@ -385,6 +469,16 @@ mod tests {
         assert_eq!(pictures(&flow()), 1);
         assert_eq!(strange(&flow(), &json!({"UNETLoader": {}, "LoadImage": {}})).into_iter().collect::<Vec<_>>(), ["SaveImage"]);
         assert_eq!((name_of("Krea-2: Text to Image"), name_of("a/..\\b")), ("Krea-2 Text to Image".into(), "a-..-b".into()));
+    }
+
+    #[test]
+    fn a_file_that_is_only_named_is_found_when_its_place_is_known() {
+        let flow = json!({"nodes": [{"type": "WanVideoModelLoader", "widgets_values": ["Wan\\fox_fp8.safetensors", "bf16"]}, {"type": "UnetLoaderGGUF", "widgets_values": ["fox_Q4.gguf"]}, {"type": "LoraLoader", "widgets_values": {"lora": "mine.safetensors"}},
+            {"type": "VAELoader", "mode": 4, "widgets_values": ["off.safetensors"]}], "links": []});
+        let known = ["fox_fp8.safetensors", "fox_Q4.gguf"].map(|n| (n.to_string(), format!("https://huggingface.co/a/b/resolve/main/x/{n}"))).into();
+        let (needs, unknown) = all_needs(&flow, &known);
+        assert_eq!(needs.iter().map(|n| (n.folder.as_str(), n.name.as_str())).collect::<Vec<_>>(), [("diffusion_models", "fox_Q4.gguf"), ("diffusion_models", "fox_fp8.safetensors")]);
+        assert_eq!(unknown, [("loras".to_string(), "mine.safetensors".to_string())]);
     }
 
     #[test]

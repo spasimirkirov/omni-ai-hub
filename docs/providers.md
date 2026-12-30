@@ -107,7 +107,13 @@ Models appear as `<provider id>/<model>`, e.g. `deepseek/deepseek-chat` or
 ## Registering models
 
 **Test and load models** shows the provider's models. For a new provider a few are turned on for you;
-turn on the others you want. Only models that are on are given to your apps. **Change** corrects what
+turn on the others you want. Press the name of a column to sort, for example by price, and the kinds (Chat, Vision…) to filter.
+**Enable all** and **Disable all** switch everything that is shown.
+
+There are two switches. The one here says which models **the Hub has**: only those come under **Models in use**. The switch there says
+which of them **the Playground and your programs see**. A model that was just turned on is seen at once.
+
+ **Change** corrects what
 a model does, and **Add by hand** adds one the provider does not list, with its price if you know it.
 
 - Prices come from the provider's own list, or from the public list of

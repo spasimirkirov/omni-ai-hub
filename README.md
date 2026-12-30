@@ -76,7 +76,7 @@ leaves it running in the tray.
 - **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the
   Playground; programs ask with [`POST /v1/hub/compact`](docs/connect.md#make-a-long-conversation-shorter).
 - **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs and a search for new ones in Civitai and Hugging Face: [how it works](docs/comfyui.md).
-- **Whole ComfyUI workflows with one press:** choose what you want to do from the pictures, and the Hub downloads every file the workflow needs and makes a model of it.
+- **A catalogue of ComfyUI workflows:** the official ones, those of the community, GitHub and Civitai, with previews and what runs on your card. The Hub shows what one needs, downloads the files and makes a model of it.
   [How it works](docs/comfyui.md#get-workflows)
 - **Quick clips for AI companions**: from one picture, a small video of two seconds in which the character waves or makes a heart with its hands. Programs ask with [`"quick": true`](docs/connect.md#a-quick-clip-from-a-picture).
 - **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it.

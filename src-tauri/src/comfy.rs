@@ -75,6 +75,18 @@ impl Copy {
         home.join("user/default/workflows")
     }
 
+    /// "0.43.0", from the file ComfyUI writes it in.
+    fn version(&self) -> String {
+        let text = std::fs::read_to_string(self.main.with_file_name("comfyui_version.py")).unwrap_or_default();
+        text.lines().find_map(|l| l.strip_prefix("__version__")).and_then(|l| l.split('"').nth(1)).unwrap_or_default().to_string()
+    }
+
+    /// The folders of its add-ons.
+    fn add_ons(&self) -> Vec<String> {
+        let home = if self.kind == "old_desktop" { self.folder.clone() } else { self.main.parent().unwrap_or(&self.folder).to_path_buf() };
+        std::fs::read_dir(home.join("custom_nodes")).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".disabled") && n != "__pycache__").collect()
+    }
+
     fn saved(&self) -> Vec<Saved> {
         comfy_flows::saved(&self.flows(), &crate::comfy_disk::names(&self.model_folders(), &self.settings()))
     }
@@ -432,6 +444,40 @@ impl Comfy {
         tokio::task::spawn_blocking(move || crate::comfy_ready::picture(&Comfy::packages(&copy), &id)).await.ok()?
     }
 
+    /// The catalogue as it was read last.
+    pub fn market(&self) -> crate::comfy_market::Market {
+        std::fs::read(self.dir.join("market.json")).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+    }
+
+    /// The catalogue beside what is here. It is read from the internet when asked for, or when there is none yet.
+    pub async fn market_view(&self, refresh: bool, civitai: &str) -> crate::comfy_market::View {
+        let mut market = self.market();
+        if refresh || market.at == 0 {
+            market = crate::comfy_market::look(&market, civitai).await;
+            if market.at > 0 {
+                let _ = std::fs::create_dir_all(&self.dir).and_then(|_| std::fs::write(self.dir.join("market.json"), serde_json::to_vec(&market).unwrap_or_default()));
+            }
+        }
+        let entries = self.beside(market.entries).await;
+        crate::comfy_market::View { at: market.at, sources: market.sources, entries }
+    }
+
+    pub async fn beside(&self, entries: Vec<crate::comfy_market::Entry>) -> Vec<crate::comfy_market::Shown> {
+        let (copy, flows) = (self.chosen().await, self.workflows());
+        tokio::task::spawn_blocking(move || {
+            let machine = machine::look();
+            let files = copy.as_ref().map(|c| crate::comfy_disk::names(&c.model_folders(), &c.settings())).unwrap_or_default();
+            // By their last names: a workflow may have them in a folder of its own.
+            let files = files.iter().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string()).collect();
+            let ready = copy.as_ref().map(|c| crate::comfy_ready::offers(&Comfy::packages(c), &files, &flows, &machine)).unwrap_or_default();
+            let here = crate::comfy_market::Here {
+                version: copy.as_ref().map(Copy::version).unwrap_or_default(), packs: copy.as_ref().map(Copy::add_ons).unwrap_or_default(),
+                files: &files, flows: &flows, ready: ready.into_iter().map(|r| (r.id.clone(), r)).collect(), machine: &machine,
+            };
+            crate::comfy_market::shown(entries, &here)
+        }).await.unwrap_or_default()
+    }
+
     async fn info(&self, provider: &Provider) -> Result<Value, String> {
         self.ready(provider).await.map_err(|e| e.message)?;
         get(&self.client, format!("{}/object_info", base(provider))).await.ok_or("ComfyUI stopped answering.".into())
@@ -452,28 +498,53 @@ impl Comfy {
             }
             Saved { name } => (name.clone(), comfy_flows::open(&copy.flows(), name).ok_or(gone)?),
             File { name, text } => (name.clone(), serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?),
+            Opened(one) => (one.name.clone(), one.flow.clone()),
+            Market { .. } => return Err(gone.into()),
         };
         if !comfy_flows::is_from_the_window(&flow) {
             return Err("This one is made for programs already and does not say what it needs.".into());
         }
         let info = self.info(provider).await?;
-        let folders = crate::comfy_ready::needs(&flow).into_iter().map(|n| n.folder).collect();
+        let known = self.market().files;
+        let (needs, others) = crate::comfy_ready::all_needs(&flow, &known);
+        let folders = needs.into_iter().map(|n| n.folder).chain(others.into_iter().map(|(folder, _)| folder)).collect();
         let there = tokio::task::spawn_blocking(move || crate::comfy_disk::by_folder(&folders, &copy.model_folders(), &copy.settings())).await.unwrap_or_default();
         let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
-        Ok((crate::comfy_ready::plan(&crate::engine::client(), &name, &flow, &info, &there, &machine, key).await, flow))
+        let mut plan = crate::comfy_ready::plan(&crate::engine::client(), &name, &flow, &info, &there, &machine, key, &known).await;
+        if let Opened(one) = source {
+            (plan.page, plan.license, plan.choices, plan.inside) = (one.page.clone(), one.license.clone(), one.choices.clone(), one.inside.clone());
+        }
+        Ok((plan, flow))
     }
 
     pub async fn plan(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<crate::comfy_ready::Plan, String> {
         Ok(self.planned(provider, source, key).await?.0)
     }
 
+    /// Puts it where the window of ComfyUI lists its workflows. One that is there stays as the user left it.
+    async fn put_in_window(&self, name: &str, flow: &Value) -> Result<(), String> {
+        let dir = self.chosen().await.ok_or("Choose your ComfyUI first")?.flows().join("Omni AI Hub");
+        let file = dir.join(format!("{name}.json"));
+        if file.exists() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(file, flow.to_string())).map_err(|e| format!("It could not be put in ComfyUI: {e}"))
+    }
+
     /// Downloads what is missing and makes a model of the workflow. Looked at again: what was shown is not believed.
-    pub async fn set_up(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<String, String> {
+    /// None: it cannot be a model, and lies in the window of ComfyUI now.
+    pub async fn set_up(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<Option<String>, String> {
         let (plan, flow) = self.planned(provider, source, key).await?;
         let pack = plan.pack.filter(|_| plan.problem.is_empty()).ok_or(plan.problem)?;
         if !pack.files.is_empty() {
             let models = self.models_folder().ok_or("Choose the folder of your ComfyUI first, so the Hub knows where the files go.")?;
             self.downloads.get(&pack, None, &models).await?;
+        }
+        if !plan.in_comfy.is_empty() {
+            if !matches!(source, crate::comfy_ready::Source::Saved { .. }) {
+                self.put_in_window(&plan.name, &flow).await?;
+            }
+            return Ok(None);
         }
         // It may have gone to rest meanwhile, and it has new files now.
         let info = self.info(provider).await?;
@@ -482,10 +553,10 @@ impl Comfy {
         if !lacks.is_empty() {
             return Err(format!("ComfyUI does not see {} yet. Start it again and press Set up once more: nothing is downloaded twice.", lacks.join(", ")));
         }
-        if matches!(source, crate::comfy_ready::Source::Ready { .. }) {
+        if match source { crate::comfy_ready::Source::Ready { .. } => true, crate::comfy_ready::Source::Opened(one) => one.official, _ => false } {
             crate::comfy_ready::hurry(&mut graph);
         }
-        self.keep_workflow(&plan.name, &graph)
+        self.keep_workflow(&plan.name, &graph).map(Some)
     }
 
     /// One from its window is rewritten for programs first; only ComfyUI itself knows the fields of its nodes, so it is started.

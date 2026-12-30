@@ -264,7 +264,7 @@ function Questions() {
   try { read = JSON.parse(questions); } catch { /* shown below */ }
   return <Single kind="decision" path="/decisions" ready={!!state.trim() && !!read} body={(model) => ({ model, state, questions: read })}
     fields={() => <><TextArea label="Text" value={state} onChange={setState} /><TextArea label="Questions" mono value={questions} onChange={setQuestions} rows={8} />{!read && <p className="text-bad">The questions are not valid JSON.</p>}</>}
-    show={(a) => <pre className="overflow-auto rounded-lg bg-raised p-3 font-mono text-[13px] select-text">{JSON.stringify(parsed<{ answers?: unknown }>(a).answers ?? parsed<unknown>(a), null, 2)}</pre>} />;
+    show={(a) => <pre className="overflow-hidden rounded-lg bg-raised p-3 font-mono text-[13px] break-words whitespace-pre-wrap select-text">{JSON.stringify(parsed<{ answers?: unknown }>(a).answers ?? parsed<unknown>(a), null, 2)}</pre>} />;
 }
 
 /** A decision model answers questions; a chat model that decides is simply asked. */

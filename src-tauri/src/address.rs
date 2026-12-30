@@ -47,7 +47,7 @@ fn read(address: &str) -> Result<Place, String> {
     let [owner, name, "blob" | "resolve", revision, path @ ..] = parts.as_slice() else { return Err(wrong.into()) };
     // It becomes the name of a file here, so only plain letters; "%" is not one of them.
     let plain = |s: &&str| !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.()+".contains(c));
-    if path.is_empty() || ![owner, name, revision].into_iter().chain(path).all(plain) || !path[path.len() - 1].ends_with(".safetensors") {
+    if path.is_empty() || ![owner, name, revision].into_iter().chain(path).all(plain) || ![".safetensors", ".gguf"].iter().any(|e| path[path.len() - 1].ends_with(e)) {
         return Err(wrong.into());
     }
     Ok(Place { repo: format!("{owner}/{name}"), revision: revision.to_string(), path: path.join("/") })
@@ -119,6 +119,9 @@ pub async fn look(client: &reqwest::Client, address: &str, machine: &Machine, ke
 
 async fn look_at(client: &reqwest::Client, host: &str, address: &str, machine: &Machine, key: Option<&str>) -> Result<Found, String> {
     let place = read(address)?;
+    if !place.path.ends_with(".safetensors") {
+        return Err("Only a .safetensors file can be used here. A .gguf one works in a workflow.".into());
+    }
     let silent = |_| "Hugging Face does not answer.".to_string();
     let about = with(client.get(format!("{host}/api/models/{}/revision/{}", place.repo, place.revision)), key).timeout(SOON).send().await.map_err(silent)?;
     match about.status().as_u16() {
