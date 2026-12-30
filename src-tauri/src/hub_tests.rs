@@ -646,7 +646,7 @@ async fn a_name_of_the_users_own_wins_over_an_ability() {
 #[tokio::test]
 async fn providers_and_their_models_are_found_by_name() {
     let hub = start(|c, base| {
-        c.providers.push(provider("home", "basalt", base, &[("Qwen4-35B", "chat vision")]));
+        c.providers.push(provider("home", "lmstudio-local", base, &[("Qwen4-35B", "chat vision")]));
         c.providers.push(provider("far", "openai", "https://api.example.com/v1", &[("cloudy", "chat")]));
         c.apps.push(AppEntry { models: Some(vec!["a/ok".into()]), ..app("some", "omni-some") });
         uses(c, "chat", &["home/Qwen4-35B"]);

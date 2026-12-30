@@ -4,7 +4,6 @@ import Connect from '../Connect.tsx';
 import { presetForKey } from '../logic.ts';
 import QuickChat from '../QuickChat.tsx';
 import SignIn from '../SignIn.tsx';
-import { BASALT_KEY } from '../Basalt.tsx';
 import { useHub } from '../state.tsx';
 import type { Found, Provider } from '../types.ts';
 import { Button, Card, Copy, cx, Field, Input, Link, Note, Toggle } from '../ui.tsx';
@@ -35,12 +34,11 @@ export default function Welcome() {
   const online = presets.filter((p) => p.category === 'cloud');
   const cloud = way === 'cheap' ? online.filter((p) => p.free_start) : online;
   const preset = cloud.find((p) => p.id === chosen) ?? presetForKey(key, cloud);
-  /** null: the key its own app has here. */
-  const add = async (id: string, withKey: string | null) => {
+  const add = async (id: string, withKey: string) => {
     setBusy(id);
     setError('');
     try {
-      setAdded(await (withKey === null ? api.basaltAdd() : api.quickAdd(id, withKey)));
+      setAdded(await api.quickAdd(id, withKey));
       setKey('');
       await reload();
     } catch (e) {
@@ -118,13 +116,7 @@ export default function Welcome() {
         <Card title="Models on this computer" side={<Button onClick={look} busy={!found}>Look again</Button>}>
           <div className="flex flex-col gap-3">
             {found?.map((f) => (
-              f.models === null ? (
-                <form key={f.preset} className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (key.trim() && !busy) void add(f.preset, key); }}>
-                  <Button className="mb-[26px]" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, null)}>Use its key</Button>
-                  <div className="flex-1"><Field label={`${f.name} is running on this computer. Paste its key`} hint={BASALT_KEY}>{(id) => <Input id={id} type="password" value={key} onChange={(e) => setKey(e.target.value)} />}</Field></div>
-                  <Button look="main" type="submit" className="mb-[26px]" busy={busy === f.preset} disabled={!!busy || !key.trim()}>Use it</Button>
-                </form>
-              ) : <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
+              <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
                 {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
               </Note>
             ))}

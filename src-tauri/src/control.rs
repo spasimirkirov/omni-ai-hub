@@ -540,12 +540,11 @@ pub async fn status(state: &AppState) -> Result<graphics::Status, String> {
     let (comfy, tools) = (config.comfy_folder.clone(), state.tools.get().map(|t| t.dir().to_path_buf()).unwrap_or_default());
     let client = &state.client;
     let at = |preset: &str| room::address(state, preset);
-    let (ollama, lmstudio, basalt) = (at("ollama"), at("lmstudio"), at("basalt"));
-    let (status, ollama, lmstudio, basalt) = tokio::join!(
+    let (ollama, lmstudio) = (at("ollama"), at("lmstudio"));
+    let (status, ollama, lmstudio) = tokio::join!(
         tokio::task::spawn_blocking(move || graphics::look(&comfy, &tools)),
         async { if let Some((root, _)) = &ollama { in_ollama(client, root).await } else { vec![] } },
         async { if let Some((root, key)) = &lmstudio { in_lmstudio(client, root, key).await } else { vec![] } },
-        async { if let Some((root, key)) = &basalt { crate::basalt::loaded(client, root, key).await } else { vec![] } },
     );
     // Our own entries by the name of the model they are.
     let ollama = ollama.into_iter().map(|mut l| {
@@ -553,7 +552,7 @@ pub async fn status(state: &AppState) -> Result<graphics::Status, String> {
         l.name = named.filter(|_| l.id.starts_with(SIZED)).unwrap_or(l.name);
         l
     });
-    let mut status = status.map_err(|e| e.to_string())?.with(ollama.chain(lmstudio).chain(basalt).collect());
+    let mut status = status.map_err(|e| e.to_string())?.with(ollama.chain(lmstudio).collect());
     // ComfyUI does not tell which models it holds, only its program is seen.
     let held = status.held_by("comfyui");
     if held > 0 {
@@ -594,7 +593,7 @@ fn is(loaded: &Loaded, provider: &Provider, model: &str) -> bool {
         "comfyui" => provider.preset == comfy::PRESET,
         "ollama" => provider.preset == OLLAMA && (same_name(OLLAMA, &loaded.id, model) || loaded.id.strip_prefix(SIZED).and_then(|n| n.rsplit_once(':')).is_some_and(|(n, _)| n == plain(model))),
         "lmstudio" => provider.preset == LMSTUDIO && (loaded.id == model || loaded.id.split(':').next() == Some(model)),
-        _ => provider.preset == crate::basalt::PRESET && loaded.id == model,
+        _ => false,
     }
 }
 

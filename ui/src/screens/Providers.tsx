@@ -1,5 +1,5 @@
-import { Activity, Blend, Blocks, Download as DownloadIcon, KeyRound, Layers, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Blend, Blocks, Download as DownloadIcon, KeyRound, Layers, Settings2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
@@ -8,7 +8,6 @@ import GetLoras from '../GetLoras.tsx';
 import GetModels from '../GetModels.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
 import { HuggingFaceCard } from '../HuggingFace.tsx';
-import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
@@ -19,7 +18,6 @@ import { partOf } from '../downloads.ts';
 import { saysOf, useDownload, useWork } from '../working.ts';
 import { OwnVoices } from '../OwnVoices.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
-import { BasaltHere, BASALT_KEY } from '../Basalt.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
 import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Select, Tabs as Switch, Toast, Toggle, useParts, useSwitched } from '../ui.tsx';
 
@@ -106,7 +104,6 @@ const ELSEWHERE: Record<string, string> = {
   'ollama-local': 'On the other computer set OLLAMA_HOST=0.0.0.0 and start Ollama again.',
   'lmstudio-local': 'On the other computer open LM Studio › Developer, turn on Serve on Local Network and start the server.',
   comfyui: 'On the other computer start ComfyUI with --listen. The Hub uses it while it runs, and does not start it or download into it.',
-  basalt: 'On the other computer turn on “Share the API on my network” in Basalt Desktop, and copy its key here.',
 };
 const shortName = (preset: Preset) => preset.name.replace(/ \(.*\)$/, '');
 
@@ -208,13 +205,11 @@ const SHOWN = 50;
 function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   { provider: Provider | null; preset: Preset; /** One more on another computer. */ another: boolean; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
   const { all, reload } = useHub();
-  const live = useCallback((after: number | null) => api.engineLive(provider?.id ?? '', after), [provider?.id]);
   const [name, setName] = useState(provider?.name ?? (another ? `${shortName(preset)} 2` : preset.name.replace(' (OpenAI-compatible)', '')));
   const [place, setPlace] = useState(() => { const own = splitBaseUrl(provider?.base_url ?? preset.base_url); return another ? { ...own, address: '' } : own; });
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
   const [key, setKey] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
-  const [ownKey, setOwnKey] = useState(false);
   const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
   const [offered, setOffered] = useState<OfferedModel[] | null>(null);
   const [search, setSearch] = useState('');
@@ -242,7 +237,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const { all: lines, shown, tabs: which, tab: which_ } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
     (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
   const { part, pager } = useParts(shown, SHOWN, `${which_} ${kind} ${search}`);
-  const change: KeyChange = key.trim() ? { action: 'replace', key } : ownKey ? { action: 'basalt' } : removeKey ? { action: 'remove' } : { action: 'keep' };
+  const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
     if (!joined.ok) {
@@ -290,13 +285,11 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
 
   const connection = (
       <Card>
-        {preset.id === 'basalt' && <BasaltHere address={joined.ok ? joined.url : ''} added={!!provider} hasKey={!!provider?.has_key || !!key.trim()} ownKey={ownKey && !key.trim()} onOwnKey={() => setOwnKey(true)} onAddress={(url) => setPlace(splitBaseUrl(url))} />}
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
           {!unofficial && !own && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}
             hint={<>{provider?.has_key && !key && (removeKey ? 'The key goes away when you save. ' : `Saved: ${provider.key_hint} `)}
               {provider?.has_key && preset.key_optional && <Button look="quiet" className="!px-1 !py-0" onClick={() => setRemoveKey(!removeKey)}>{removeKey ? 'Keep it' : 'Remove it'}</Button>}
-              {preset.id === 'basalt' && !provider?.has_key && BASALT_KEY}
               {preset.key_url && <Link url={preset.key_url}>Get a key</Link>}</>}>
             {(id) => <Input id={id} type="password" value={key} placeholder={provider?.has_key ? 'Paste to replace' : ''} onChange={(e) => setKey(e.target.value)} />}
           </Field>}
@@ -374,7 +367,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
     );
   }
   const tabs = isComfy ? comfyTabs(mine.view!, models.length)
-    : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(gets ? [{ id: 'get' as const, title: 'Get models', icon: DownloadIcon }] : []), ...(provider?.preset === 'basalt' ? [{ id: 'now' as const, title: 'Now', icon: Activity }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
+    : [{ id: 'models' as const, title: 'Models', icon: Layers, count: models.length }, ...(gets ? [{ id: 'get' as const, title: 'Get models', icon: DownloadIcon }] : []), { id: 'connection' as const, title: 'Connection', icon: Settings2 }];
   return (
     <Screen title={title} about={another ? 'One more, with its own models. All that you add work at the same time.' : preset.description}
       side={<>{isComfy && <ComfySwitch comfy={mine} side={side} onSide={(s) => { setSide(s); setTab('setup'); }} />}<Button onClick={onDone}>Back</Button>{(!own || provider) && <Button look="main" busy={state.busy === 'save'} disabled={!!state.busy} onClick={() => void save()}>Save</Button>}</>}>
@@ -391,7 +384,6 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
         <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>
           <div className="flex flex-col gap-4 pt-3">
             {tab === 'models' && list}
-            {tab === 'now' && provider && <EngineLive name={provider.name} look={live} />}
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
             {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}

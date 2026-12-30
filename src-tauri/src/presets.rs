@@ -301,16 +301,6 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
-        id: "basalt",
-        name: "Basalt",
-        base_url: "http://localhost:8080/v1",
-        category: "local",
-        address_hint: "http://127.0.0.1:18080/v1",
-        key_optional: true,
-        description: "A fast engine for big open models on NVIDIA RTX 50 cards. Get Basalt Desktop, download a model in it and press Start.",
-        ..BASE
-    },
-    Preset {
         id: crate::comfy::PRESET,
         name: "ComfyUI",
         base_url: "http://127.0.0.1:8188",
@@ -500,7 +490,7 @@ mod tests {
     #[test]
     fn the_local_section_is_what_runs_on_your_own_computer() {
         let local: Vec<_> = PRESETS.iter().filter(|p| p.category == "local").map(|p| p.name).collect();
-        assert_eq!(local, ["LM Studio", "Ollama (Local)", "Basalt", "ComfyUI"]);
+        assert_eq!(local, ["LM Studio", "Ollama (Local)", "ComfyUI"]);
         // Connections saved with the old "on another computer" presets still find theirs.
         assert!(preset_for("lmstudio-network").is_some() && preset_for("ollama-network").is_some());
     }

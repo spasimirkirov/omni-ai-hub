@@ -16,7 +16,7 @@ export interface Provider {
 export interface ProviderDraft {
   id: string | null; name: string; preset: string; base_url: string; models: ModelEntry[]; allow_key_over_http: boolean;
 }
-export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } | { action: 'remove' } | /** Its own app has it on this computer. */ { action: 'basalt' };
+export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } | { action: 'remove' };
 export interface Preset {
   id: string; name: string; base_url: string; category: 'local' | 'cloud' | 'custom' | 'unofficial' | 'own' | 'legacy'; services: Service[];
   agents: string[]; key_prefix: string; key_optional: boolean; address_hint: string; description: string; key_url: string;
@@ -110,8 +110,7 @@ export interface FoundModel {
 }
 export interface LoraWanted { from: FoundLora['from']; base: string; words: string; tag: string; newest: boolean; safe: boolean; adult: boolean; next: string }
 export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; account: boolean; hidden: number; folder: string; models: [string, string][] }
-export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }
-export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; has_key: boolean; base_url: string }
+export interface Found { preset: string; name: string; models: number }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;
   attempts: number; first_ms: number | null; total_ms: number; input: number | null; output: number | null; cached: number | null;

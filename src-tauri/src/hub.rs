@@ -103,8 +103,6 @@ pub enum KeyChange {
     Keep,
     Replace { key: String },
     Remove,
-    /// The one Basalt Desktop keeps on this computer: the user pressed "Use its key".
-    Basalt,
 }
 
 #[derive(Serialize)]
@@ -202,14 +200,6 @@ impl Hub {
             KeyChange::Replace { key } => clean_key(key)?,
             KeyChange::Keep => self.store.key(&provider.id),
             KeyChange::Remove => String::new(),
-            KeyChange::Basalt => {
-                // It is for the engine here and must not go anywhere else.
-                let here = url::Url::parse(&provider.base_url).is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost")));
-                if provider.preset != crate::basalt::PRESET || !here {
-                    return Err("This key is only for Basalt on this computer.".into());
-                }
-                clean_key(&crate::basalt::own_key().ok_or("Basalt Desktop has no key on this computer. Copy it from there.")?)?
-            }
         };
         if !key.is_empty() && provider.is_http_remote() && !provider.allow_key_over_http {
             return Err("This address uses plain http to another computer. Tick \"Send the key over my home network\", use https, or remove the key.".into());
@@ -224,7 +214,7 @@ impl Hub {
         // The key first: saving reads the keys again. When the setup is not saved, the old key comes back.
         let before = self.store.vault().get(&provider.id);
         match key {
-            KeyChange::Replace { .. } | KeyChange::Basalt => self.store.vault().set(&provider.id, new_key)?,
+            KeyChange::Replace { .. } => self.store.vault().set(&provider.id, new_key)?,
             KeyChange::Remove => self.store.vault().delete(&provider.id),
             KeyChange::Keep => {}
         }
@@ -454,12 +444,6 @@ async fn quick_add(hub: State<'_, Hub>, preset: String, key: String) -> Answer<P
     add_known(&hub, &preset, key).await
 }
 
-/// Basalt with the key of Basalt Desktop, which the user allowed by pressing the button.
-#[tauri::command]
-async fn basalt_add(hub: State<'_, Hub>) -> Answer<ProviderView> {
-    add_with(&hub, crate::basalt::PRESET, KeyChange::Basalt).await
-}
-
 /// Everybody's voice for a language; "" lets the Hub choose.
 #[tauri::command(async)]
 fn set_voice(hub: State<'_, Hub>, provider: String, language: String, voice: String) -> Answer<()> {
@@ -506,13 +490,6 @@ async fn add_with(hub: &Hub, preset: &str, change: KeyChange) -> Answer<Provider
     if let Some(there) = hub.store.config().only_one(preset.id) {
         return Ok(hub.view(there, &[]));
     }
-    if preset.id == crate::basalt::PRESET {
-        let here = crate::basalt::here(&hub.state.client).await;
-        if !here.running {
-            return Err("Basalt is not running. Press Start in Basalt Desktop, then try again.".into());
-        }
-        draft.base_url = here.base_url;
-    }
     let provider = hub.provider_from(&draft)?;
     let key = hub.draft_key(&provider, &change)?;
     let offered = hub.offered(&provider, &key).await?;
@@ -549,33 +526,19 @@ fn cancel_sign_in(hub: State<'_, Hub>) {
 struct Found {
     preset: &'static str,
     name: &'static str,
-    /// None: it tells them only to who has its key.
-    models: Option<usize>,
+    models: usize,
 }
 
-/// Where Basalt answers on this computer.
-#[tauri::command]
-async fn basalt_here(hub: State<'_, Hub>) -> Answer<crate::basalt::Here> {
-    Ok(crate::basalt::here(&hub.state.client).await)
-}
-
-/// Ollama, LM Studio and Basalt running on this computer.
+/// Ollama and LM Studio running on this computer.
 #[tauri::command]
 async fn detect_local(hub: State<'_, Hub>) -> Answer<Vec<Found>> {
     let config = hub.store.config();
     let looking = PRESETS.iter().filter(|p| p.category == "local" && !config.providers.iter().any(|c| c.preset == p.id && c.is_here())).map(|preset| {
         let client = hub.state.client.clone();
         async move {
-            let mut provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
+            let provider = Provider { name: preset.name.into(), base_url: preset.base_url.into(), preset: preset.id.into(), ..Default::default() };
             let look = async {
-                if preset.id == crate::basalt::PRESET {
-                    let here = crate::basalt::here(&client).await;
-                    if !here.running || here.needs_key {
-                        return here.running.then_some(None);
-                    }
-                    provider.base_url = here.base_url;
-                }
-                list_models(&client, &provider, "").await.ok().map(|list| Some(list.len()))
+                list_models(&client, &provider, "").await.ok().map(|list| list.len())
             };
             let models = tokio::time::timeout(Duration::from_millis(2500), look).await.ok()??;
             Some(Found { preset: preset.id, name: preset.name, models })
@@ -696,27 +659,15 @@ async fn offers(app: AppHandle, hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
     Ok(futures_util::future::join_all(looks).await)
 }
 
-/// What a local engine is doing now (live.rs), and its log lines after `after`.
-#[tauri::command]
-async fn engine_live(hub: State<'_, Hub>, id: String, after: Option<u64>) -> Answer<Value> {
-    let provider = hub.store.provider(&id).filter(crate::live::tells).ok_or("This provider does not tell what it is doing")?;
-    crate::live::look(&hub.state.client, &provider, &hub.store.key(&id), after).await
-}
-
 /// How many tokens a model, or the smallest one behind a name, can read. None when nobody says.
 #[tauri::command(async)]
-async fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
+fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
     let config = hub.state.store.config();
     let ids: Vec<String> = config.alias(&model).map_or_else(|| vec![model.clone()], |a| a.targets.iter().map(|t| t.model.clone()).collect());
     let mut sizes = vec![];
     for id in &ids {
         let Some((provider, name)) = split_model(id).and_then(|(p, name)| Some((config.provider(p)?, name))) else { continue };
-        sizes.extend(if provider.preset == crate::basalt::PRESET {
-            let root = provider.base_url.trim_end_matches('/').trim_end_matches("/v1");
-            crate::basalt::context(&hub.state.client, root, &hub.store.key(&provider.id), name).await
-        } else {
-            catalog::context(provider, name)
-        });
+        sizes.extend(catalog::context(provider, name));
     }
     Ok(sizes.into_iter().min())
 }
@@ -862,10 +813,6 @@ async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
         "lmstudio" => {
             let (root, key) = crate::room::address(&hub.state, "lmstudio").ok_or_else(gone)?;
             crate::graphics::unload_lmstudio(&client, &root, &key, &id).await
-        }
-        "basalt" => {
-            let (root, key) = crate::room::address(&hub.state, "basalt").ok_or_else(gone)?;
-            crate::basalt::unload(&client, &root, &key, &id).await
         }
         "comfyui" if hub.comfy().is_working() => Err("ComfyUI is making a picture or a video now. Unload it when that is ready.".into()),
         "comfyui" => {
@@ -2019,7 +1966,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers,
             context_size,
             address_look, address_get,
             models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,

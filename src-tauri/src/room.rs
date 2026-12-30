@@ -56,7 +56,6 @@ pub fn engine_of(preset: &str) -> Option<&'static str> {
     match preset {
         "ollama-local" => Some("ollama"),
         "lmstudio-local" => Some("lmstudio"),
-        crate::basalt::PRESET => Some("basalt"),
         _ => None,
     }
 }
@@ -80,7 +79,6 @@ pub async fn loaded_in(state: &AppState, provider: &Provider) -> Vec<Loaded> {
     let (root, key) = place(state, provider);
     match engine_of(&provider.preset) {
         Some("ollama") => graphics::in_ollama(&state.client, &root).await,
-        Some("basalt") => crate::basalt::loaded(&state.client, &root, &key).await,
         Some(_) => graphics::in_lmstudio(&state.client, &root, &key).await,
         None => vec![],
     }
@@ -149,11 +147,6 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
         if room.busy(&old) {
             continue;
         }
-        // Basalt changes its own models by itself.
-        if old.engine == "basalt" && engine == "basalt" {
-            room.forget(&old);
-            continue;
-        }
         left |= unload(state, &old).await;
     }
     if !sure {
@@ -189,7 +182,6 @@ pub async fn let_go(state: &AppState, provider: &Provider, engine: &str, id: &st
     let (root, key) = place(state, provider);
     match engine {
         "ollama" => graphics::unload_ollama(&state.client, &root, id).await?,
-        "basalt" => crate::basalt::unload(&state.client, &root, &key, id).await?,
         _ => graphics::unload_lmstudio(&state.client, &root, &key, id).await?,
     }
     if engine_here(&state.store.config(), provider).is_none() {
@@ -211,7 +203,6 @@ async fn unload(state: &Shared, old: &Model) -> bool {
     let step = state.doings.begin("", format!("Unloading {} from {}", old.id, graphics::title(old.engine)));
     let done = match old.engine {
         "ollama" => graphics::unload_ollama(&state.client, &root, &old.id).await,
-        "basalt" => crate::basalt::unload(&state.client, &root, &key, &old.id).await,
         _ => graphics::unload_lmstudio(&state.client, &root, &key, &old.id).await,
     };
     // One that is gone already is refused too: either way it is not looked after any more.
@@ -234,7 +225,6 @@ async fn load(state: &Shared, me: &Model, root: &str, key: &str) -> bool {
     let step = state.doings.begin("", format!("Loading {} into {}", me.id, graphics::title(me.engine)));
     let good = match me.engine {
         "ollama" => graphics::load_ollama(&state.client, root, &me.id).await,
-        "basalt" => crate::basalt::load(&state.client, root, key, &me.id).await,
         _ => graphics::load_lmstudio(&state.client, root, key, &me.id, None).await,
     };
     step.end(good);
@@ -246,8 +236,6 @@ async fn fit(state: &Shared, me: &Model, role: &str) {
     let Some((root, key)) = address(state, me.engine) else { return };
     let (loaded, size) = match me.engine {
         "ollama" => (graphics::in_ollama(&state.client, &root).await, graphics::size_in_ollama(&state.client, &root, &me.id).await),
-        // What does not fit on the card goes to the computer's memory: it needs no room of a known size.
-        "basalt" => (crate::basalt::loaded(&state.client, &root, &key).await, None),
         _ => (graphics::in_lmstudio(&state.client, &root, &key).await, graphics::size_in_lmstudio(&state.client, &root, &key, &me.id).await),
     };
     if loaded.iter().any(|m| m.id == me.id) {
@@ -374,7 +362,6 @@ pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
     let (root, key) = address(state, engine)?;
     let size = match engine {
         "ollama" => graphics::size_in_ollama(&state.client, &root, &me.id).await,
-        "basalt" => None,
         _ => graphics::size_in_lmstudio(&state.client, &root, &key, &me.id).await,
     };
     let Some(size) = size else { return Some(mine) };
@@ -422,7 +409,7 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
     }
     let step = |state: &Shared| state.doings.begin("", format!("Loading {model} into {}", provider.name));
     match provider.preset.as_str() {
-        "ollama-local" | "lmstudio-local" | crate::basalt::PRESET => {
+        "ollama-local" | "lmstudio-local" => {
             let service = if ability == "vision" { "chat" } else { ability.as_str() };
             let target = Target { key: state.store.key(&provider.id), model: model.clone(), provider: provider.clone() };
             let model = crate::control::sized(&state, &target, context).await;

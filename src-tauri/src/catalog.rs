@@ -167,12 +167,6 @@ fn stated(provider: &Provider, entry: &Value) -> Option<Vec<&'static str>> {
             }
             Some(services)
         }
-        "basalt" => {
-            let mut services = vec!["chat"];
-            services.extend(strings(entry.pointer("/architecture/input_modalities")).contains(&"image").then_some("vision"));
-            services.extend(entry.get("reasoning").is_some_and(Value::is_object).then_some("reasoning"));
-            Some(services)
-        }
         "together" => match entry.get("type").and_then(Value::as_str)? {
             "image" => Some(vec!["images"]),
             "embedding" => Some(vec!["embeddings"]),

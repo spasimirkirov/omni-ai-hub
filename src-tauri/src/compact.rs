@@ -187,7 +187,6 @@ async fn reads(state: &AppState, caller: &Caller, full: Option<&str>) -> (u64, O
     let root = provider.base_url.trim_end_matches('/').trim_end_matches("/v1");
     // One on this computer is mostly loaded with less than it could read, and the rest would be cut without a word.
     let known = match room::engine_of(&provider.preset) {
-        Some("basalt") => crate::basalt::context(&state.client, root, &state.store.key(&provider.id), name).await,
         Some(engine) => {
             let now = if engine == "ollama" { graphics::context_in_ollama(&state.client, root, name).await }
                 else { graphics::sizes_in_lmstudio(&state.client, root, &state.store.key(&provider.id), name).await.into_iter().map(|(_, size)| size).max() };

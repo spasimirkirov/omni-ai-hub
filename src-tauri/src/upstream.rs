@@ -258,8 +258,6 @@ pub fn connection_error(provider: &Provider, error: &reqwest::Error) -> Upstream
         (504, format!("{} did not answer in time.", provider.name), "upstream_timeout")
     } else if error.is_redirect() || error.status().is_some_and(|s| s.is_redirection()) {
         (502, format!("{} answered with a redirect. Check the address.", provider.name), "upstream_bad_response")
-    } else if error.is_connect() && provider.preset == crate::basalt::PRESET {
-        (502, format!("{} is not running. Press Start in Basalt Desktop.", provider.name), "upstream_unreachable")
     } else {
         (502, format!("Could not reach {}. Check the address and the connection.", provider.name), "upstream_unreachable")
     };

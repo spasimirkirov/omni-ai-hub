@@ -1,10 +1,9 @@
 // The only way the page reaches the setup: the app's own commands (src-tauri/src/hub.rs).
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { BasaltHere,
+import type {
   Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
-import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
 
 export const catalog = () => invoke<{ presets: Preset[]; default_port: number }>('catalog');
@@ -12,14 +11,11 @@ export const load = () => invoke<Everything>('load');
 export const saveProvider = (draft: ProviderDraft, key: KeyChange) => invoke<Provider>('save_provider', { draft, key });
 export const deleteProvider = (id: string) => invoke<void>('delete_provider', { id });
 export const fetchModels = (draft: ProviderDraft, key: KeyChange) => invoke<OfferedModel[]>('fetch_models', { draft, key });
-/** Basalt with the key its own app keeps on this computer. */
-export const basaltAdd = () => invoke<Provider>('basalt_add');
 export const quickAdd = (preset: string, key: string) => invoke<Provider>('quick_add', { preset, key });
 /** Ends when the browser came back, after `cancelSignIn`, or when nobody did anything for long. */
 export const openrouterSignIn = () => invoke<Provider>('openrouter_sign_in');
 export const cancelSignIn = () => invoke<void>('cancel_sign_in');
 export const detectLocal = () => invoke<Found[]>('detect_local');
-export const basaltHere = () => invoke<BasaltHere>('basalt_here');
 export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
 /** The model in use for an ability, then its backups. */
@@ -27,7 +23,6 @@ export const useModel = (ability: Service | 'compact', models: string[]) => invo
 /** `offers`: all it can do, for one that was off altogether. */
 export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
 export const offers = () => invoke<Offers[]>('offers');
-export const engineLive = (id: string, after: number | null) => invoke<Live>('engine_live', { id, after });
 /** Reads the folders with models again. */
 export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
 /** The download is called "address" in the view of ComfyUI. */

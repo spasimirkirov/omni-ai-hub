@@ -28,7 +28,6 @@ const CHAPTERS: Chapter[] = [
       { need: 'Card with 12 GB or more', name: 'qwen3.5:9b', get: 'ollama-local/qwen3.5:9b', why: 'Clearly better answers. Sees pictures and uses tools.', size: '6.6 GB', from: ['ollama-local'], best: true },
       { need: 'Another character, by Google', name: 'gemma4:e4b', get: 'ollama-local/gemma4:e4b', why: 'Bigger: gemma4:12b (8 GB).', size: '6.6 GB', from: ['ollama-local'] },
       { need: 'Weak computer', name: 'qwen3.5:2b', get: 'ollama-local/qwen3.5:2b', size: '2.7 GB', from: ['ollama-local'] },
-      { need: 'Big models on an RTX 50 card', name: 'Models of Basalt', why: 'What does not fit on the card waits in the memory of the computer.', from: ['basalt'] },
     ],
     online: [
       { need: 'Hard questions, long work', name: 'The large models of Anthropic, OpenAI and Google', from: ['openrouter', 'anthropic', 'openai'], best: true },
@@ -200,7 +199,7 @@ function How() {
       </Card>
       <Card title="More than one computer" side={<Button onClick={() => go('providers')}>Open Providers</Button>}>
         <List>
-          <li>Another computer at home can help: one model for Chat here, one for Vision there. Under Providers press “Another Ollama”, or LM Studio, ComfyUI or Basalt, and enter its address. The card says what to turn on there.</li>
+          <li>Another computer at home can help: one model for Chat here, one for Vision there. Under Providers press “Another Ollama”, or LM Studio or ComfyUI, and enter its address. The card says what to turn on there.</li>
           <li>The Hub makes room, starts programs and downloads files only on this computer. The others are only asked.</li>
         </List>
       </Card>

@@ -29,7 +29,7 @@ first time you open it. If you would rather not run an unsigned program, read th
 ## The first minute
 
 1. Start the app and choose how to begin: sign in to OpenRouter in your browser (no key to copy), a provider
-   with a free start, Ollama, LM Studio or Basalt on your computer, or any API key you have.
+   with a free start, Ollama or LM Studio on your computer, or any API key you have.
 2. Copy the address and the key into your program:
 
 ```
@@ -44,12 +44,12 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Ollama, LM Studio and Basalt on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Ollama and LM Studio on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
-- **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run, and
+- **Models that run on this computer:** with LM Studio or Ollama. The Hub finds LM Studio and Ollama by itself when they run, and
   **Get models** in their pages looks for more on Hugging Face and says which size fits your computer.
-- **Several computers at once:** add as many Ollama, LM Studio, Basalt and ComfyUI as you have, here and in your home network, and use one for chat and another
+- **Several computers at once:** add as many Ollama, LM Studio and ComfyUI as you have, here and in your home network, and use one for chat and another
   for vision or pictures. [How](docs/providers.md#another-computer-in-your-home-network)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
   embeddings, reranking and decision.
@@ -67,7 +67,6 @@ leaves it running in the tray.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
-- **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
 - **Voices and hearing on this computer:** Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet and Whisper understand, without internet, on the processor or a
   graphics card. [How it works](docs/voice.md#on-this-computer)

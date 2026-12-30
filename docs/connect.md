@@ -290,7 +290,7 @@ PUT /v1/hub/abilities/chat
 - **Ollama:** the Hub keeps an entry of its own there, `omni-context/…`, with the same files, so it takes no place on the disk. The `model` in the answer
   is that entry; `x-omni-model` has the name you know.
 - **LM Studio:** a model that is loaded with less is loaded again.
-- **Basalt and online providers** have no such setting: it is left out.
+- **Online providers** have no such setting: it is left out.
 - Bigger takes more memory and is slower. Two programs with different sizes make the model load again each time they take turns, so set it only when you need it.
 
 ### Tools and providers

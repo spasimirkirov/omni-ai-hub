@@ -901,7 +901,7 @@ mod tests {
         config.providers.push(with_models("far", "openai", json!([{"id": "talk", "services": ["chat"]}, {"id": "film", "services": ["video"]}])));
         config.fill_uses(Some("far"));
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"]}), "a video is never chosen for the user");
-        config.providers.push(with_models("near", "basalt", json!([{"id": "eye", "services": ["vision"]}, {"id": "say", "services": ["tts"]}])));
+        config.providers.push(with_models("near", "ollama-local", json!([{"id": "eye", "services": ["vision"]}, {"id": "say", "services": ["tts"]}])));
         config.fill_uses(Some("near"));
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"], "vision": ["near/eye"], "tts": ["near/say"]}));
     }
@@ -910,7 +910,7 @@ mod tests {
     fn an_older_setup_gets_its_choices_once_and_local_ones_first() {
         let mut data = json!({"version": 3, "providers": [
             {"id": "far", "name": "Far", "base_url": "https://a.com/v1", "models": [{"id": "talk", "services": ["chat"]}]},
-            {"id": "near", "name": "Near", "base_url": "http://127.0.0.1:1/v1", "preset": "basalt", "models": [{"id": "eye", "services": ["chat", "vision"]}]}]});
+            {"id": "near", "name": "Near", "base_url": "http://127.0.0.1:1/v1", "preset": "ollama-local", "models": [{"id": "eye", "services": ["chat", "vision"]}]}]});
         let config = Config::parse(&data);
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["near/eye"]}), "vision follows a chat model that sees");
         assert_eq!(Config::parse(&config.to_json()), config);
