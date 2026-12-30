@@ -95,6 +95,8 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
+export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; adult: boolean; helper: boolean }
+export interface LorasView { loras: Lora[]; bases: [string, string][]; adults: boolean; hidden: number; folder: string; models: [string, string][] }
 export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }
 export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; has_key: boolean; base_url: string }
 export interface Row {

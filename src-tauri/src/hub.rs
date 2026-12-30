@@ -1031,6 +1031,56 @@ async fn comfy_open(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     app.opener().open_url(address, None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"))
 }
 
+#[derive(serde::Serialize)]
+struct LorasView {
+    loras: Vec<crate::comfy_loras::Lora>,
+    bases: Vec<(&'static str, &'static str)>,
+    /// The user has said they are 18 and want them.
+    adults: bool,
+    /// How many are not shown because of that.
+    hidden: usize,
+    folder: String,
+    /// The family of each model that is here.
+    models: Vec<(String, &'static str)>,
+}
+
+#[tauri::command]
+async fn loras_view(hub: State<'_, Hub>) -> Answer<LorasView> {
+    let provider = hub.comfy_provider();
+    let adults = hub.store.config().adult_loras;
+    let mut loras = hub.comfy().loras(&provider).await;
+    let before = loras.len();
+    loras.retain(|l| adults || !l.adult);
+    let models = provider.models.iter().filter(|m| !m.id.starts_with("workflow/")).map(|m| (m.id.clone(), crate::comfy_loras::base_of(&m.id))).collect();
+    Ok(LorasView { hidden: before - loras.len(), loras, bases: crate::comfy_loras::BASES.to_vec(), adults, folder: hub.comfy().loras_folder().map(|f| f.display().to_string()).unwrap_or_default(), models })
+}
+
+#[tauri::command(async)]
+fn lora_set(hub: State<'_, Hub>, id: String, chosen: crate::comfy_loras::Chosen) -> Answer<()> {
+    if chosen.base.as_ref().is_some_and(|b| !crate::comfy_loras::BASES.iter().any(|(id, _)| id == b)) {
+        return Err("Unknown kind of model".into());
+    }
+    hub.store.update(|config| {
+        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), ..chosen });
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
+    hub.store.update(|config| {
+        config.adult_loras = on;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn loras_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
+    let folder = hub.comfy().loras_folder().ok_or("Choose your ComfyUI under Setup first.")?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    app.opener().open_path(folder.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn comfy_delete_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
     hub.comfy().delete_workflow(&name)?;
@@ -1771,7 +1821,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

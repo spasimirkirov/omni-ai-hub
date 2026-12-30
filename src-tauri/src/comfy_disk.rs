@@ -93,6 +93,20 @@ pub fn names(models: &[PathBuf], settings: &[PathBuf]) -> BTreeSet<String> {
     found.into_iter().map(|f| f.rsplit(['/', '\\']).next().unwrap_or_default().to_string()).collect()
 }
 
+/// The LoRAs, with where each lies.
+pub fn loras(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(String, Option<PathBuf>)> {
+    let mut all = std::collections::BTreeMap::new();
+    for dir in models.iter().map(|m| m.join("loras")).chain(named(settings).into_iter().filter(|(name, _)| name == "loras").map(|(_, dir)| dir)) {
+        let mut found = BTreeSet::new();
+        walk(&dir, &dir, 0, &mut found);
+        for name in found {
+            let path = dir.join(&name);
+            all.entry(name).or_insert(Some(path));
+        }
+    }
+    all.into_iter().collect()
+}
+
 /// `models`: its own folders of models; `settings`: the files that name more of them.
 pub fn files(models: &[PathBuf], settings: &[PathBuf]) -> Files {
     let more = named(settings);

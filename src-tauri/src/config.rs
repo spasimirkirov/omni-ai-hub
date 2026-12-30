@@ -497,13 +497,17 @@ pub struct Config {
     pub voices: BTreeMap<String, BTreeMap<String, String>>,
     /// Models ComfyUI had when it was looked at; a new one is turned on by itself, one turned off stays off.
     pub comfy_seen: Vec<String>,
+    /// What the user said about the LoRAs of ComfyUI, by their names.
+    pub loras: BTreeMap<String, crate::comfy_loras::Chosen>,
+    /// The user is 18 and wants to see those for adults.
+    pub adult_loras: bool,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
     /// Fields a newer version added: kept as they are.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 15] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "pending_keys"];
+const KNOWN_FIELDS: [&str; 17] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "loras", "adult_loras", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -531,6 +535,8 @@ impl Config {
             hearing_language: data.get("hearing_language").and_then(Value::as_str).unwrap_or_default().into(),
             voices: data.get("voices").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
             comfy_seen: list(data, "comfy_seen"),
+            loras: data.get("loras").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
+            adult_loras: data.get("adult_loras").and_then(Value::as_bool).unwrap_or(false),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
@@ -570,6 +576,12 @@ impl Config {
         }
         if !self.comfy_seen.is_empty() {
             map.insert("comfy_seen".into(), serde_json::to_value(&self.comfy_seen).unwrap_or_default());
+        }
+        if !self.loras.is_empty() {
+            map.insert("loras".into(), serde_json::to_value(&self.loras).unwrap_or_default());
+        }
+        if self.adult_loras {
+            map.insert("adult_loras".into(), true.into());
         }
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());

@@ -27,6 +27,8 @@ pub struct Wish {
     pub pictures: Vec<String>,
     /// A video of so many pictures; 0 = one picture.
     pub frames: u32,
+    /// LoRAs a program named; None = those the user has turned on.
+    pub loras: Option<Vec<crate::comfy_loras::Asked>>,
 }
 
 /// Pictures a second, as Wan 2.2 5B was taught.

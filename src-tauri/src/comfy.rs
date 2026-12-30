@@ -465,6 +465,25 @@ impl Comfy {
         }
     }
 
+    /// The LoRAs it has, with what the user said about each.
+    pub async fn loras(&self, provider: &Provider) -> Vec<crate::comfy_loras::Lora> {
+        let chosen = self.store.config().loras.clone();
+        let copy = self.chosen().await;
+        let names = if copy.is_none() { self.seen(provider).await.map(|f| f.loras).unwrap_or_default() } else { vec![] };
+        tokio::task::spawn_blocking(move || {
+            let files = match copy {
+                Some(copy) => crate::comfy_disk::loras(&copy.model_folders(), &copy.settings()),
+                None => names.into_iter().map(|n| (n, None)).collect(),
+            };
+            crate::comfy_loras::all(&files, &chosen)
+        }).await.unwrap_or_default()
+    }
+
+    /// Where the user puts new ones.
+    pub fn loras_folder(&self) -> Option<PathBuf> {
+        self.models_folder().map(|m| m.join("loras"))
+    }
+
     async fn on_disk(&self) -> Option<Files> {
         let copy = self.chosen().await?;
         tokio::task::spawn_blocking(move || copy.files()).await.ok()
@@ -676,7 +695,12 @@ impl Comfy {
             }
             None => {
                 let files = files(&self.client, base).await.ok_or_else(|| no("ComfyUI stopped answering.", "comfyui_error"))?;
-                recipes::workflow(model, &files, &wish).map_err(wrong)?
+                let adults = self.store.config().adult_loras;
+                let mut loras = crate::comfy_loras::for_picture(model, &self.loras(provider).await, wish.loras.as_deref(), adults, !pictures.is_empty()).map_err(wrong)?;
+                // One that ComfyUI does not see would spoil the whole picture.
+                loras.retain(|l| files.loras.contains(&l.file));
+                wish.prompt = crate::comfy_loras::with_words(&wish.prompt, &loras);
+                crate::comfy_loras::put_in(recipes::workflow(model, &files, &wish).map_err(wrong)?, &loras)
             }
         };
         let answer = self.client.post(format!("{base}/prompt")).json(&json!({"prompt": graph})).timeout(Duration::from_secs(60)).send().await;

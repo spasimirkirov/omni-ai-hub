@@ -193,6 +193,17 @@ async fn models(State(state): State<Shared>, Extension(caller): Extension<Caller
     Json(json!({"object": "list", "data": all, "engines": engines, "may_download": by_itself})).into_response()
 }
 
+/// The LoRAs for pictures. Those for adults only when the user has turned them on.
+async fn loras(State(state): State<Shared>) -> Response {
+    let config = state.store.config();
+    let mut all = match (state.comfy.get(), config.providers.iter().find(|p| p.preset == comfy::PRESET)) {
+        (Some(comfy), Some(provider)) => comfy.loras(provider).await,
+        _ => vec![],
+    };
+    all.retain(|l| !l.helper && (!l.adult || config.adult_loras));
+    Json(json!({"object": "list", "data": all})).into_response()
+}
+
 /// What a program wants to have, checked: nothing is asked of the user that cannot be done.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wish {
@@ -603,7 +614,7 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/models", get(models)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/models", get(models)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]

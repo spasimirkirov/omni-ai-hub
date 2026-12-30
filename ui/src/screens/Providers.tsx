@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
+import Loras from '../Loras.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
@@ -364,6 +365,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
             {tab === 'now' && provider && <EngineLive name={provider.name} look={live} />}
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
+            {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}
             {tab === 'get' && <ComfyGet comfy={mine} />}
             {(tab === 'image' || tab === 'video') && <ComfyFlows key={tab} comfy={mine} video={tab === 'video'} />}
             {tab === 'saved' && <ComfySaved comfy={mine} />}

@@ -11,6 +11,19 @@ program that asks for one.
    own models folder; nothing that is there is replaced.
 4. Choose the one in use under **Pictures**, or let programs ask for it by its name.
 
+## LoRAs
+
+**Providers › ComfyUI › LoRAs** lists the small files that teach a model a style, a character or a thing. The Hub reads from each file
+which model it is for and shows it there; if it cannot tell, say so under **Change**. Turn one on and it is added to every picture made
+with that kind of model, as strong as its slider says. **Open the folder** is where new ones go. Words a LoRA listens to are put before
+the prompt. They are not added to workflows of your own: a workflow says itself what it uses.
+
+LoRAs for adults (18+) are hidden and not used until you say that you are 18 and want them. The Hub knows them by their name and
+notes, so it can miss one: mark it under **Change**. They are used for new pictures only, never for changing a picture you give, and
+many models refuse them. Do not make such pictures of real people or of anybody under 18.
+
+## When it runs
+
 ComfyUI does not have to run: the Hub starts it without a window at the first picture and ends it after 15 quiet minutes. One
 that you started yourself is used as it is and never closed. When less than half of the graphics card is free, the language
 models of the Hub are unloaded first; they come back at the next question.

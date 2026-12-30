@@ -223,6 +223,7 @@ pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Valu
     (0..n).map(|i| crate::comfy_recipes::Wish {
             prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
             seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0,
+            loras: crate::comfy_loras::asked(asked),
     }).collect()
 }
 

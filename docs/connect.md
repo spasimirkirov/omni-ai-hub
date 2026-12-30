@@ -176,7 +176,7 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 | `stt` | `language`, `prompt` |
 | `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
 | `compact` | `keep_tokens`, `compact_threshold`, `target_tokens`, `language`, `instructions` |
-| `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg` |
+| `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg`, `loras` |
 | `video` | `size`, `seconds` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
 
@@ -460,6 +460,11 @@ The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, neve
 
 - `n` is 1 to 10. For ComfyUI also `negative_prompt`, `seed`, `steps`, `cfg`; for providers that speak OpenAI's words `quality`,
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
+- **LoRAs** (ComfyUI): small files that teach a model a style or a character. Without a word from you those the user turned on for the
+  model are used. To choose: `"loras": ["ink-style", { "id": "my-hero", "strength": 0.8 }]`; `[]` means none. `GET /v1/hub/loras`
+  lists them: `id`, `for` (the kind of model), `on`, `strength`, `words`, `adult`. One for another kind of model is an error `400`.
+  Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
+  `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
   `"images": ["data:image/png;base64,…"]` (or `[{ "image_url": "data:…" }]`). No links and no `mask`: say in words what to change. It needs a model that can do it.
 - On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
