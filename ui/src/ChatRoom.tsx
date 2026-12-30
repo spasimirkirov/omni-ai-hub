@@ -140,6 +140,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const [before, setBefore] = useState(0);
   const steps = stepsOf(useDoings(400, busy), before);
   const progress = steps.findLast((d) => d.state === 'now' && d.progress)?.progress;
+  const waits = steps.some((d) => d.state === 'now' && d.waits);
   const [big, setBig] = useState('');
   const seen = useRef(visible);
   seen.current = visible;
@@ -452,6 +453,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
             {busy && steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-8).map((s) => <Step key={s.id} step={s} />)}</ul>}
+            {busy && waits && <p role="status" className="text-[13px] text-muted">Waits for its turn: the model answers somebody else now.</p>}
             {busy && progress && <ProgressBar now={progress} className="max-w-md" />}
             {asking && (
               <div role="alertdialog" aria-label={asking.title} className="rounded-2xl border border-accent bg-panel p-4">

@@ -189,10 +189,14 @@ export default function App() {
   useEffect(() => {
     const heard = listen<string | null>('open', ({ payload }) => {
       if (!payload) return;
+      // Or where the model for something is chosen.
+      const ability = payload.startsWith('ability:') ? payload.slice(8) : '';
+      const page = ability === 'compact' ? 'chat' : [...ABILITIES, ...RARE].find((a) => a === ability);
+      if (ability) { go(page ?? 'home'); return; }
       setProgram((before) => ({ id: payload, n: (before?.n ?? 0) + 1 }));
       setPlace('connections');
     });
     return () => void heard.then((stop) => stop());
-  }, []);
+  }, [go]);
   return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} program={program} /><Asking /></HubProvider>;
 }

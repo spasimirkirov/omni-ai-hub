@@ -178,10 +178,13 @@ impl Caller {
         Caller { app: config.apps.iter().find(|a| a.id == self.id).map(|a| Arc::new(a.clone())), ..self.clone() }
     }
     /// The model this program has for itself; None when everybody's choice answers.
-    pub fn own(&self, ability: &str) -> Option<&String> {
+    pub fn own(&self, config: &Config, ability: &str) -> Option<&String> {
+        if config.settings.one_choice {
+            return None;
+        }
         self.app.as_ref()?.uses.as_ref()?.get(ability)?.first()
     }
-    /// Its own choice, set by the program itself. It could name the same model in every request, so this gives it nothing new.
+    /// Set by the program itself: the model in use for every program, or only its own one where each has its own.
     pub fn choose(&self, state: &AppState, ability: &str, model: Option<&str>) -> Result<Caller, UpstreamError> {
         // Behind a key without a program there may be several: one must not choose for the others.
         if !self.app.as_ref().is_some_and(|a| a.program.is_some()) {
@@ -196,6 +199,15 @@ impl Caller {
             if !services.is_some_and(|s| s.iter().any(|s| s == ability)) {
                 return Err(bad_request(format!("\"{model}\" is not on for this. GET /v1/models lists the models and their services."), "unknown_model"));
             }
+        }
+        if config.settings.one_choice {
+            // null is everybody's choice, and that is what it has.
+            if let Some(model) = model {
+                let backups = config.uses.get(ability).into_iter().flatten().skip(1).filter(|m| *m != model).cloned();
+                let list = std::iter::once(model.to_string()).chain(backups).collect();
+                state.store.update(|config| config.use_for(ability, list)).map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
+            }
+            return Ok(self.now(&state.store.config()));
         }
         let saved = state.store.update(|config| {
             let app = config.apps.iter_mut().find(|a| a.id == self.id).ok_or("This program was disconnected")?;
@@ -239,7 +251,7 @@ impl Caller {
     }
     /// The models that answer this program for an ability: its own choice, or everybody's.
     pub fn chosen<'a>(&'a self, config: &'a Config, ability: &str) -> &'a [String] {
-        let own = |ability: &str| self.app.as_ref().and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
+        let own = |ability: &str| self.app.as_ref().filter(|_| !config.settings.one_choice).and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
         let every = |ability: &str| config.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
         let mut lists = vec![own(ability), every(ability)];
         // Seeing, deciding and shortening are left to the chat model when nothing else was chosen.

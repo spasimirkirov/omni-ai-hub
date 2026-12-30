@@ -135,6 +135,7 @@ struct Everything {
     update_prices: bool,
     look_for_updates: bool,
     make_room: bool,
+    one_choice: bool,
     /// A newer version of the app, when there is one.
     update: Option<update::View>,
     /// When the prices were last checked; none while the built-in ones are used.
@@ -405,6 +406,7 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         update_prices: config.settings.update_prices,
         look_for_updates: config.settings.look_for_updates,
         make_room: config.settings.make_room,
+        one_choice: config.settings.one_choice,
         update: hub.updates.view(),
         prices_checked: crate::catalog::checked(),
     }
@@ -1680,12 +1682,14 @@ fn save_settings(
     update_prices: Option<bool>,
     look_for_updates: Option<bool>,
     make_room: Option<bool>,
+    one_choice: Option<bool>,
 ) -> Answer<()> {
     hub.store.update(|config| {
         config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
         config.settings.update_prices = update_prices.unwrap_or(config.settings.update_prices);
         config.settings.look_for_updates = look_for_updates.unwrap_or(config.settings.look_for_updates);
         config.settings.make_room = make_room.unwrap_or(config.settings.make_room);
+        config.settings.one_choice = one_choice.unwrap_or(config.settings.one_choice);
         Ok(())
     })
 }

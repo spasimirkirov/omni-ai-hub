@@ -90,6 +90,11 @@ pub fn here() -> Option<Here> {
     HERE.try_with(Clone::clone).ok()
 }
 
+/// The program this work is for; "" for the Hub's own.
+pub fn who() -> String {
+    here().and_then(|h| h.doings.0.lock().unwrap().list.iter().find(|d| d.id == h.id).map(|d| d.app.clone())).unwrap_or_default()
+}
+
 /// It stands in a queue, or its turn has come.
 pub fn waits(yes: bool) {
     if let Some(here) = here() {

@@ -12,6 +12,8 @@ use crate::graphics::{self, Loaded};
 use crate::machine::MB;
 use crate::server::{AppState, Shared};
 use crate::routing::Target;
+use crate::turns::{Turn, Turns};
+use crate::upstream::UpstreamError;
 
 /// An engine lets go of a model by itself after about five minutes: after that it may have to be loaded again.
 const SURE: Duration = Duration::from_secs(4 * 60);
@@ -39,10 +41,21 @@ pub struct Room {
     /// Models that only help for a moment now (`borrow`): no other chat model leaves for good because of them.
     helping: Mutex<HashSet<String>>,
     borrowing: Arc<tokio::sync::Mutex<()>>,
+    /// The chat models, one after another.
+    turns: Arc<Turns>,
 }
 
 /// While it lives its model is answering and is not unloaded.
-pub struct Busy(Arc<Mutex<HashMap<Model, u32>>>, Model);
+pub struct Busy(Arc<Mutex<HashMap<Model, u32>>>, Model, #[allow(dead_code)] Option<Turn>);
+
+impl Busy {
+    /// The next words wait for the program to read them.
+    pub fn unread(&self, yes: bool) {
+        if let Some(turn) = &self.2 {
+            turn.unread(yes);
+        }
+    }
+}
 
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -123,21 +136,38 @@ fn kept(model: &Model, role: &str, used: &BTreeMap<String, Vec<Model>>, uses: &B
     used.iter().any(|(other, list)| other != role && list.last() == Some(model)) || uses.iter().any(|(other, list)| other != role && list.first() == Some(&model.full))
 }
 
-/// Called before a question goes to `target`. Nothing in it can fail the question. `id`: what the engine is asked for.
-pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, context: Option<u64>) -> Option<Busy> {
-    let engine = engine_of(&target.provider.preset)?;
-    let config = state.store.config();
+/// How many questions an engine answers at the same time with one model: more only wait inside it, where nobody sees them.
+fn at_once(engine: &str) -> usize {
+    match engine {
+        // Its own default, unless the user has set another for the whole computer.
+        "ollama" => std::env::var("OLLAMA_NUM_PARALLEL").ok().and_then(|n| n.trim().parse().ok()).filter(|n| *n > 0).unwrap_or(1),
+        _ => 4,
+    }
+}
+
+/// Called before a question goes to `target`: waits for its turn, then makes room. Only a line that is too long fails
+/// the question. `id`: what the engine is asked for.
+pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, context: Option<u64>) -> Result<Option<Busy>, UpstreamError> {
+    let Some(engine) = engine_of(&target.provider.preset) else { return Ok(None) };
     if state.pal() {
-        return None;
+        return Ok(None);
     }
-    if !config.settings.make_room || engine_here(&config, &target.provider).is_none() {
+    if engine_here(&state.store.config(), &target.provider).is_none() {
         widen(state, &target.provider, id, context, None).await;
-        return None;
+        return Ok(None);
     }
+    // The small ones for decisions and search stay loaded beside the chat model, and wait for nobody.
+    let turn = if service == "chat" { Some(state.room.turns.take(&crate::doings::who(), &format!("{engine}/{id}"), at_once(engine)).await?) } else { None };
+    // It may have waited long.
+    let config = state.store.config();
     let room = &state.room;
     let me = Model { engine, full: target.id(), id: id.into() };
     *room.busy.lock().unwrap().entry(me.clone()).or_default() += 1;
-    let busy = Busy(room.busy.clone(), me.clone());
+    let busy = Busy(room.busy.clone(), me.clone(), turn);
+    if !config.settings.make_room {
+        widen(state, &target.provider, id, context, Some(&me)).await;
+        return Ok(Some(busy));
+    }
     let role = if service == "chat" && room.helping.lock().unwrap().contains(&me.full) { "compact".into() } else { role(service, &me.full, &config.uses) };
     let before = room.enter(&role, &me, &config.uses);
     let sure = room.asked.lock().unwrap().insert(me.clone(), Instant::now()).is_some_and(|at| at.elapsed() < SURE);
@@ -156,7 +186,7 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
         fit(state, &me, &role).await;
     }
     widen(state, &target.provider, id, context, Some(&me)).await;
-    Some(busy)
+    Ok(Some(busy))
 }
 
 /// LM Studio takes the size of the context when it loads a model: one that reads too little is loaded again.
@@ -348,6 +378,8 @@ pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
     }
     // One after another: what comes back must not meet the next one.
     mine.one = Some(state.room.borrowing.clone().lock_owned().await);
+    // Not while another model answers somebody. Its own questions take their turns after this.
+    let _turn = state.room.turns.take(&crate::doings::who(), &format!("{engine}/{}", me.id), at_once(engine)).await.ok()?;
     mine.used = state.room.used.lock().unwrap().clone();
     let mut loaded: Vec<(Loaded, String)> = vec![];
     for p in &config.providers {
@@ -413,7 +445,7 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
             let service = if ability == "vision" { "chat" } else { ability.as_str() };
             let target = Target { key: state.store.key(&provider.id), model: model.clone(), provider: provider.clone() };
             let model = crate::control::sized(&state, &target, context).await;
-            let _busy = make(&state, &target, service, &model, context).await;
+            let Ok(_busy) = make(&state, &target, service, &model, context).await else { return };
             let (Some(engine), (root, key)) = (engine_of(&provider.preset), place(&state, &provider)) else { return };
             // Ollama has it already, unless room is not made here.
             if !loaded_in(&state, &provider).await.iter().any(|m| m.id == model) {
@@ -511,7 +543,7 @@ mod tests {
     fn a_model_that_answers_is_busy_until_the_end() {
         let room = Room::default();
         *room.busy.lock().unwrap().entry(model("a")).or_default() += 1;
-        let busy = Busy(room.busy.clone(), model("a"));
+        let busy = Busy(room.busy.clone(), model("a"), None);
         assert!(room.busy(&model("a")));
         drop(busy);
         assert!(!room.busy(&model("a")));

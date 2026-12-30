@@ -376,7 +376,8 @@ function ProgramsPart() {
       <Card title="Programs that know the Hub" side={<Button look="main" onClick={() => go('connections')}>Open Connections</Button>}>
         <List>
           <li>They find the Hub and ask. You press Allow, and nothing is copied.</li>
-          <li>Each can have its own models, voice and settings. What it has not chosen is what you have chosen for everybody.</li>
+          <li>All of them get the models you have in use here, so you choose once. Their voice and settings stay their own. To give each its own models, turn off “One choice for all programs” under Connections.</li>
+          <li>When two ask at the same time, one waits for its turn. Active Tasks shows who waits.</li>
           <li>It can ask for a model or a tool that is missing. You are asked before anything is downloaded, unless you allowed that program once and for all.</li>
           <li>Using the Hub is a choice: a program can also keep its own models.</li>
         </List>

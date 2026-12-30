@@ -78,7 +78,7 @@ pub struct Want {
 /// What the window should do now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
-    /// Come up; on the page of this program.
+    /// Come up; on the page of this program, or on "ability:chat" where the model for it is chosen.
     Open(Option<String>),
     /// Something was changed from outside.
     Changed,
@@ -232,7 +232,7 @@ fn does(state: &AppState, caller: &Caller, config: &Config, (ability, name): (&s
         let services = m.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
         !services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == crate::config::COMPACT && s == "chat")))
     });
-    json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "own": caller.own(ability), "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
+    json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "own": caller.own(config, ability), "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
         "settings": remembered::shown(caller.app(), ability), "can_set": remembered::can_set(ability), "languages": provider.and_then(|p| crate::media::languages(p, ability)),
         "problem": model.and_then(|m| troubles.iter().find(|t| t.model == *m)).map(|t| &t.message)})
 }
@@ -241,6 +241,7 @@ async fn choose(State(state): State<Shared>, Extension(caller): Extension<Caller
     let Some(ability) = abilities().find(|(ability, _)| *ability == id) else {
         return error_answer(&UpstreamError::new(404, format!("There is no ability \"{id}\". GET /v1/hub lists them."), "unknown_ability", "invalid_request_error"));
     };
+    let before = state.store.config();
     let chosen = parse_object(&raw).and_then(|body| {
         let wrong = || Err(bad_request("Say {\"model\": \"provider/model\"}, or null for everybody's choice, and {\"settings\": {…}}, or null to forget them.", "invalid_request"));
         let (model, settings) = (body.get("model"), body.get("settings"));
@@ -252,7 +253,17 @@ async fn choose(State(state): State<Shared>, Extension(caller): Extension<Caller
             // Half of what was asked is worse than nothing.
             Some(settings) => after.set(&state, ability.0, settings.as_object()).inspect_err(|_| {
                 if model.is_some() {
-                    let _ = caller.choose(&state, ability.0, caller.own(ability.0).map(String::as_str));
+                    if before.settings.one_choice {
+                        let _ = state.store.update(|config| {
+                            match before.uses.get(ability.0) {
+                                Some(list) => drop(config.uses.insert(ability.0.into(), list.clone())),
+                                None => drop(config.uses.remove(ability.0)),
+                            }
+                            Ok(())
+                        });
+                    } else {
+                        let _ = caller.choose(&state, ability.0, caller.own(&before, ability.0).map(String::as_str));
+                    }
                 }
             })?,
             None => after,
@@ -263,7 +274,8 @@ async fn choose(State(state): State<Shared>, Extension(caller): Extension<Caller
         Ok((caller, model_changed)) => {
             let config = state.store.config();
             state.window.tell(News::Changed);
-            if let Some(model) = caller.own(ability.0).filter(|_| model_changed) {
+            let answers = if config.settings.one_choice { caller.chosen(&config, ability.0).first().filter(|m| before.uses.get(ability.0).and_then(|l| l.first()) != Some(*m)) } else { caller.own(&config, ability.0) };
+            if let Some(model) = answers.filter(|_| model_changed) {
                 tokio::spawn(crate::room::choose(state.clone(), ability.0.into(), model.clone()));
             }
             Json(does(&state, &caller, &config, ability)).into_response()
@@ -277,7 +289,10 @@ async fn open(State(state): State<Shared>, Extension(caller): Extension<Caller>,
     match page {
         Ok(None) => state.window.tell(News::Open(None)),
         Ok(Some(page)) if page == "program" => state.window.tell(News::Open(caller.app().map(|a| a.id.clone()))),
-        Ok(Some(_)) => return error_answer(&bad_request("The page is \"program\", or nothing.", "invalid_request")),
+        Ok(Some(page)) => match abilities().find(|(id, name)| page == *id || page == *name) {
+            Some((ability, _)) => state.window.tell(News::Open(Some(format!("ability:{ability}")))),
+            None => return error_answer(&bad_request("The page is \"program\", an ability such as \"chat\" or \"tts\", or nothing.", "invalid_request")),
+        },
         Err(error) => return error_answer(&error),
     }
     StatusCode::NO_CONTENT.into_response()
@@ -293,7 +308,7 @@ async fn hub(State(state): State<Shared>, Extension(caller): Extension<Caller>, 
             "where": if matches!(p.category, "own" | "local") { "local" } else { "online" }, "needs_key": !p.key_optional})
     };
     Json(json!({
-        "object": "hub", "app": "Omni AI Hub", "version": env!("CARGO_PKG_VERSION"),
+        "object": "hub", "app": "Omni AI Hub", "version": env!("CARGO_PKG_VERSION"), "one_choice": config.settings.one_choice,
         "abilities": abilities().map(|a| does(&state, &caller, &config, a)).collect::<Vec<_>>(),
         "tools": tools(&state, &caller, &config),
         "providers": listed().map(provider).collect::<Vec<_>>(),

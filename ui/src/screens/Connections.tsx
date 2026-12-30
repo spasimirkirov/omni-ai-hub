@@ -99,7 +99,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
             <Button onClick={() => void api.forgetSettings(app.id, a).then(reload, (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Forget</Button></li>
         ))}</ul>
       </Card>}
-      <Card>
+      {all.one_choice ? <Card title="Its models"><p className="text-muted">{app.name} gets the models you have in use in the Hub, as every program does. To give each program its own, turn off “One choice for all programs” under Connections.</p></Card> : <Card>
         <details open={Object.keys(uses).length > 0}>
           <summary className="cursor-pointer font-semibold">More: other models only for {app.name}</summary>
           <p className="mt-1 mb-3 text-muted">Who answers when it names no model. Usually the same as for every program.</p>
@@ -116,7 +116,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
             )}</Field>
           </div>
         </details>
-      </Card>
+      </Card>}
       <div><Button look="danger" onClick={() => setDialog('delete')}>{app.program ? 'Disconnect' : 'Delete'} {app.name}</Button></div>
       {dialog === 'delete' && <Confirm title={`${app.program ? 'Disconnect' : 'Delete'} ${app.name}?`} action={app.program ? 'Disconnect' : 'Delete'}
         text={app.program ? 'It cannot use your models until you connect it again. Its statistics stay.' : 'Programs with its key stop working. Its statistics stay.'} onClose={() => setDialog(null)}
@@ -191,6 +191,12 @@ export default function Connections({ program }: { program: string | null }) {
   return (
     <Screen title="Connections" about="The programs that use your models." side={<Link url="https://github.com/spasimirkirov/omni-ai-hub/blob/main/docs/connect.md">For developers: connect your own program</Link>}>
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
+      <Card>
+        <div className="flex items-center gap-4">
+          <p className="min-w-0 flex-1"><b>One choice for all programs</b><span className="block text-[13px] text-muted">{all.one_choice ? 'Every program gets the models in use here. Change one, here or from a program, and it changes for all.' : 'Each program may have models of its own. When two of them use different ones, they are loaded in turn, and that takes time.'}</span></p>
+          <Toggle label="One choice for all programs" on={all.one_choice} onChange={(on) => void api.saveSettings({ oneChoice: on }).then(reload, (e) => setError(api.errorText(e)))} />
+        </div>
+      </Card>
       <Sections label="Parts of Connections" parts={[
         { id: 'self', title: 'Programs that connect by themselves', icon: Link2, about: 'They find the Hub and ask. You press Allow, and nothing is copied.', body: <Programs onOpen={setOpen} onError={setError} /> },
         { id: 'key', title: 'Programs with a key', icon: KeyRound, about: 'One key works for all your programs. Give a program its own key to see what it uses, limit it, or turn it off.', body: <Card>

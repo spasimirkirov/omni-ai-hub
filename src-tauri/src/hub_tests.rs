@@ -728,6 +728,7 @@ async fn generate_takes_a_text_and_gives_a_text() {
 #[tokio::test]
 async fn one_program_can_have_another_choice() {
     let hub = start(|c, _| {
+        c.settings.one_choice = false;
         uses(c, "chat", &["a/ok"]);
         let own = |ability: &str, model: &str| std::collections::BTreeMap::from([(ability.to_string(), vec![model.to_string()])]);
         c.apps.push(AppEntry { uses: Some(own("chat", "a/eye")), ..app("own", "omni-own") });
@@ -766,6 +767,7 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
     use crate::offering::News;
     let program = |id: &str, key: &str| AppEntry { program: Some(id.into()), ..app(id, key) };
     let hub = start(|c, _| {
+        c.settings.one_choice = false;
         uses(c, "chat", &["a/ok"]);
         c.apps.push(program("nixri", "omni-nixri"));
         c.apps.push(program("other", "omni-other"));
@@ -818,7 +820,46 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
     assert_eq!(hub.state.window.take(), [News::Open(Some("nixri".into()))]);
     assert_eq!(hub.client.post(format!("{}/v1/hub/open", hub.url)).bearer_auth("omni-nixri").send().await.unwrap().status(), 204);
     assert_eq!(hub.state.window.take(), [News::Open(None)]);
+    for page in ["image", "images"] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
+        assert_eq!(hub.state.window.take(), [News::Open(Some("ability:images".into()))]);
+    }
     assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
+}
+
+#[tokio::test]
+async fn one_choice_answers_every_program_and_each_may_change_it() {
+    let program = |id: &str, key: &str| AppEntry { program: Some(id.into()), ..app(id, key) };
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok", "a/spare"]);
+        // From before: it had a model of its own.
+        c.apps.push(AppEntry { uses: Some([("chat".to_string(), vec!["a/ok2".to_string()])].into()), ..program("nixri", "omni-nixri") });
+        c.apps.push(program("pal", "omni-pal"));
+    })
+    .await;
+    let put = |key: &'static str, body: Value| {
+        let request = hub.client.put(format!("{}/v1/hub/abilities/chat", hub.url)).bearer_auth(key).json(&body);
+        async move {
+            let answer = request.send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap())
+        }
+    };
+    let used = || hub.state.store.config().uses["chat"].clone();
+    for (key, body, status, list) in [
+        ("omni-nixri", json!({"model": null}), 200, ["a/ok", "a/spare"]),
+        ("omni-nixri", json!({"model": "a/ok2"}), 200, ["a/ok2", "a/spare"]),
+        ("omni-pal", json!({"model": "a/ok", "settings": {"temperature": 99}}), 400, ["a/ok2", "a/spare"]),
+        ("omni-pal", json!({"model": "a/ok"}), 200, ["a/ok", "a/spare"]),
+        (KEY, json!({"model": "a/ok2"}), 403, ["a/ok", "a/spare"]),
+    ] {
+        let (got, now) = put(key, body.clone()).await;
+        assert_eq!((got, used().iter().map(String::as_str).collect::<Vec<_>>()), (status, list.to_vec()), "{key} {body}");
+        if status == 200 {
+            assert_eq!((&now["in_use"], &now["own"]), (&json!(list[0]), &Value::Null));
+        }
+    }
+    hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
+    assert_eq!(hub.seen.models(), ["ok"], "not the one it had before");
 }
 
 #[tokio::test]

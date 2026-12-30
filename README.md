@@ -64,6 +64,7 @@ leaves it running in the tray.
   [How it works](docs/connect.md#6-get-and-control-models)
 - **A key for every app**, with the models it may use and a monthly limit, if you want one.
 - **Usage and cost** by app, provider, model and day. A price that is not known is shown as unknown.
+- **One choice for all programs:** what is in use in the Hub answers everybody, so programs do not push each other's models out of the graphics card. Those that ask at the same time wait for their turn, and nobody is refused. [How](docs/connect.md#when-several-programs-ask-at-once)
 - **Active tasks:** what the models do now, for which program, what waits for its turn, how far a picture or a video is, and a Stop button for each.
 - **Downloads in one place:** how far each one is, a Stop button, and the history of what was downloaded when.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,

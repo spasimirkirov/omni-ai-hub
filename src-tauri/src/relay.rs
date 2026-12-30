@@ -205,7 +205,7 @@ async fn ask(
             own.entry("include_venice_system_prompt").or_insert(json!(false));
         }
     }
-    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service(), &name, context).await };
+    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service(), &name, context).await? };
     let mut request = state
         .client
         .post(format.url(provider))
@@ -248,18 +248,20 @@ struct Streaming {
     call: Call,
     over: bool,
     /// Until the last word its model is not unloaded.
-    _busy: Option<Busy>,
+    busy: Option<Busy>,
 }
 
 /// Chunk by chunk, as they arrive. Once it has begun it is never moved to another provider.
 fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Option<Busy>) -> Body {
     // Until the end is seen, a program that hangs up is what ended it.
     call.row.error = "stopped".into();
-    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false, _busy: busy };
+    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false, busy };
     Body::from_stream(futures_util::stream::unfold(start, |mut s| async move {
         if s.over {
             return None;
         }
+        let unread = |s: &Streaming, yes| if let Some(busy) = &s.busy { busy.unread(yes) };
+        unread(&s, false);
         let next = match s.call.here() {
             // Stopped by the person: it ends here, with what was said so far.
             Some(here) => here.run(s.upstream.next()).await?,
@@ -287,6 +289,7 @@ fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Op
                 Ok(s.tap.rest(&mut s.call.tokens))
             }
         };
+        unread(&s, true);
         Some((item, s))
     }))
 }

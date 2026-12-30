@@ -10,7 +10,7 @@ Your program needs no keys of providers and no list of models.
   after **Allow** your program gets a key of its own.
 - **By hand**, for scripts and programs that only have a field for an address and a key: in the Hub, **Connections**, make a key
   and copy it. The address is `http://127.0.0.1:16664/v1`. The Hub cannot tell which program uses such a key, so choices and
-  settings of its own ([part 5](#choose-for-your-own-program-open-the-hub)) and requests for more (part 6) are not for it.
+  settings of its own ([part 5](#change-the-model-from-your-program)) and requests for more (part 6) are not for it.
 
 **What is where**
 
@@ -18,7 +18,7 @@ Your program needs no keys of providers and no list of models.
 |---|---|---|
 | to be connected | `hub.json`, `POST /connect` | [1 to 3](#1-find-omni-ai-hub) |
 | to know what can be used now | `GET /v1/hub`, `GET /v1/models` | [4](#4-use-it), [5](#5-see-what-the-hub-gives-you) |
-| your own model, voice and settings | `PUT /v1/hub/abilities/{id}` | [5](#choose-for-your-own-program-open-the-hub) |
+| to let the user change the model, and to keep your voice and settings | `POST /v1/hub/open`, `PUT /v1/hub/abilities/{id}` | [5](#one-choice-for-all-programs) |
 | to list, download, load and unload models | `GET /v1/hub/models`, `POST /v1/hub/requests`, `/v1/hub/load`, `/v1/hub/unload` | [6](#6-get-and-control-models) |
 | a tool or a provider that is not installed yet | `POST /v1/hub/requests` | [6](#tools-and-providers) |
 | web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
@@ -37,6 +37,10 @@ Your program needs no keys of providers and no list of models.
 **No program needs the Hub.** It is one provider your program can offer beside its own. Keep what your program has, let the user
 choose "Omni AI Hub" for each thing by itself (the chat, the voice, the hearing), and work on without it when it is not there.
 [Part 8](#8-voices-and-hearing-from-the-hub) shows this for voices.
+
+**The shortest good way.** In your settings the user picks only "Omni AI Hub". Beside it you show which model is in use (`in_use` of [`GET /v1/hub`](#5-see-what-the-hub-gives-you)) and a
+button **Open in Omni AI Hub** ([`POST /v1/hub/open`](#open-the-hub) with `{ "page": "chat" }`). You need no list of models and no settings page for sizes and steps. Ask for `chat`, `vision`, `image`, `video`, `tts` or `stt` as
+`model`: a workflow of ComfyUI that the user has chosen answers under the same word.
 
 ## 1. Find Omni AI Hub
 
@@ -124,7 +128,7 @@ your program may use:
 
 ```json
 {
-  "object": "hub", "version": "0.9.2",
+  "object": "hub", "version": "0.9.2", "one_choice": true,
   "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null,
     "settings": { "voice": "af_heart" }, "can_set": ["voice", "voices", "language", "speed", "response_format", "instructions"], "languages": ["en", "es"] }],
   "tools": [
@@ -141,7 +145,8 @@ your program may use:
   until it works again. When it is `usable`, `in_use` is the `id` of a model in `GET /v1/models`, never a name the user made up.
 - `stand_in` is true when nothing was chosen for `vision` or `decision` and the chat model, which is not made for it,
   would answer: `usable` is false then. In 0.9.0 the field was missing and `usable` was true.
-- `own` is the model your program has for itself; null when everybody's choice answers. No such field: an older Hub, without the
+- `one_choice`: every program gets the same models (see the next part). When it is missing, the Hub is older and each program can have its own.
+- `own` is the model your program has for itself; null when everybody's choice answers, so always null with `one_choice`. No such field: an older Hub, without the
   calls of the next part.
 - `settings` is what your program has set for itself, `can_set` what it may set (see the next part). `languages` are the short codes
   a voice or a hearing model of this computer knows; null when the Hub does not know. No such fields: an older Hub.
@@ -152,18 +157,28 @@ your program may use:
 - **Test for the fields, not for the version.** What is missing means an older Hub.
 - Which models there are: `GET /v1/models`. Which voices: `GET /v1/audio/voices`.
 
-### Choose for your own program, open the Hub
+### One choice for all programs
+
+What the user has in use in the Hub answers every program. So two programs never push each other's model out of the graphics card, and the user chooses once. Do not
+keep a name of a model in your settings: ask for `chat`, `vision` and so on each time. A request that names a certain model still gets exactly that one, but then the other programs wait while the models change places.
+
+The user can turn this off in the Hub (**Connections**). Then `one_choice` is false, and each program can have models of its own.
+
+### Change the model from your program
 
 ```http
 PUT /v1/hub/abilities/chat
 { "model": "ollama-local/gemma4:e4b" }        or        { "model": null }        for everybody's choice again
 ```
 
-It answers with that ability, as in the list. Only your program changes, never the others. The `id` is one of `GET /v1/models`
+It answers with that ability, as in the list. **With `one_choice` this changes the model for every program**, and `null` changes nothing; without it only your program changes. Do it only when the user
+pressed something for it; the button **Open in Omni AI Hub** is simpler and shows them everything. The `id` is one of `GET /v1/models`
 with that ability in its `services`. Errors: `400 unknown_model`, `400 invalid_request`, `403 not_allowed` (the user limited your
 program), `403 not_a_program` (a key that several programs may share), `404 unknown_ability`. Let the user pick what costs money.
 
 ### Settings the Hub remembers for your program
+
+The model is the same for all, these are only yours: your character keeps its own voice.
 
 ```http
 PUT /v1/hub/abilities/tts
@@ -189,8 +204,27 @@ chooses again, and your voice is back when that provider is. The user sees all t
 
 ### Open the Hub
 
-`POST /v1/hub/open` brings the window of the Hub up, with `{ "page": "program" }` on the settings of your program. It takes the
-focus: call it only when the user asked for it.
+`POST /v1/hub/open` brings the window of the Hub up. It takes the focus: call it only when the user asked for it.
+
+| `page` | Opens |
+|---|---|
+| `chat`, `vision`, `image`, `video`, `tts`, `stt`, `decision`, `embeddings`, `rerank` | where the model for it is chosen: for a button **Open in Omni AI Hub** |
+| `program` | the permissions of your program |
+| nothing | the window as it is |
+
+A Hub that knows only `program` answers `400` to the others: then open it without a page. When your window gets the focus again, ask `GET /v1/hub` for the new `in_use`.
+
+### When several programs ask at once
+
+Nobody is refused: the Hub puts the questions in a line, and yours waits until its turn comes. You do nothing for it.
+
+- Chat models on this computer take turns. Questions for the same model go on together, as many as its engine answers at once (Ollama one, unless `OLLAMA_NUM_PARALLEL` says more; LM Studio four). Another model
+  waits until the one before has finished its answers; only then does the Hub change them. An answer is never cut off for somebody else.
+- The program that had its turn longest ago comes first, so one that sends twenty questions does not stand before the others.
+- Pictures and videos wait in ComfyUI in the same way, one after another. Voices, hearing, decisions and embeddings wait for nobody, so a spoken conversation goes on. Online models are not in the line.
+- **Give a question time.** The first word comes after the wait: set no limit under a few minutes for it. `GET /v1/hub/tasks` says `"state": "waiting"` while it stands in the line: show "Waiting for its turn".
+- `503 server_busy` comes only after ten minutes in the line, or when a hundred wait. Try again later.
+- **Read the answer to its end, or close the connection.** Closing it frees the place at once, also while you wait.
 
 ## 6. Get and control models
 
@@ -244,7 +278,7 @@ POST /v1/hub/requests
 
 For Piper every voice is a file of its own: say the `language`, or the `voice`, to have the right one. The Hub downloads it, adds what
 is missing (such as Ollama as a provider) and turns the model on. It is not put in use for anybody: choose it with
-[`PUT /v1/hub/abilities/{id}`](#choose-for-your-own-program-open-the-hub).
+[`PUT /v1/hub/abilities/{id}`](#change-the-model-from-your-program), or let the user do it.
 
 **The user is asked in the window of the Hub**, and can answer **Always allow**: from then on models and voices for this computer come
 without a question, until the user turns it off in Connections. A model that is too big for the computer is refused.
@@ -307,7 +341,7 @@ GET    /v1/hub/tasks
 DELETE /v1/hub/tasks/17
 ```
 
-- `data` has `id`, `kind` (`chat`, `images`, `video`, `tts`…), `model`, `state`, `started_at` and `seconds`. `state` is `waiting` while ComfyUI works on something before it, then
+- `data` has `id`, `kind` (`chat`, `images`, `video`, `tts`…), `model`, `state`, `started_at` and `seconds`. `state` is `waiting` while [it stands in the line](#when-several-programs-ask-at-once), then
   `running`. Only your own tasks are in it, never those of other programs.
 - `progress` is there while ComfyUI makes a picture or a video, else `null`: see [how far it is](#how-far-it-is).
 - `DELETE` stops one. The user can do the same under **Active Tasks**. The request then ends with `400` and the code `stopped`: do not send it again by yourself. An answer that is being written simply
