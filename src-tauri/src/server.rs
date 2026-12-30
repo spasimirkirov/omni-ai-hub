@@ -85,6 +85,7 @@ pub struct AppState {
     /// Which models the Hub keeps on the graphics card.
     pub room: crate::room::Room,
     pub doings: crate::doings::Doings,
+    pub window: crate::offering::Window,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -118,6 +119,7 @@ impl AppState {
             films: Default::default(),
             room: Default::default(),
             doings: Default::default(),
+            window: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),
             tools: OnceLock::new(),
@@ -164,6 +166,45 @@ impl Caller {
     }
     pub fn allows_service(&self, service: &str) -> bool {
         self.app.as_ref().is_none_or(|a| a.allows_service(service))
+    }
+    /// The same program with what is saved about it now.
+    fn now(&self, config: &Config) -> Caller {
+        Caller { app: config.apps.iter().find(|a| a.id == self.id).map(|a| Arc::new(a.clone())), ..self.clone() }
+    }
+    /// The model this program has for itself; None when everybody's choice answers.
+    pub fn own(&self, ability: &str) -> Option<&String> {
+        self.app.as_ref()?.uses.as_ref()?.get(ability)?.first()
+    }
+    /// Its own choice, set by the program itself. It could name the same model in every request, so this gives it nothing new.
+    pub fn choose(&self, state: &AppState, ability: &str, model: Option<&str>) -> Result<Caller, UpstreamError> {
+        // Behind a key without a program there may be several: one must not choose for the others.
+        if !self.app.as_ref().is_some_and(|a| a.program.is_some()) {
+            return Err(UpstreamError::new(403, "Only a program that connected by itself can choose here. Choose in Omni AI Hub, Connections.", "not_a_program", "permission_error"));
+        }
+        if !self.allows_service(ability) || model.is_some_and(|m| !self.allows_model(m)) {
+            return Err(UpstreamError::new(403, format!("{} may not use this. Change it in Omni AI Hub, Connections.", self.name), "not_allowed", "permission_error"));
+        }
+        let config = state.store.config();
+        if let Some(model) = model {
+            let services = model.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
+            if !services.is_some_and(|s| s.iter().any(|s| s == ability)) {
+                return Err(bad_request(format!("\"{model}\" is not on for this. GET /v1/models lists the models and their services."), "unknown_model"));
+            }
+        }
+        let saved = state.store.update(|config| {
+            let app = config.apps.iter_mut().find(|a| a.id == self.id).ok_or("This program was disconnected")?;
+            let uses = app.uses.get_or_insert_default();
+            match model {
+                Some(model) => drop(uses.insert(ability.into(), vec![model.into()])),
+                None => drop(uses.remove(ability)),
+            }
+            if uses.is_empty() {
+                app.uses = None;
+            }
+            Ok(())
+        });
+        saved.map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
+        Ok(self.now(&state.store.config()))
     }
     /// The models that answer this program for an ability: its own choice, or everybody's.
     pub fn chosen<'a>(&'a self, config: &'a Config, ability: &str) -> &'a [String] {
@@ -318,13 +359,14 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
             }
             let services = allowed(&services);
             if !services.is_empty() {
-                data.push(json!({"id": alias.name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": services}));
+                data.push(json!({"id": alias.name, "name": alias.name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": services}));
             }
         }
         // "chat" and the like: whatever is in use for it.
         for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
             if caller.allows_service(ability) && caller.chosen(&config, ability).iter().any(|m| caller.allows_model(m)) {
-                data.push(json!({"id": name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
+                let title = if ability == "chat" { "Omni AI Hub Default".into() } else { format!("Omni AI Hub Default ({name})") };
+                data.push(json!({"id": name, "name": title, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
             }
         }
     }

@@ -76,7 +76,9 @@ your program may use:
 ```
 
 - `services` are `chat`, `vision`, `reasoning`, `tts`, `images`, `stt`, `embeddings`, `rerank`, `decision`
-  and `video`. Leave out the ones you do not know. An `id` without `/` is a name the user made up.
+  and `video`. Leave out the ones you do not know. An `id` without `/` is a name the user made up,
+  or one of these words: `chat` is whatever model the user has in use for chat, now and after they change it.
+- Show `name`, send `id`. `chat` has the name "Omni AI Hub Default". In 0.9.1 and before these had no `name`: show that text yourself.
 - An empty list means no model is on yet: say so and offer to open Omni AI Hub.
 - `401`: the user disconnected your program. Forget the key and show Connect again. `403`
   `app_disabled`: turned off for now, keep the key. `402` `monthly_limit`: the limit was reached. Show
@@ -89,8 +91,8 @@ your program may use:
 
 ```json
 {
-  "object": "hub", "version": "0.9.1",
-  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "stand_in": false, "local": true, "problem": null }],
+  "object": "hub", "version": "0.9.2",
+  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null }],
   "tools": [
     { "id": "web-search", "name": "Web search", "installed": true, "given": true, "status": "ready", "usable": true, "problem": "",
       "tools": [{ "name": "web-search__web_search_exa", "title": "", "about": "…", "input": {}, "asks_user": true }] },
@@ -105,11 +107,27 @@ your program may use:
   until it works again. When it is `usable`, `in_use` is the `id` of a model in `GET /v1/models`, never a name the user made up.
 - `stand_in` is true when nothing was chosen for `vision` or `decision` and the chat model, which is not made for it,
   would answer: `usable` is false then. In 0.9.0 the field was missing and `usable` was true.
+- `own` is the model your program has for itself; null when everybody's choice answers. No such field: an older Hub, without the
+  calls of the next part.
 - `tools`: `status` is `ready`, `not_started` (it starts by itself with the first use), `starting`, `downloading`, `set_up` or
   `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
 - `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
   20 seconds: use it on your settings page, not at every start.
 - Which models there are: `GET /v1/models`. Which voices: `GET /v1/audio/voices`.
+
+### Choose for your own program, open the Hub
+
+```http
+PUT /v1/hub/abilities/chat
+{ "model": "ollama-local/gemma4:e4b" }        or        { "model": null }        for everybody's choice again
+```
+
+It answers with that ability, as in the list. Only your program changes, never the others. The `id` is one of `GET /v1/models`
+with that ability in its `services`. Errors: `400 unknown_model`, `400 invalid_request`, `403 not_allowed` (the user limited your
+program), `403 not_a_program` (a key that several programs may share), `404 unknown_ability`. Let the user pick what costs money.
+
+`POST /v1/hub/open` brings the window of the Hub up, with `{ "page": "program" }` on the settings of your program. It takes the
+focus: call it only when the user asked for it.
 
 ## 6. Ask for what is missing
 

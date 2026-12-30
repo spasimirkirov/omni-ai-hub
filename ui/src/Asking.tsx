@@ -21,6 +21,8 @@ function Wanting({ want }: { want: Want }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => { const timer = setInterval(() => void reload(), 2000); return () => clearInterval(timer); }, [reload]);
   const byHand = want.kind === 'provider' && !presets.find((p) => p.id === want.what)?.key_optional;
+  // The Hub never installs ComfyUI: it uses the user's own.
+  const own = want.kind === 'provider' && want.what === 'comfyui';
   const answer = async (allow: boolean) => {
     setBusy(true);
     try {
@@ -34,13 +36,14 @@ function Wanting({ want }: { want: Want }) {
     <Modal title={`${want.app_name} asks for ${want.name}`} onClose={() => void answer(false)}>
       {want.about && <p>{want.about}</p>}
       <p className="mt-2">{want.kind === 'tool' ? `${want.installed ? 'It is turned on' : 'It is installed'}, and ${want.app_name} may use it. You are still asked before each use.`
+        : own ? 'The copy on this computer is added, and nothing is downloaded. If the Hub has to ask which copy, you see it here. All your programs can use it then.'
         : byHand ? 'It needs a key. The page where you add it opens.' : 'It is added, and what it needs is downloaded. All your programs can use it then.'}</p>
       {want.warning && <p className="mt-2 text-warn">! {want.warning}</p>}
       <p className="mt-2 text-[13px] text-muted">Allow it only if you have just asked for it in {want.app_name}.</p>
       {error && <div className="mt-3"><Note tone="bad">{error}</Note></div>}
       <div className="mt-4 flex justify-end gap-2">
         <Button data-first disabled={busy} onClick={() => void answer(false)}>Not now</Button>
-        <Button look="main" busy={busy} onClick={() => void answer(true)}>{byHand ? 'Add a key' : want.installed ? 'Allow' : 'Install'}</Button>
+        <Button look="main" busy={busy} onClick={() => void answer(true)}>{byHand ? 'Add a key' : want.installed || own ? 'Allow' : 'Install'}</Button>
       </div>
     </Modal>
   );

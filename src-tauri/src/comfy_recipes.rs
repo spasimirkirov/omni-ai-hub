@@ -156,10 +156,20 @@ fn film_parts(file: &str, files: &Files) -> Option<FilmParts> {
     bare(file).contains("wan2_2_ti2v_5b").then(|| Some(FilmParts { encoder, vae: find(&files.vaes, "wan2_2_vae")?, details: None, quick: None }))?
 }
 
+/// Which one serves best when nobody has chosen: the lowest. First those that make and change pictures quickly.
+pub fn rank(id: &str) -> usize {
+    let bare = bare(id);
+    match ["flux_2_klein", "z_image_turbo", "flux3_image_klein", "qwen_image_2_1"].iter().position(|w| bare.contains(w)) {
+        Some(place) => place,
+        // It needs a picture to begin with.
+        None if bare.contains("edit") => 10,
+        None => 9,
+    }
+}
+
 /// What makes the first picture of a video when none is given: a quick one for every style first.
 pub fn for_a_first_picture(files: &Files) -> Option<String> {
-    let rank = |id: &String| ["flux_2_klein", "z_image_turbo", "flux3_image_klein", "qwen_image_2_1"].iter().position(|w| bare(id).contains(w)).unwrap_or(9);
-    offered(files).0.into_iter().filter(|id| !bare(id).contains("edit")).min_by_key(rank)
+    offered(files).0.into_iter().filter(|id| !bare(id).contains("edit")).min_by_key(|id| rank(id))
 }
 
 /// Everything that can make videos here.
@@ -611,6 +621,13 @@ mod tests {
         assert_eq!(node(&make("qwen_image_2.1_turbo_int8_convrot", &[]), "CLIPLoader")["clip_name"], "qwen3vl_8b_int8_convrot.safetensors");
         assert_eq!(node(&make("sub/my_turbo_xl", &[]), "CheckpointLoaderSimple")["ckpt_name"], "sub\\my_turbo_xl.safetensors");
         assert_eq!(node(&make("animagine-xl-4.0", &["a.png"]), "KSampler")["denoise"], 0.6);
+    }
+
+    #[test]
+    fn the_first_one_makes_and_changes_pictures() {
+        let mut ids = ["animagine-xl-4.0", "qwen_image_edit_2511_int8_convrot", "z_image_turbo_bf16", "flux-2-klein-4b-fp8"];
+        ids.sort_by_key(|id| rank(id));
+        assert_eq!(ids, ["flux-2-klein-4b-fp8", "z_image_turbo_bf16", "animagine-xl-4.0", "qwen_image_edit_2511_int8_convrot"]);
     }
 
     #[test]

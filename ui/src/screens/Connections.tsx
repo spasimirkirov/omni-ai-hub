@@ -151,13 +151,13 @@ function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: 
 const mayUse = (a: AppEntry) =>
   a.services?.length === 0 && !a.models?.length ? 'May use nothing yet: press Open' : [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
 
-export default function Connections() {
+export default function Connections({ program }: { program: string | null }) {
   const { all, reload } = useHub();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(program);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const app = all.apps.find((a) => a.id === open);
-  if (app) return <Editor key={app.id} app={app} onDone={() => setOpen(null)} />;
+  if (app) return <Editor key={`${app.id} ${JSON.stringify(app.uses ?? {})}`} app={app} onDone={() => setOpen(null)} />;
   const add = async () => {
     try {
       const made = await api.saveApp({ id: '', name, enabled: true });
