@@ -1,3 +1,4 @@
+import { FolderOpen, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
@@ -6,15 +7,17 @@ import ChatRoom from '../ChatRoom.tsx';
 import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from '../logic.ts';
 import { filmSize } from '../pictures.ts';
 import { asCurl } from '../snippets.ts';
+import { ABILITY_ICONS } from '../icons.tsx';
 import { useHub } from '../state.tsx';
 import { Microphone, VoiceSelect } from '../Voice.tsx';
+import { Words } from '../Words.tsx';
 import type { Row, Service } from '../types.ts';
-import { Button, Card, Copy, Field, Input, ModelSelect, Note, Screen, Select, Tabs, TextArea } from '../ui.tsx';
+import { Button, Card, Copy, Field, Input, ModelSelect, Note, Select, Tabs, TextArea } from '../ui.tsx';
 
 type Kind = Exclude<Service, 'reasoning'> | 'generate';
 const KINDS: Kind[] = ['chat', 'vision', 'images', 'tts', 'stt', 'decision', 'generate', 'embeddings', 'rerank', 'video'];
 /** What another page asked to try. */
-export type Wanted = { kind: Service } | null;
+export type Wanted = { kind: Service; preset?: string } | null;
 
 /** The models to choose from, the one in use first. */
 function useOptions(service: Service, as: Service = service) {
@@ -84,7 +87,7 @@ function Talk({ turns }: { turns: Turn[] }) {
         <div key={i} className={t.role === 'user' ? 'ml-auto max-w-[85%] rounded-xl bg-accent-soft px-3 py-2' : 'max-w-full'}>
           {t.image && <img src={t.image} alt="Attached" className="mb-1 max-h-32 rounded" />}
           {t.thinking && <details className="mb-1 text-[13px] text-muted"><summary className="cursor-pointer">Thinking</summary><p className="whitespace-pre-wrap">{t.thinking}</p></details>}
-          <p className="break-words whitespace-pre-wrap select-text">{t.text || (t.role === 'assistant' && !t.error && !t.row ? '…' : '')}</p>
+          {t.role === 'assistant' && t.text ? <Words text={t.text} /> : <p className="break-words whitespace-pre-wrap select-text">{t.text || (t.role === 'assistant' && !t.error && !t.row ? '…' : '')}</p>}
           {t.error && <Note tone="bad">{t.error}</Note>}
           {t.row && !t.error && <Facts row={t.row} />}
         </div>
@@ -173,6 +176,7 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
   show: (answer: api.PlayAnswer) => ReactNode; audio?: { base64: string; type: string } | null;
 }) {
   const { base } = useHub();
+  const Icon = ABILITY_ICONS[kind];
   const options = useOptions(kind);
   const [picked, setPicked] = useState('');
   const [state, setState] = useState<{ busy: boolean; error: string; shown: ReactNode }>({ busy: false, error: '', shown: null });
@@ -190,18 +194,23 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
     } catch (e) { setState({ busy: false, error: api.errorText(e), shown: null }); }
   };
   return (
-    <div className="grid items-start gap-4 min-[1200px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <div className="grid items-start gap-4 min-[1000px]:grid-cols-[400px_minmax(0,1fr)]">
     <Card>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ready && !state.busy) void run(); }}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (ready && !state.busy) void run(); }}>
         <Field label="Model">{(id) => <ModelSelect id={id} label="Model" value={model} onChange={setPicked} options={options} />}</Field>
         {fields(model)}
-        <div className="flex gap-2"><Button look="main" type="submit" busy={state.busy} disabled={!ready}>Run</Button>{!audio && kind !== 'stt' && <Copy label="Copy as code" text={asCurl(base, path, body(model))} />}</div>
+        <div className="flex gap-2"><Button look="main" type="submit" className="flex-1" busy={state.busy} disabled={!ready}>Run</Button>{!audio && kind !== 'stt' && <Copy label="Copy as code" text={asCurl(base, path, body(model))} />}</div>
       </form>
     </Card>
-    <Card title="Answer">
-      <div aria-live="polite">
+    <Card title="Answer" className="flex min-h-[calc(100vh-150px)] flex-col">
+      <div aria-live="polite" className={state.shown || state.error ? '' : 'm-auto text-center'}>
         {state.error && <Note tone="bad">{state.error}</Note>}
-        {state.shown ?? (!state.error && <p className="text-muted">{state.busy ? 'Working on it…' : 'It comes here.'}</p>)}
+        {state.shown ?? (!state.error && (
+          <div className="flex flex-col items-center gap-3 pb-16 text-muted">
+            {state.busy ? <span className="size-7 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden /> : <Icon size={34} strokeWidth={1.4} aria-hidden />}
+            <p>{state.busy ? 'Working on it…' : 'The answer comes here.'}</p>
+          </div>
+        ))}
       </div>
     </Card>
     </div>
@@ -238,7 +247,7 @@ function Pictures({ list, about, session }: { list: string[]; about: string; ses
 
 function OpenMade({ kind }: { kind: 'images' | 'videos' }) {
   const [error, setError] = useState('');
-  return <><Button onClick={() => { api.openMade(kind, null).then(() => setError(''), (e) => setError(api.errorText(e))); }}>Open Generated {kind === 'images' ? 'Images' : 'Videos'}</Button>{error && <span className="text-bad">{error}</span>}</>;
+  return <><Button onClick={() => { api.openMade(kind, null).then(() => setError(''), (e) => setError(api.errorText(e))); }}><FolderOpen size={15} aria-hidden />{kind === 'images' ? 'Images' : 'Videos'}</Button>{error && <span className="text-bad">{error}</span>}</>;
 }
 
 function Images() {
@@ -258,9 +267,9 @@ function Images() {
             <Pick label={sources.length ? 'Add another picture' : 'Change a picture of mine'} accept="image/png,image/jpeg,image/webp" onFile={(f) => void readFile(f).then((url) => { setSources((all) => [...all, url].slice(0, 10)); setError(''); }, (e) => setError(api.errorText(e)))} />
             {sources.map((url, i) => <button key={i} type="button" aria-label={`Remove picture ${i + 1}`} title="Remove" onClick={() => setSources(sources.filter((_, n) => n !== i))}><img src={url} alt="" className="h-12 rounded" /></button>)}
             {error && <span className="text-bad">{error}</span>}
-          </div></>}
+          </div>
+          <div className="flex items-center gap-2 border-t border-line pt-4"><span className="flex-1 text-[13px] text-muted">Made before</span><OpenMade kind="images" /><OpenMade kind="videos" /></div></>}
         show={(a) => <Pictures key={a.row?.at ?? Date.now()} list={parsed<{ data: { b64_json: string }[] }>(a).data.map((d) => d.b64_json)} about={prompt} session={session} />} />
-      <div className="mt-3 flex items-center gap-2"><OpenMade kind="images" /><OpenMade kind="videos" /></div>
     </>
   );
 }
@@ -332,7 +341,7 @@ function Generate() {
   const [prompt, setPrompt] = useState('');
   return <Single kind="chat" path="/generate" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
     fields={() => <TextArea label="Prompt" placeholder="One text in, one text out" value={prompt} onChange={setPrompt} />}
-    show={(a) => <p className="whitespace-pre-wrap select-text">{parsed<{ text: string }>(a).text}</p>} />;
+    show={(a) => <Words text={parsed<{ text: string }>(a).text} />} />;
 }
 
 function VideoJob({ id }: { id: string }) {
@@ -403,7 +412,7 @@ const PANELS: Record<Exclude<Kind, 'chat'>, () => ReactNode> = { vision: () => <
 
 function Talks({ visible }: { visible: boolean }) {
   const { all } = useHub();
-  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom visible={visible} compare={<Chat both />} /> : <None kind="chat" />;
+  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom visible={visible} compare={<Chat both />} /> : <div className="p-5"><None kind="chat" /></div>;
 }
 
 export default function Playground({ wanted, visible }: { wanted: Wanted; visible: boolean }) {
@@ -411,11 +420,14 @@ export default function Playground({ wanted, visible }: { wanted: Wanted; visibl
   useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
   const Panel = kind === 'chat' ? null : PANELS[kind];
   return (
-    <Screen title="Playground" about="Try your models. Requests go the same way as those of your programs, and are billed the same.">
-      <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, k === 'generate' ? 'Generate' : SERVICE_LABELS[k]])} value={kind} onChange={setKind} />
+    <div className="flex h-full flex-col">
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-line px-5 py-3">
+        <h1 className="text-[17px] font-semibold">Playground</h1>
+        <Tabs label="Kind of model" tabs={KINDS.map((k) => (k === 'generate' ? [k, 'Generate', PenLine] : [k, SERVICE_LABELS[k], ABILITY_ICONS[k]]))} value={kind} onChange={setKind} />
+      </header>
       {/* Stays alive: an answer or a download goes on while you look at another tab. */}
-      <div hidden={kind !== 'chat'}><Talks visible={visible && kind === 'chat'} /></div>
-      {Panel && <Panel key={kind} />}
-    </Screen>
+      <div hidden={kind !== 'chat'} className="min-h-0 flex-1"><Talks visible={visible && kind === 'chat'} /></div>
+      {Panel && <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5"><Panel key={kind} /></div>}
+    </div>
   );
 }

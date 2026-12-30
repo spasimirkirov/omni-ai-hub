@@ -57,8 +57,8 @@ export default function Names() {
   const [editing, setEditing] = useState<Alias | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Alias | null>(null);
   return (
-    <Card title="Your own names" side={<Button onClick={() => setEditing('new')} disabled={!all.providers.length}>New name</Button>}>
-      {!all.aliases.length && <p className="text-muted">For a program that insists on a name of its own, such as gpt-4o: choose which model answers to it. Several can stand behind one name.</p>}
+    <Card>
+      {!all.aliases.length && <p className="mb-4 text-muted">None yet. Most people need none.</p>}
       {all.aliases.map((a) => (
         <div key={a.name} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
           <b className="shrink-0">{a.name}</b>
@@ -68,6 +68,7 @@ export default function Names() {
           <Button look="quiet" onClick={() => setDeleting(a)}>Delete</Button>
         </div>
       ))}
+      <Button className={all.aliases.length ? 'mt-3' : ''} onClick={() => setEditing('new')} disabled={!all.providers.length}>New name</Button>
       {editing && <AliasEditor alias={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {deleting && <Confirm title={`Delete “${deleting.name}”?`} text="Programs that ask for this name get an error until they use another one." action="Delete" onClose={() => setDeleting(null)}
         onConfirm={async () => { await api.deleteAlias(deleting.name); await reload(); }} />}

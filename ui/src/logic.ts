@@ -74,6 +74,17 @@ export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses
   return lines.sort((a, b) => place(a) - place(b) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
 }
 
+/** What a provider that did not answer means for this ability; nothing when it has nothing to do with it.
+ *  ComfyUI rests until a picture is asked for: that is no problem. */
+export function troublesHere(providers: Provider[], presets: Preset[], offers: Offers[], ability: Service): { name: string; problem: string }[] {
+  return offers.flatMap((o) => {
+    const p = providers.find((x) => x.id === o.provider);
+    if (!p || !o.problem || (p.preset === 'comfyui' && p.models.length)) return [];
+    const able = presets.find((x) => x.id === p.preset)?.services.includes(ability) ?? true;
+    return able ? [{ name: p.name, problem: o.problem }] : [];
+  });
+}
+
 /** A recording as a .wav file, which every hearing model reads. */
 /** The start of a session as the name of a folder: 2026-12-30_14-05-12, by the clock of this computer. */
 export function moment(date: Date): string {

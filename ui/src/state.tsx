@@ -14,8 +14,8 @@ interface Hub {
   /** Without /v1 */
   base: string;
   reload: () => Promise<void>;
-  /** `kind`: what the Playground opens on. */
-  go: (place: Place, kind?: Service) => void;
+  /** `kind`: what the Playground opens on; `preset`: the provider that is to be added. */
+  go: (place: Place, kind?: Service, preset?: string) => void;
 }
 const Context = createContext<Hub | null>(null);
 

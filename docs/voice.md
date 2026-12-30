@@ -45,7 +45,7 @@ Seconds for one or two sentences on one computer (RTX 5080), once started:
 | Kokoro | 0.7 | 0.35 | 0.8 |
 | Piper | 0.1 | 0.1 | 0.05 |
 | Parakeet | 0.1 | 0.05 | 0.15 |
-| Whisper | about 4 | 0.1 | 0.5 |
+| Whisper | 2 | 0.1 | 0.4 |
 
 - Sound comes as mp3, wav, opus, flac or pcm, not as aac. Speed is from 0.5 to 2.
 - Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.

@@ -1,6 +1,8 @@
 // The small pieces every screen is made of.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { Check, CircleAlert, Info, X } from 'lucide-react';
 import * as api from './api.ts';
 import type { Choice } from './logic.ts';
 import { SERVICE_LABELS } from './logic.ts';
@@ -19,14 +21,44 @@ export function Button({ look = 'plain', className, busy, children, disabled, ..
   ButtonHTMLAttributes<HTMLButtonElement> & { look?: Look; busy?: boolean }) {
   return (
     <button type="button" disabled={disabled || busy} aria-busy={busy || undefined} {...rest}
-      className={cx('inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 whitespace-nowrap transition disabled:opacity-50', LOOKS[look], className)}>
+      className={cx('inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 whitespace-nowrap transition disabled:opacity-50', LOOKS[look], className)}>
       {busy && <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
       {children}
     </button>
   );
 }
 
-const FIELD = 'w-full rounded-lg border border-line bg-bg px-3 py-1.5 text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none';
+/** A button that is only a picture; its name is read aloud and shown on it. */
+export function IconButton({ icon: Icon, name, on, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; name: string; on?: boolean }) {
+  return (
+    <button type="button" title={name} {...rest}
+      className={cx('inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 transition disabled:opacity-40', on ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-raised hover:text-ink', className)}>
+      <Icon size={18} aria-hidden /><span className="sr-only">{name}</span>{children}
+    </button>
+  );
+}
+
+/** Opens above its button and closes by a click beside it or Escape. */
+export function Popover({ button, children, className }: { button: (open: boolean, flip: () => void) => ReactNode; children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', out);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      {button(open, () => setOpen(!open))}
+      {open && <div className={cx('absolute bottom-full left-0 z-20 mb-2 rounded-2xl border border-line bg-panel p-2 shadow-2xl', className)}>{children}</div>}
+    </div>
+  );
+}
+
+const FIELD = 'w-full rounded-lg border border-line bg-bg px-3 py-2 text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none';
 export const Input = ({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) =>
   <input spellCheck={false} autoComplete="off" {...rest} className={cx(FIELD, className)} />;
 export const Select = ({ className, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) =>
@@ -62,7 +94,7 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
 }
 
 export const Card = ({ title, side, children, className }: { title?: ReactNode; side?: ReactNode; children: ReactNode; className?: string }) => (
-  <section className={cx('rounded-xl border border-line bg-panel p-4', className)}>
+  <section className={cx('rounded-2xl border border-line bg-panel p-5', className)}>
     {(title || side) && (
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[15px] font-semibold">{title}</h2>
@@ -76,11 +108,11 @@ export const Card = ({ title, side, children, className }: { title?: ReactNode; 
 /** `two`: its cards stand in two columns when the window is wide. */
 export function Screen({ title, about, side, two, children }: { title: string; about?: ReactNode; side?: ReactNode; two?: boolean; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex flex-col gap-5 px-8 py-7">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-semibold">{title}</h1>
-          {about && <p className="max-w-[120ch] text-muted">{about}</p>}
+          <h1 className="text-[24px] font-semibold tracking-tight">{title}</h1>
+          {about && <p className="mt-0.5 max-w-[120ch] text-muted">{about}</p>}
         </div>
         <div className="flex items-center gap-2">{side}</div>
       </header>
@@ -90,11 +122,13 @@ export function Screen({ title, about, side, two, children }: { title: string; a
 }
 
 const TONES = { good: 'text-good', warn: 'text-warn', bad: 'text-bad', plain: 'text-muted' };
-const SIGNS = { good: '✓', warn: '!', bad: '✕', plain: 'i' };
+const SIGNS = { good: Check, warn: CircleAlert, bad: X, plain: Info };
+const EDGES = { good: 'border-good/40', warn: 'border-warn/40', bad: 'border-bad/40', plain: 'border-line' };
 export function Note({ tone = 'plain', children, side }: { tone?: keyof typeof TONES; children: ReactNode; side?: ReactNode }) {
+  const Sign = SIGNS[tone];
   return (
-    <div role={tone === 'bad' ? 'alert' : 'status'} className="flex items-start gap-2.5 rounded-lg border border-line bg-raised px-3 py-2">
-      <span className={cx('font-bold', TONES[tone])} aria-hidden>{SIGNS[tone]}</span>
+    <div role={tone === 'bad' ? 'alert' : 'status'} className={cx('flex items-center gap-3 rounded-xl border bg-raised px-4 py-2.5', EDGES[tone])}>
+      <Sign size={17} aria-hidden className={cx('shrink-0', TONES[tone])} />
       <div className="min-w-0 flex-1 break-words">{children}</div>
       {side && <div className="flex shrink-0 gap-2">{side}</div>}
     </div>
@@ -194,10 +228,10 @@ export function ModelSelect({ value, onChange, options, label, empty = 'Choose a
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, string][]; value: T; onChange: (v: T) => void; label: string }) {
+export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, string, LucideIcon?][]; value: T; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="flex flex-wrap gap-1">
-      {tabs.map(([id, name], i) => (
+    <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 rounded-xl border border-line bg-panel p-1">
+      {tabs.map(([id, name, Icon], i) => (
         <button key={id} type="button" role="tab" aria-selected={id === value} tabIndex={id === value ? 0 : -1} onClick={() => onChange(id)}
           onKeyDown={(e) => {
             const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -206,7 +240,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs:
             onChange(next[0]);
             (e.currentTarget.parentElement?.children[tabs.indexOf(next)] as HTMLElement | undefined)?.focus();
           }}
-          className={cx('rounded-lg px-3 py-1.5', id === value ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised')}>{name}</button>
+          className={cx('inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] transition', id === value ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>{Icon && <Icon size={15} aria-hidden />}{name}</button>
       ))}
     </div>
   );

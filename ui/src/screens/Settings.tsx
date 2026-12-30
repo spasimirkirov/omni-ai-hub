@@ -1,9 +1,11 @@
+import { Database, Network, Palette, RefreshCw, Tag } from 'lucide-react';
 import { useState } from 'react';
 import * as api from '../api.ts';
 import { pricesFrom } from '../logic.ts';
 import Names from './Names.tsx';
+import { Row, Rows, Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
-import { Button, Card, Field, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
+import { Button, Copy, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
 
 export default function SettingsScreen() {
   const { all, defaultPort, reload } = useHub();
@@ -21,63 +23,64 @@ export default function SettingsScreen() {
     setLooking(false);
   };
   return (
-    <Screen title="Settings" two>
-      {message && <Note tone={message.tone}>{message.text}</Note>}
-      <Card title="Gateway">
-        <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void run(api.setPort(Number(port) || 0), `Now at port ${port}. Change the address in your programs.`); }}>
-          <div className="w-40"><Field label="Port">{(id) => <Input id={id} inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} />}</Field></div>
-          <Button type="submit" disabled={all.running && Number(port) === all.port}>Change</Button>
-          {port !== String(defaultPort) && <Button look="quiet" onClick={() => setPort(String(defaultPort))}>Usual one ({defaultPort})</Button>}
-        </form>
-        <p className="mt-2 text-[13px] text-muted">Only programs on this computer can reach it.</p>
-      </Card>
-      <Card title="App">
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <span>Start with the computer <span className="text-muted">(hidden, in the tray)</span></span>
-            <Toggle label="Start with the computer" on={all.autostart} onChange={(on) => void run(api.setAutostart(on))} />
-          </div>
-          <div className="w-48">
-            <Field label="Theme">{(id) => (
-              <Select id={id} value={all.theme} onChange={(e) => void run(api.saveSettings({ theme: e.target.value }))}>
-                <option value="system">As the system</option><option value="light">Light</option><option value="dark">Dark</option>
-              </Select>
-            )}</Field>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-muted">{all.stays ? 'Closing the window leaves the gateway running in the tray.' : 'Another program opened this window: closing it ends the app.'}</span>
-            <Button look="danger" onClick={() => void api.quit()}>Close Omni AI Hub</Button>
-          </div>
-        </div>
-      </Card>
-      <Card title="New versions">
-        <div className="flex items-center justify-between gap-4">
-          <span>Look for a new version every day <span className="text-muted">({all.update ? `${all.update.version} is ready` : `you have ${all.version}`})</span></span>
-          <span className="flex items-center gap-3">
-            <Button busy={looking} onClick={() => void look()}>Look now</Button>
-            <Toggle label="Look for a new version every day" on={all.look_for_updates} onChange={(on) => void run(api.saveSettings({ lookForUpdates: on }))} />
-          </span>
-        </div>
-        <p className="mt-2 text-[13px] text-muted">GitHub is asked for the newest version. Nothing about you is sent, and nothing is installed until you say so.</p>
-      </Card>
-      <Card title="Prices">
-        <div className="flex items-center justify-between gap-4">
-          <span>Look for new prices every day <span className="text-muted">({pricesFrom(all.prices_checked)})</span></span>
-          <span className="flex items-center gap-3">
-            <Button onClick={() => void run(api.updatePrices(), 'The prices are up to date.')}>Update now</Button>
-            <Toggle label="Look for new prices every day" on={all.update_prices} onChange={(on) => void run(api.saveSettings({ updatePrices: on }))} />
-          </span>
-        </div>
-        <p className="mt-2 text-[13px] text-muted">The public list of models.dev is downloaded. Nothing about you or your models is sent.</p>
-      </Card>
-      <Names />
-      <Card title="Your data">
-        <p className="text-muted">Keys are in the key store of your system. What your programs send and get is never saved. The chats of the Playground, and the pictures and videos you make there, stay on this computer. The rest of the setup is in</p>
-        <code className="mt-1 block font-mono text-[13px] break-all select-text">{all.config_path}</code>
-      </Card>
-      <p className="self-end text-[13px] text-muted">
-        Omni AI Hub is free and open source. <Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link> · <Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link>
-      </p>
+    <Screen title="Settings">
+      {/* Seen wherever one has scrolled to. */}
+      {message && <div className="fixed right-8 bottom-8 z-20 max-w-md shadow-2xl"><Note tone={message.tone} side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setMessage(null)}>✕</Button>}>{message.text}</Note></div>}
+      <Sections label="Jump to" parts={[
+        {
+          id: 'app', title: 'General', icon: Palette, about: 'How the app looks and when it runs.', body: (
+            <Rows>
+              <Row title="Theme" labelFor="theme">
+                <Select id="theme" className="!w-48" value={all.theme} onChange={(e) => void run(api.saveSettings({ theme: e.target.value }))}>
+                  <option value="system">As the system</option><option value="light">Light</option><option value="dark">Dark</option>
+                </Select>
+              </Row>
+              <Row title="Start with the computer" about="It starts hidden, in the tray."><Toggle label="Start with the computer" on={all.autostart} onChange={(on) => void run(api.setAutostart(on))} /></Row>
+              <Row title="When you close the window" about={all.stays ? 'Your programs keep their models: the Hub goes on in the tray. The button at the bottom left ends it.' : 'Another program opened this window: closing it ends the Hub.'} />
+            </Rows>
+          ),
+        },
+        {
+          id: 'gateway', title: 'Gateway', icon: Network, about: 'Where your programs find the Hub. Only programs on this computer can reach it.', body: (
+            <Rows>
+              <Row title="Port" labelFor="port" about="After a change, your programs need the new address.">
+                <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void run(api.setPort(Number(port) || 0), `Now at port ${port}. Change the address in your programs.`); }}>
+                  {port !== String(defaultPort) && <Button look="quiet" onClick={() => setPort(String(defaultPort))}>Usual one ({defaultPort})</Button>}
+                  <Input id="port" className="!w-28 text-center tabular-nums" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+                  <Button type="submit" disabled={all.running && Number(port) === all.port}>Change</Button>
+                </form>
+              </Row>
+              <Row title="Address"><code className="font-mono text-[13px] text-muted select-text">http://127.0.0.1:{all.port}/v1</code><Copy text={`http://127.0.0.1:${all.port}/v1`} /></Row>
+            </Rows>
+          ),
+        },
+        {
+          id: 'updates', title: 'Updates', icon: RefreshCw, about: 'Nothing about you or your models is sent.', body: (
+            <Rows>
+              <Row title="Look for a new version every day" about={`${all.update ? `${all.update.version} is ready` : `You have ${all.version}`}. GitHub is asked. Nothing is installed until you say so.`}>
+                <Button busy={looking} onClick={() => void look()}>Look now</Button>
+                <Toggle label="Look for a new version every day" on={all.look_for_updates} onChange={(on) => void run(api.saveSettings({ lookForUpdates: on }))} />
+              </Row>
+              <Row title="Look for new prices every day" about={<>The public list of models.dev, <span>{pricesFrom(all.prices_checked)}</span>.</>}>
+                <Button onClick={() => void run(api.updatePrices(), 'The prices are up to date.')}>Update now</Button>
+                <Toggle label="Look for new prices every day" on={all.update_prices} onChange={(on) => void run(api.saveSettings({ updatePrices: on }))} />
+              </Row>
+            </Rows>
+          ),
+        },
+        { id: 'names', title: 'Your own names', icon: Tag, about: 'For a program that insists on a name of its own, such as gpt-4o: choose which model answers to it. Several can stand behind one name.', body: <Names /> },
+        {
+          id: 'data', title: 'Your data', icon: Database, about: 'What is kept, and where.', body: (
+            <Rows>
+              <Row title="Keys" about="In the key store of your system." />
+              <Row title="What your programs send and get" about="Never saved." />
+              <Row title="Chats, pictures and videos of the Playground" about="They stay on this computer." />
+              <Row title="The rest of the setup" about={<code className="font-mono break-all select-text">{all.config_path}</code>}><Copy text={all.config_path} label="Copy the path" /></Row>
+              <Row title="Free and open source" about={`Omni AI Hub ${all.version}, MIT licence.`}><Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link><Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link></Row>
+            </Rows>
+          ),
+        },
+      ]} />
     </Screen>
   );
 }

@@ -1,8 +1,10 @@
+import { PackagePlus, Plus, Search, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
+import { Sections } from '../Sections.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
-import { Button, Card, Confirm, Field, Input, Link, Modal, Note, Screen, TextArea, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Field, Input, Link, Mark, Modal, Note, Screen, TextArea, Toggle } from '../ui.tsx';
 
 const runs = (o: ToolOffer) => o.url || [o.program, ...o.args].join(' ');
 
@@ -25,8 +27,8 @@ function Server({ server, act, signing, onSignIn, onStart, onRemove, onSettings 
   return (
     <li className="border-t border-line py-3 first:border-0">
       <div className="flex items-center gap-3">
-        <span className="min-w-0 flex-1"><b>{server.name}</b><span className="block truncate font-mono text-[12px] text-muted" title={server.runs}>{server.runs}</span></span>
-        <span className="text-[13px]"><State server={server} /></span>
+        <Mark name={server.name} />
+        <span className="min-w-0 flex-1" title={server.runs}><b>{server.name}</b><span className="block text-[13px]"><State server={server} /></span></span>
         {signing ? <Button onClick={() => void api.cancelSignIn()}>Cancel the sign-in</Button>
           : server.on && state !== 'set_up' && (state === 'sign_in' ? <Button look="main" onClick={onSignIn}>Sign in</Button>
             : state === 'ready' ? <Button onClick={() => act(() => api.toolsStop(server.id))}>Stop</Button>
@@ -174,40 +176,32 @@ export default function Tools() {
   if (!view) return <p role="status" className="p-6 text-muted">{error || 'Reading…'}</p>;
   const has = (id: string) => view.servers.some((s) => s.ready === id);
   return (
-    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it." two>
+    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it.">
       {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
-      {view.servers.length > 0 && (
-        <Card title="Yours">
+      <Sections label="Jump to" parts={[
+        ...(view.servers.length > 0 ? [{ id: 'yours', title: 'Yours', icon: Wrench, about: 'They start by themselves when a chat uses them.', body: (
+        <Card>
           <ul>{view.servers.map((s) => <Server key={s.id} server={s} signing={signing === s.id} onRemove={() => setRemoving(s)} onSettings={() => setSetting(s)}
             act={act} onStart={() => start([s.id])} onSignIn={() => { setSigning(s.id); act(() => api.toolsSignIn(s.id).finally(() => setSigning(''))); }} />)}</ul>
         </Card>
-      )}
-      <Card title="Ready to install">
-        <ul>
-          {view.ready.map((o) => (
-            <li key={o.id} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
+        ) }] : []),
+        ...(view.ready.some((o) => !has(o.id)) ? [{ id: 'ready', title: 'Ready to install', icon: PackagePlus, about: 'Checked by us. Installed once, with one click.', body: (
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
+          {view.ready.filter((o) => !has(o.id)).map((o) => (
+            <li key={o.id} className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-4">
+              <Mark name={o.name} />
               <span className="min-w-0 flex-1"><b>{o.name}</b><span className="block text-[13px] text-muted">{o.about}</span></span>
-              {has(o.id) ? <span className="text-good">✓ Installed</span> : <Button look="main" aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: true })}>Install</Button>}
+              <Button look="main" aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: true })}>Install</Button>
             </li>
           ))}
         </ul>
-      </Card>
-      <Card title="Add your own" side={<>
-        <input ref={file} type="file" accept=".mcpb,.dxt,.zip" hidden onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) act(async () => setOffer({ offer: await api.toolsBundle(await api.base64Of(f)), checked: false }));
-        }} />
-        <Button onClick={() => file.current?.click()}>Add a file (.mcpb)</Button></>}>
-        <TextArea label="Address, command or settings" placeholder={'https://example.com/mcp, or npx -y a-server, or {"mcpServers": …} from another program'} value={text} onChange={setText} />
-        <div className="mt-2"><Button disabled={!text.trim()} onClick={() => act(async () => setDrafts(await api.toolsRead(text)))}>Add…</Button></div>
-      </Card>
-      <Card title="Search the official list">
+        ) }] : []),
+        { id: 'search', title: 'Search for more', icon: Search, about: 'The official list of the MCP project. Anyone can publish there, and nobody checks it.', body: (
+      <Card>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!words.trim()) return; setSearching(true); act(() => api.toolsSearch(words).then(setFound).finally(() => setSearching(false))); }}>
           <Input aria-label="Search for tools" placeholder="github, calendar, notes…" value={words} onChange={(e) => setWords(e.target.value)} />
           <Button type="submit" busy={searching} disabled={!words.trim()}>Search</Button>
         </form>
-        <p className="mt-2 text-[13px] text-muted">The list of the MCP project. Anyone can publish there, and nobody checks it.</p>
         {found && !found.length && <p className="mt-2">Nothing was found.</p>}
         <ul className="max-h-96 overflow-auto">{found?.map((o, i) => (
           <li key={i} className="flex items-center gap-3 border-t border-line py-2">
@@ -216,6 +210,19 @@ export default function Tools() {
           </li>
         ))}</ul>
       </Card>
+        ) },
+        { id: 'own', title: 'Add your own', icon: Plus, about: 'An address, a command, or the settings another program uses.', body: (
+      <Card>
+        <input ref={file} type="file" accept=".mcpb,.dxt,.zip" hidden onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) act(async () => setOffer({ offer: await api.toolsBundle(await api.base64Of(f)), checked: false }));
+        }} />
+        <TextArea label="Address, command or settings" placeholder={'https://example.com/mcp, or npx -y a-server, or {"mcpServers": …} from another program'} value={text} onChange={setText} />
+        <div className="mt-3 flex gap-2"><Button look="main" disabled={!text.trim()} onClick={() => act(async () => setDrafts(await api.toolsRead(text)))}>Add…</Button><Button onClick={() => file.current?.click()}>Add a file (.mcpb)</Button></div>
+      </Card>
+        ) },
+      ]} />
       {offer && <Install key={offer.offer.id} {...offer} onClose={() => setOffer(null)} onDone={(id) => { setOffer(null); void installed(id); }} />}
       {setting && <Settings key={setting.id} server={setting} onClose={() => setSetting(null)} onDone={() => { const { id } = setting; setSetting(null); start([id]); }} />}
       {drafts && (

@@ -1,3 +1,5 @@
+import { Blocks, ChartColumn, ChevronDown, FlaskConical, House, Link2, Settings, Wrench } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Component, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
@@ -17,21 +19,25 @@ import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
 import Update from './Update.tsx';
+import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
-const FIRST: [Place, string][] = [['home', 'Home'], ['providers', 'Providers']];
-const LAST: [Place, string][] = [['connections', 'Connections'], ['tools', 'Tools'], ['play', 'Playground'], ['usage', 'Usage'], ['settings', 'Settings']];
+const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['usage', 'Usage', ChartColumn], ['settings', 'Settings', Settings]];
 
-function Item({ here, onClick, name, about }: { here: boolean; onClick: () => void; name: string; about?: string }) {
+function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {
   return (
     <button type="button" aria-current={here ? 'page' : undefined} onClick={onClick}
-      className={cx('rounded-lg px-3 text-left', about === undefined ? 'py-1.5' : 'py-1', here ? 'bg-accent-soft text-accent' : 'hover:bg-raised')}>
-      <span className={cx('block', here && 'font-semibold')}>{name}</span>
-      {about !== undefined && <span className="block truncate text-[12px] text-muted" title={about}>{about || 'Nothing chosen'}</span>}
+      className={cx('flex items-center gap-3 rounded-lg px-3 text-left transition', about === undefined ? 'py-2' : 'py-1.5', here ? 'bg-accent-soft text-accent' : 'hover:bg-raised')}>
+      <Icon size={17} aria-hidden className={cx('shrink-0', !here && 'text-muted')} />
+      <span className="min-w-0 flex-1"><span className={cx('block', here && 'font-semibold')}>{name}</span>
+        {about !== undefined && <span className={cx('block truncate text-[12px]', about ? 'text-muted' : 'text-muted/60')} title={about}>{about || 'Nothing chosen'}</span>}</span>
     </button>
   );
 }
+
+const Title = ({ children }: { children: ReactNode }) => <p className="px-3 pt-4 pb-1 text-[11px] font-semibold tracking-wider text-muted/80 uppercase">{children}</p>;
 
 /** One menu for each thing a model can do, with the model that does it now. */
 function Abilities({ place, go }: { place: Place; go: (p: Place) => void }) {
@@ -43,12 +49,13 @@ function Abilities({ place, go }: { place: Place; go: (p: Place) => void }) {
     // A chat model that sees nothing does not stand in for vision.
     const able = choices(all.providers, []).some((c) => c.id === chosen && can(c.services, a));
     const id = able ? chosen : '';
-    return <Item key={a} here={a === place} onClick={() => go(a)} name={SERVICE_LABELS[a]} about={id.slice(id.indexOf('/') + 1)} />;
+    return <Item key={a} here={a === place} onClick={() => go(a)} name={SERVICE_LABELS[a]} icon={ABILITY_ICONS[a]} about={id.slice(id.lastIndexOf('/') + 1)} />;
   };
   return (
-    <div className="my-1 flex flex-col gap-0.5 border-y border-line py-2">
+    <div className="flex flex-col gap-0.5">
+      <Title>Models in use</Title>
       {ABILITIES.map(item)}
-      {rare ? RARE.map(item) : <button type="button" className="px-3 py-1 text-left text-[13px] text-muted hover:text-ink" onClick={() => setMore(true)}>More…</button>}
+      {rare ? RARE.map(item) : <button type="button" className="flex items-center gap-3 px-3 py-1.5 text-left text-[13px] text-muted hover:text-ink" onClick={() => setMore(true)}><ChevronDown size={17} aria-hidden />More…</button>}
     </div>
   );
 }
@@ -72,17 +79,18 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
   const { all } = useHub();
   if (!all.welcomed) return <main className="h-full overflow-auto"><Safe><Welcome /></Safe></main>;
   return (
-    <div className="grid h-full grid-cols-[190px_1fr]">
+    <div className="grid h-full grid-cols-[232px_minmax(0,1fr)]">
       <nav aria-label="Main" className="flex min-h-0 flex-col gap-0.5 overflow-auto border-r border-line bg-panel p-3">
-        <div className="flex items-center gap-2 px-2 pt-1 pb-3 text-[16px] font-bold"><img src={logo} alt="" className="size-6" />Omni AI Hub</div>
-        {FIRST.map(([id, name]) => <Item key={id} here={id === place} onClick={() => go(id)} name={name} />)}
+        <div className="flex items-center gap-2 px-2 pt-1 pb-4 text-[16px] font-bold"><img src={logo} alt="" className="size-7" />Omni AI Hub</div>
+        {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
-        {LAST.map(([id, name]) => <Item key={id} here={id === place} onClick={() => go(id)} name={name} />)}
-        <div className="mt-auto"><Update /></div>
-        <div className="px-2 text-[13px] text-muted">
+        <Title>Manage</Title>
+        {LAST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
+        <div className="mt-auto pt-3"><Update /></div>
+        <div className="px-2 text-[12px] text-muted">
           <span className={all.running ? 'text-good' : 'text-bad'} aria-hidden>● </span>
           {all.running ? `Running on port ${all.port}` : 'Not running'}
-          <div>Version {all.version}</div>
+          {` · ${all.version}`}
         </div>
         {/* The window's ✕ only hides it: this one ends it. */}
         <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
@@ -91,7 +99,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
       <main className="min-h-0 overflow-auto">
         <Safe key={place}>
           {place === 'home' && <Home />}
-          {place === 'providers' && <Providers wanted={wanted?.kind ?? null} />}
+          {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections />}
           {place === 'tools' && <Tools />}
@@ -99,7 +107,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
           {place === 'settings' && <SettingsScreen />}
         </Safe>
         {/* Stays alive: an answer that is being written goes on while you look elsewhere. */}
-        <div hidden={place !== 'play'}><Safe><Playground wanted={wanted} visible={place === 'play'} /></Safe></div>
+        <div hidden={place !== 'play'} className="h-full"><Safe><Playground wanted={wanted} visible={place === 'play'} /></Safe></div>
       </main>
     </div>
   );
@@ -108,8 +116,8 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
 export default function App() {
   const [place, setPlace] = useState<Place>('home');
   const [wanted, setWanted] = useState<Wanted>(null);
-  const go = useCallback((to: Place, kind?: Service) => {
-    setWanted(kind ? { kind } : null);
+  const go = useCallback((to: Place, kind?: Service, preset?: string) => {
+    setWanted(kind ? { kind, ...(preset && { preset }) } : null);
     setPlace(to);
   }, []);
   return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} /><Asking /></HubProvider>;

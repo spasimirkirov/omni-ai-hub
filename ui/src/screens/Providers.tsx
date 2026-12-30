@@ -4,6 +4,7 @@ import Comfy from '../Comfy.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
+import { ABILITY_ICONS } from '../icons.tsx';
 import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
@@ -18,7 +19,7 @@ const GROUPS: [Preset['category'], string][] = [
 const KINDS: Service[] = ['chat', 'vision', 'images', 'video', 'tts', 'stt', 'decision', 'embeddings', 'rerank'];
 
 const NoKeyYet = ({ onAdded }: { onAdded: (p: Provider) => void }) => (
-  <div className="flex items-start justify-between gap-4 rounded-xl border border-line bg-panel p-4">
+  <div className="flex items-start justify-between gap-4 rounded-2xl border border-line bg-panel p-5">
     <span><b>No key yet?</b><span className="block text-[13px] text-muted">Sign in to OpenRouter in your browser. Its key comes by itself.</span></span>
     <SignIn onAdded={onAdded} />
   </div>
@@ -36,7 +37,7 @@ function ByKey({ onAdded }: { onAdded: (p: Provider) => void }) {
     try { onAdded(await api.quickAdd(found.id, key)); } catch (e) { setState({ busy: false, error: api.errorText(e) }); }
   };
   return (
-    <div className="rounded-xl border border-line bg-panel p-4">
+    <div className="rounded-2xl border border-line bg-panel p-5">
       <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <div className="flex-1">
           <Field label="Paste an API key" hint={found ? `Recognised: ${found.name}` : key.trim() ? 'Not recognised by its beginning. Choose the provider below.' : 'or choose a provider below'}>
@@ -49,6 +50,8 @@ function ByKey({ onAdded }: { onAdded: (p: Provider) => void }) {
     </div>
   );
 }
+
+const Kind = ({ of }: { of: Service }) => { const Icon = ABILITY_ICONS[of]; return <Icon size={15} aria-hidden />; };
 
 const CARDS = 'grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3';
 
@@ -66,7 +69,7 @@ function Offered({ able, onChoose, onAdded }: { able: Service | null; onChoose: 
           <h3 className="mb-2 font-semibold text-muted">{title}</h3>
           <div className={CARDS}>
             {shown.filter((p) => p.category === category).map((p) => (
-              <button key={p.id} type="button" onClick={() => onChoose(p)} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
+              <button key={p.id} type="button" onClick={() => onChoose(p)} className="flex items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left hover:border-accent">
                 <Mark name={p.name} />
                 <span className="min-w-0 flex-1"><b>{p.name}</b>{all.providers.some((have) => have.preset === p.id) && <span className="ml-2 text-[13px] text-good">✓ Added</span>}
                   <span className="block text-[13px] text-muted">{p.description}</span><span className="mt-1 block"><Chips services={p.services} /></span></span>
@@ -259,21 +262,20 @@ function Editor({ provider, preset, onAdded, onDone }:
 }
 
 /** `wanted`: the page that sent the user here needs this. */
-export default function Providers({ wanted }: { wanted: Service | null }) {
+export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
   const [able, setAble] = useState(wanted);
-  const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
+  const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
   const added = (provider: Provider) => { void reload(); setOpen({ provider, preset: presetOf(provider.preset) }); };
   if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
   const yours = all.providers.filter((p) => !able || p.models.some((m) => m.services.includes(able)));
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
-      <div role="group" aria-label="What do you need?" className="flex flex-wrap items-center gap-1">
-        <b className="mr-2">What do you need?</b>
+      <div role="group" aria-label="What do you need?" className="sticky top-0 z-10 -mx-8 flex flex-wrap items-center gap-2 border-b border-line bg-bg px-8 py-3">
         {[null, ...KINDS].map((s) => (
           <button key={s ?? 'all'} type="button" aria-pressed={able === s} onClick={() => setAble(s)}
-            className={cx('rounded-lg px-3 py-1.5', able === s ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised')}>{s ? SERVICE_LABELS[s] : 'Everything'}</button>
+            className={cx('inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] transition', able === s ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line bg-panel text-muted hover:border-muted hover:text-ink')}>{s && <Kind of={s} />}{s ? SERVICE_LABELS[s] : 'Everything'}</button>
         ))}
       </div>
       <section>
@@ -284,7 +286,7 @@ export default function Providers({ wanted }: { wanted: Service | null }) {
             const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
             const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
             return (
-              <button key={p.id} type="button" onClick={() => setOpen({ provider: p, preset: presetOf(p.preset) })} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
+              <button key={p.id} type="button" onClick={() => setOpen({ provider: p, preset: presetOf(p.preset) })} className="flex items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left hover:border-accent">
                 <Mark name={p.name} />
                 <span className="min-w-0 flex-1">
                   <b>{p.name}</b> <span className="text-muted">· {p.models.length} on · {p.local ? 'local' : 'online'}</span>

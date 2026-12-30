@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
@@ -119,3 +119,14 @@ test('a recording becomes a wav file', () => {
   assert.deepEqual([...new Int16Array(file.buffer, 44)], [0, 32767, -32767]);
 });
 
+test('a provider that is silent is told only where it matters', () => {
+  const provider = (id: string, preset: string, models: number) => ({ id, name: id, preset, models: Array(models).fill({ id: 'm', services: [] }) }) as unknown as Provider;
+  const presets = [{ id: 'comfyui', services: ['images', 'video'] }, { id: 'groq', services: ['chat', 'stt'] }] as unknown as Preset[];
+  const offers = (id: string) => [{ provider: id, models: [], problem: 'does not answer' }];
+  const seen = (p: Provider, ability: Service) => troublesHere([p], presets, offers(p.id), ability).length;
+  assert.equal(seen(provider('c', 'comfyui', 0), 'chat'), 0);
+  assert.equal(seen(provider('c', 'comfyui', 0), 'images'), 1);
+  assert.equal(seen(provider('c', 'comfyui', 3), 'images'), 0);
+  assert.equal(seen(provider('g', 'groq', 1), 'stt'), 1);
+  assert.equal(seen(provider('g', 'groq', 1), 'tts'), 0);
+});

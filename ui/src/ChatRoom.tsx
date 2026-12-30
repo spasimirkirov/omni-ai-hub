@@ -1,3 +1,4 @@
+import { ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Pencil, Plus, Square, Trash2, Volume2, VolumeX, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { nameOf, turn } from './agent.ts';
@@ -11,9 +12,10 @@ import { choices, count, inUse, moment, money, seconds } from './logic.ts';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
+import { Words } from './Words.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Service, ToolServer } from './types.ts';
-import { Button, Card, Confirm, cx, Field, Input, Modal, ModelSelect, Note, TextArea, Toggle } from './ui.tsx';
+import { Button, Confirm, cx, Field, IconButton, Input, Modal, ModelSelect, Note, Popover, Toggle } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; items: Item[]; summary: Summary }
 /** `always`: this kind of question can be answered for good. */
@@ -72,7 +74,7 @@ function UsedTool({ call, note }: { call: Used; note: string }) {
 function Line({ item, writing, note }: { item: Item; writing: boolean; note: string }) {
   if (item.role === 'user') {
     return (
-      <div className="ml-auto max-w-[85%] rounded-xl bg-accent-soft px-3 py-2">
+      <div className="ml-auto max-w-[80%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5">
         {(item.images ?? item.unseen)?.map((src, i) => <img key={i} src={src} alt="Attached" className="mb-1 max-h-40 rounded" />)}
         <p className="break-words whitespace-pre-wrap select-text">{item.text}</p>
       </div>
@@ -81,7 +83,7 @@ function Line({ item, writing, note }: { item: Item; writing: boolean; note: str
   return (
     <div className="max-w-full">
       {item.thinking && <details className="mb-1 text-[13px] text-muted"><summary className="cursor-pointer">Thinking</summary><p className="whitespace-pre-wrap select-text">{item.thinking}</p></details>}
-      {(item.text || (writing && !item.calls)) && <p className="break-words whitespace-pre-wrap select-text">{item.text || '…'}</p>}
+      {item.text ? <Words text={item.text} /> : writing && !item.calls && <p aria-label="Writing" className="flex h-6 items-center gap-1">{[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-muted" style={{ animationDelay: `${i * 160}ms` }} />)}</p>}
       {item.calls?.map((c, i) => <UsedTool key={i} call={c} note={writing ? note : 'stopped'} />)}
       {item.error && <Note tone="bad">{item.error}</Note>}
       {item.facts && !item.calls && <p className="mt-1 text-[13px] text-muted">{item.facts}</p>}
@@ -322,83 +324,103 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
   };
 
   const [two, setTwo] = useState(false);
-  if (two) return <><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</>;
+  const box = useRef<HTMLTextAreaElement>(null);
+  // As high as what is written in it.
+  useEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight, 260)}px`; } }, [text, visible]);
+  const begin = () => { setChat(fresh()); setText(''); setImages([]); setError(''); box.current?.focus(); };
+  const full = size.chat === chat.id && size.limit > 0 ? Math.min(100, Math.round((size.used / size.limit) * 100)) : null;
+  const helping = chat.tools.filter((id) => servers.some((s) => s.id === id)).length + Number(chat.pictures);
+  const ideas = ['Explain something to me in simple words', ...(chat.pictures && preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
+  if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
-    <div className="grid grid-cols-[210px_1fr] min-[1300px]:grid-cols-[280px_1fr] items-start gap-3">
-      <Card>
-        <Button look="main" className="mb-2 w-full" disabled={busy} onClick={() => { setChat(fresh()); setText(''); setImages([]); setError(''); }}>New chat</Button>
-        <ul aria-label="Chats" className="max-h-[calc(100vh-260px)] overflow-auto">
+    <div className="grid h-full grid-cols-[220px_minmax(0,1fr)] min-[1300px]:grid-cols-[260px_minmax(0,1fr)]">
+      <aside className="flex min-h-0 flex-col gap-3 border-r border-line p-3">
+        <Button className="w-full !py-2" disabled={busy} onClick={begin}><Plus size={16} aria-hidden />New chat</Button>
+        <ul aria-label="Chats" className="min-h-0 flex-1 overflow-auto">
           {list.map((c) => (
-            <li key={c.id} className="group flex items-center">
+            <li key={c.id} className={cx('group flex items-center rounded-lg pr-1', c.id === chat.id ? 'bg-accent-soft' : 'hover:bg-raised')}>
               <button type="button" disabled={busy} aria-current={c.id === chat.id} title={c.name} onClick={() => void open(c.id)}
-                className={cx('min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 text-left', c.id === chat.id ? 'bg-accent-soft font-semibold text-accent' : 'hover:bg-raised')}>{c.name || 'New chat'}</button>
-              <Button look="quiet" className="!px-1 !py-0" disabled={busy} aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setDialog({ kind: 'rename', entry: c })}>✎</Button>
-              <Button look="quiet" className="!px-1 !py-0" disabled={busy} aria-label={`Delete ${c.name}`} title="Delete" onClick={() => setDialog({ kind: 'delete', entry: c })}>✕</Button>
+                className={cx('min-w-0 flex-1 truncate px-3 py-2 text-left', c.id === chat.id && 'font-semibold text-accent')}>{c.name || 'New chat'}</button>
+              <span className="flex opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+                <button type="button" className="rounded p-1.5 text-muted hover:text-ink" disabled={busy} aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setDialog({ kind: 'rename', entry: c })}><Pencil size={14} aria-hidden /></button>
+                <button type="button" className="rounded p-1.5 text-muted hover:text-bad" disabled={busy} aria-label={`Delete ${c.name}`} title="Delete" onClick={() => setDialog({ kind: 'delete', entry: c })}><Trash2 size={14} aria-hidden /></button>
+              </span>
             </li>
           ))}
         </ul>
-        {!list.length && <p className="text-[13px] text-muted">Your chats are kept here, on this computer.</p>}
-      </Card>
-      <div className="flex min-w-0 flex-col gap-3">
-        <Card title={<ModelSelect label="Model" value={model} onChange={(id) => setChat({ ...chat, model: id })} options={options} />}
-          side={<>
-            {size.chat === chat.id && size.limit > 0 && (
-              <span className="mr-3 flex items-center gap-2 text-[13px] text-muted" title={`About ${count(size.used)} of the ${count(size.limit)} tokens this model can read. When it gets full, the older part is summed up by itself.`}>
-                <span className="h-1.5 w-20 overflow-hidden rounded-full bg-raised"><span className="block h-full bg-accent" style={{ width: `${Math.min(100, (size.used / size.limit) * 100)}%` }} /></span>{Math.min(100, Math.round((size.used / size.limit) * 100))}% full
-              </span>
+        <p className="px-1 text-[12px] text-muted">Your chats are kept on this computer.</p>
+      </aside>
+      <div className="flex min-h-0 min-w-0 flex-col">
+        <div className="flex items-center gap-2 px-5 py-2.5">
+          <div className="w-72"><ModelSelect label="Model" value={model} onChange={(id) => setChat({ ...chat, model: id })} options={options} /></div>
+          <span className="flex-1" />
+          {full !== null && (
+            <span className="mr-2 flex items-center gap-2 text-[13px] text-muted" title={`About ${count(size.used)} of the ${count(size.limit)} tokens this model can read. When it gets full, the older part is summed up by itself.`}>
+              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-raised"><span className="block h-full bg-accent" style={{ width: `${full}%` }} /></span>{full}% full
+            </span>
+          )}
+          <Button look="quiet" className="!text-muted hover:!text-ink" disabled={busy} onClick={() => setTwo(true)}><Columns2 size={16} aria-hidden />Compare two</Button>
+          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the pictures of your chats" onClick={() => void api.openMade('images', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden />Images</Button>
+          <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the videos of your chats" onClick={() => void api.openMade('videos', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden />Videos</Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-5" aria-live="polite">
+          <div className="mx-auto flex min-h-full max-w-[860px] flex-col gap-5 py-4">
+            {!chat.items.length && (
+              <div className="m-auto flex flex-col items-center gap-2 text-center">
+                <span className="grid size-14 place-items-center rounded-2xl bg-accent-soft text-accent"><MessageSquare size={26} aria-hidden /></span>
+                <h2 className="mt-2 text-[22px] font-semibold">What shall we do?</h2>
+                <p className="max-w-md text-muted">Ask something, or say what you want to see.</p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">{ideas.map((idea) => <button key={idea} type="button" onClick={() => { setText(idea); box.current?.focus(); }} className="rounded-full border border-line bg-panel px-4 py-2 text-[13px] text-muted transition hover:border-accent hover:text-ink">{idea}</button>)}</div>
+              </div>
             )}
-            <span className="text-[13px] text-muted" title="The model may make pictures and videos, and ask you to download models for them">Pictures and videos</span><Toggle label="Pictures" on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></>}>
-          <div className="flex h-[calc(100vh-515px)] min-h-40 flex-col gap-3 overflow-auto" aria-live="polite">
-            {!chat.items.length && <p className="m-auto max-w-md text-center text-muted">Ask something, or say what you want to see. Pictures and videos are made with your ComfyUI. When a model is missing, the chat finds one and asks before it downloads.</p>}
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
             {asking && (
-              <div role="alertdialog" aria-label={asking.title} className="rounded-xl border border-accent p-3">
+              <div role="alertdialog" aria-label={asking.title} className="rounded-2xl border border-accent bg-panel p-4">
                 <b>{asking.title}</b><p className="mt-1 mb-3 max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted select-text">{asking.text}</p>
                 <div className="flex gap-2"><Button look="main" onClick={() => asking.answer('once')}>{asking.always ? 'Allow once' : 'Yes'}</Button>{asking.always && <Button onClick={() => asking.answer('always')}>Always allow this one</Button>}<Button onClick={() => asking.answer('no')}>No</Button></div>
               </div>
             )}
             <div ref={end} />
           </div>
-        </Card>
-        <Card>
-          <div onPaste={(e) => attach(e.clipboardData.files)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
-            <TextArea label="Message" placeholder="Enter sends, Shift+Enter makes a new line. Pictures can be pasted or dropped here." value={text} onChange={setText} onEnter={() => void send()} />
+        </div>
+        <div className="px-5 pb-5">
+          <div className="mx-auto max-w-[860px]">
+            {error && <div className="mb-2"><Note tone="bad" side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setError('')}>✕</Button>}><span className="whitespace-pre-wrap">{error}</span></Note></div>}
+            <div className="rounded-2xl border border-line bg-panel p-2.5 shadow-lg transition focus-within:border-accent" onPaste={(e) => attach(e.clipboardData.files)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
+              {images.length > 0 && <div className="mb-2 flex gap-2 px-1">{images.map((src, i) => <button key={i} type="button" title="Remove" aria-label={`Remove picture ${i + 1}`} onClick={() => setImages(images.filter((_, n) => n !== i))}><img src={src} alt="" className="h-16 rounded-lg" /></button>)}</div>}
+              <textarea ref={box} aria-label="Message" rows={1} placeholder="Write a message…" value={text} onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+                className="block w-full resize-none bg-transparent px-2 py-1.5 text-[15px] leading-relaxed placeholder:text-muted/70 focus:outline-none" />
+              <div className="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Voice in this chat">
+                <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+                <IconButton icon={ImagePlus} name="Add a picture" onClick={() => file.current?.click()} />
+                <Popover className="w-80" button={(open, flip) => <IconButton icon={Wrench} name="Tools" on={open || helping > 0} aria-expanded={open} onClick={flip}><span aria-hidden className="text-[13px]">Tools{helping > 0 && ` · ${helping}`}</span></IconButton>}>
+                  <div role="group" aria-label="Tools in this chat">
+                    <p className="px-3 pt-1 pb-2 text-[13px] text-muted">What the model may do in this chat. It asks you before it uses one.</p>
+                    <div className="flex items-center gap-3 rounded-lg px-3 py-2"><span className="flex-1">Pictures and videos</span><Toggle label="Pictures" disabled={busy} on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></div>
+                    {servers.map((s) => <div key={s.id} className="flex items-center gap-3 rounded-lg px-3 py-2"><span className="min-w-0 flex-1 truncate">{s.name}</span>
+                      <Toggle label={`${s.name} in this chat`} disabled={busy} on={chat.tools.includes(s.id)} onChange={(on) => setChat({ ...chat, tools: on ? [...chat.tools, s.id] : chat.tools.filter((t) => t !== s.id) })} /></div>)}
+                    <button type="button" className="mt-1 flex w-full items-center gap-2 border-t border-line px-3 pt-3 pb-1.5 text-accent" onClick={() => go('tools')}><Plus size={15} aria-hidden />Add tools</button>
+                  </div>
+                </Popover>
+                {stt ? <Microphone small label={writingDown ? 'Writing it down…' : 'Dictate'} disabled={writingDown || talk.hands !== 'off'} onDone={(f) => void dictated(f)} onError={setError} /> : <IconButton icon={Mic} name="Dictate" onClick={() => missing('stt')} />}
+                {talk.hands === 'off'
+                  ? <IconButton icon={Headphones} name="Talk, hands free" onClick={() => { if (!stt) return missing('stt'); if (!tts) return missing('tts'); talk.setReading(true); void talk.listen(); }} />
+                  : <Button look="danger" onClick={talk.release}>Stop listening</Button>}
+                <IconButton icon={talk.reading ? Volume2 : VolumeX} name="Read aloud" role="switch" aria-checked={talk.reading} aria-label="Read aloud" on={talk.reading} onClick={() => (tts ? talk.setReading(!talk.reading) : missing('tts'))} />
+                {talk.reading && tts && <VoiceSelect inline model={tts} value={talk.voice} onChange={talk.setVoice} />}
+                {talk.speaking && <Button onClick={talk.hush}>Stop talking</Button>}
+                {talk.hands !== 'off' && <span role="status" className={cx('text-[13px]', talk.hands === 'hearing' ? 'font-semibold text-accent' : 'text-muted')}>{{ starting: 'starting…', listening: 'listening, just speak', hearing: '● I hear you' }[talk.hands]}</span>}
+                <span className="flex-1" />
+                {note && <span role="status" className="mr-2 text-[13px] text-muted">{note}</span>}
+                {busy ? <Button className="!size-9 !rounded-full !p-0" title="Stop" onClick={stop}><Square size={14} fill="currentColor" aria-hidden /><span className="sr-only">Stop</span></Button>
+                  : <Button look="main" className="!size-9 !rounded-full !p-0" title="Send" disabled={!text.trim() || !model} onClick={() => void send()}><ArrowUp size={18} aria-hidden /><span className="sr-only">Send</span></Button>}
+              </div>
+            </div>
+            <p className="mt-2 text-center text-[12px] text-muted">Enter sends, Shift+Enter makes a new line. Pictures can be pasted or dropped here.</p>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1 text-[13px]" role="group" aria-label="Tools in this chat">
-            <span className="mr-1 text-muted">Tools:</span>
-            {servers.map((s) => {
-              const on = chat.tools.includes(s.id);
-              return <button key={s.id} type="button" disabled={busy} aria-pressed={on} onClick={() => setChat({ ...chat, tools: on ? chat.tools.filter((t) => t !== s.id) : [...chat.tools, s.id] })}
-                className={cx('rounded-full border px-2.5 py-0.5', on ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line text-muted hover:text-ink')}>{on && '✓ '}{s.name}</button>;
-            })}
-            <button type="button" className="px-2 py-0.5 text-muted hover:text-ink" onClick={() => go('tools')}>+ Add tools</button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]" role="group" aria-label="Voice in this chat">
-            <span className="text-muted">Voice:</span>
-            {stt ? <Microphone label={writingDown ? 'Writing it down…' : 'Dictate'} disabled={writingDown || talk.hands !== 'off'} onDone={(f) => void dictated(f)} onError={setError} /> : <Button onClick={() => missing('stt')}>Dictate</Button>}
-            {talk.hands === 'off'
-              ? <Button onClick={() => { if (!stt) return missing('stt'); if (!tts) return missing('tts'); talk.setReading(true); void talk.listen(); }}>Talk, hands free</Button>
-              : <Button look="danger" onClick={talk.release}>Stop listening</Button>}
-            {talk.hands !== 'off' && <span role="status" className={talk.hands === 'hearing' ? 'font-semibold text-accent' : 'text-muted'}>{{ starting: 'starting…', listening: 'listening, just speak', hearing: '● I hear you' }[talk.hands]}</span>}
-            <span className="flex-1" />
-            {talk.speaking && <Button onClick={talk.hush}>Stop talking</Button>}
-            {talk.reading && tts && <VoiceSelect inline model={tts} value={talk.voice} onChange={talk.setVoice} />}
-            <span className="text-muted">Read aloud</span><Toggle label="Read aloud" on={talk.reading} onChange={(on) => (tts ? talk.setReading(on) : missing('tts'))} />
-          </div>
-          {images.length > 0 && <div className="mt-2 flex gap-2">{images.map((src, i) => <button key={i} type="button" title="Remove" aria-label={`Remove picture ${i + 1}`} onClick={() => setImages(images.filter((_, n) => n !== i))}><img src={src} alt="" className="h-14 rounded" /></button>)}</div>}
-          {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
-            <Button onClick={() => file.current?.click()}>Add a picture</Button>
-            <Button disabled={busy} onClick={() => setTwo(true)}>Compare two</Button>
-            <Button onClick={() => void api.openMade('images', chat.id).catch((e) => setError(api.errorText(e)))}>Open Generated Images</Button>
-            <Button onClick={() => void api.openMade('videos', chat.id).catch((e) => setError(api.errorText(e)))}>Open Generated Videos</Button>
-            {note && <span role="status" className="text-[13px] text-muted">{note}</span>}
-            <span className="flex-1" />
-            {busy ? <Button onClick={stop}>Stop</Button> : <Button look="main" disabled={!text.trim() || !model} onClick={() => void send()}>Send</Button>}
-          </div>
-        </Card>
+        </div>
       </div>
       {dialog?.kind === 'rename' && <Rename entry={dialog.entry} onDone={(name) => {
         const { id } = dialog.entry;

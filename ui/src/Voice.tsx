@@ -6,13 +6,14 @@ import { wav } from './logic.ts';
 import { Reader, Speaker } from './speaker.ts';
 import { byLanguage, firstVoice } from './voices.ts';
 import type { Speaking } from './voices.ts';
-import { Button, Field, Input, Select } from './ui.tsx';
+import { Mic } from 'lucide-react';
+import { Button, Field, IconButton, Input, Select } from './ui.tsx';
 
 const micProblem = (e: unknown) => (e instanceof DOMException && e.name === 'NotAllowedError'
   ? 'The microphone is not allowed. Allow it for Omni AI Hub in the settings of your system.' : 'No microphone could be used.');
 
 /** Records until it is pressed again; at most five minutes. */
-export function Microphone({ label = 'Record', disabled, onDone, onError }: { label?: string; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
+export function Microphone({ label = 'Record', small, disabled, onDone, onError }: { label?: string; /** Only the picture of a microphone. */ small?: boolean; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
   const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
   const [since, setSince] = useState(0);
   useEffect(() => {
@@ -46,7 +47,7 @@ export function Microphone({ label = 'Record', disabled, onDone, onError }: { la
       setRecorder(made);
     } catch (e) { onError(micProblem(e)); }
   };
-  return recorder ? <Button look="danger" onClick={() => recorder.stop()}>Stop ({since} s)</Button> : <Button disabled={disabled} onClick={() => void start()}>{label}</Button>;
+  return recorder ? <Button look="danger" onClick={() => recorder.stop()}>Stop ({since} s)</Button> : small ? <IconButton icon={Mic} name={label} disabled={disabled} onClick={() => void start()} /> : <Button disabled={disabled} onClick={() => void start()}><Mic size={15} aria-hidden />{label}</Button>;
 }
 
 /** `inline`: without a label above it, for a row of buttons. */

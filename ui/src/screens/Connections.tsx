@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { KeyRound, Link2 } from 'lucide-react';
 import * as api from '../api.ts';
+import { Sections } from '../Sections.tsx';
 import Connect from '../Connect.tsx';
 import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS } from '../logic.ts';
 import { useHub } from '../state.tsx';
@@ -99,7 +101,7 @@ function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: 
   const others = all.apps.filter((a) => a.program && !programs.some((p) => p.id === a.program));
   const rows = [...programs.map((p) => ({ p, app: all.apps.find((a) => a.program === p.id) })), ...others.map((app) => ({ p: undefined, app }))];
   return (
-    <Card title="Programs that connect by themselves">
+    <Card>
       {rows.map(({ p, app }) => {
         const name = app?.name ?? p?.name ?? '';
         const here = !!app || !!p?.installed;
@@ -124,7 +126,7 @@ function Programs({ onOpen, onError }: { onOpen: (id: string) => void; onError: 
 }
 
 const mayUse = (a: AppEntry) =>
-  [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
+  a.services?.length === 0 && !a.models?.length ? 'May use nothing yet: press Open' : [a.services ? `${a.services.filter((s) => s !== 'reasoning').length} kinds` : null, a.models ? `${a.models.length} models` : null, a.monthly_limit !== undefined ? `$${a.monthly_limit / 1e6} a month` : null].filter(Boolean).join(' · ') || 'May use everything';
 
 export default function Connections() {
   const { all, reload } = useHub();
@@ -144,13 +146,13 @@ export default function Connections() {
   };
   const keyed = all.apps.filter((a) => !a.program);
   return (
-    <Screen title="Connections" about="The programs that use your models." two>
+    <Screen title="Connections" about="The programs that use your models.">
       {error && <Note tone="bad">{error}</Note>}
-      <Programs onOpen={setOpen} onError={setError} />
-      <Card title="Programs with a key">
-        <p className="mb-3 text-muted">One key works for all your programs. Give a program its own key to see what it uses, limit it, or turn it off.</p>
+      <Sections label="Jump to" parts={[
+        { id: 'self', title: 'Programs that connect by themselves', icon: Link2, about: 'They find the Hub and ask. You press Allow, and nothing is copied.', body: <Programs onOpen={setOpen} onError={setError} /> },
+        { id: 'key', title: 'Programs with a key', icon: KeyRound, about: 'One key works for all your programs. Give a program its own key to see what it uses, limit it, or turn it off.', body: <Card>
         {keyed.map((a) => (
-          <div key={a.id} className="flex items-center gap-3 border-t border-line py-2">
+          <div key={a.id} className="flex items-center gap-3 border-t border-line py-3 first:border-0 first:pt-0">
             <Mark name={a.name} />
             <span className="min-w-0 flex-1"><b>{a.name}</b><span className="block text-[13px] text-muted">{mayUse(a)}</span></span>
             <Copy text={() => api.appKey(a.id)} label="Copy key" />
@@ -162,7 +164,8 @@ export default function Connections() {
           <Input aria-label="Name of the new app" className="!w-72" placeholder="Name, such as VS Code" value={name} onChange={(e) => setName(e.target.value)} />
           <Button look="main" type="submit" disabled={!name.trim()}>Add a program</Button>
         </form>
-      </Card>
+      </Card> },
+      ]} />
     </Screen>
   );
 }
