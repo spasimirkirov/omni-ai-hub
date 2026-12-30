@@ -44,6 +44,7 @@ In ComfyUI choose **File › Export Workflow (API)**, then **Add a workflow** in
 {"model": "comfyui/flux-2-klein-4b", "prompt": "make the coat red", "images": [{"image_url": "data:image/png;base64,..."}]}
 ```
 
-A link to a picture is refused: send the picture itself. Masks are not supported.
+A link to a picture is refused: send the picture itself. Masks are not supported. FLUX.2 Klein keeps the shape of the first
+picture and does not follow `size`: send the picture in the shape you want.
 
 Tried so far: against a server that answers as ComfyUI 0.43 does. The workflows follow ComfyUI's own templates.

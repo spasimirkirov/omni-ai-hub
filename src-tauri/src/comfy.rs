@@ -335,6 +335,20 @@ impl Comfy {
         }
     }
 
+    /// The folder to use when there is nothing to choose; "" is one that runs already and was not found.
+    pub async fn only_one(&self, provider: &Provider) -> Option<String> {
+        let named = self.store.config().comfy_folder.clone();
+        if !named.is_empty() {
+            return Some(named);
+        }
+        let copies = tokio::task::spawn_blocking(find_copies).await.unwrap_or_default();
+        match copies.as_slice() {
+            [one] => Some(one.folder.display().to_string()),
+            [] if self.stats(base(provider)).await.is_some() => Some(String::new()),
+            _ => None,
+        }
+    }
+
     /// Makes sure ComfyUI answers, and starts the user's copy when it does not.
     pub async fn ready(&self, provider: &Provider) -> Result<(), UpstreamError> {
         let base = base(provider);

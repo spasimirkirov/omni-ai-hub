@@ -648,6 +648,10 @@ async fn comfy_view(hub: State<'_, Hub>) -> Answer<comfy::View> {
 /// Uses the ComfyUI in this folder ("" = only one that runs already): starts it, and turns on what it can make.
 #[tauri::command]
 async fn comfy_use(hub: State<'_, Hub>, folder: String) -> Answer<ProviderView> {
+    use_comfy(&hub, &folder).await
+}
+
+async fn use_comfy(hub: &Hub, folder: &str) -> Answer<ProviderView> {
     let folder = match folder.trim().trim_matches('"') {
         "" => String::new(),
         named => comfy::recognise(std::path::Path::new(named)).ok_or("There is no ComfyUI in this folder. Choose the one that holds python_embeded, or main.py with its venv.")?.folder.display().to_string(),
@@ -657,7 +661,10 @@ async fn comfy_use(hub: State<'_, Hub>, folder: String) -> Answer<ProviderView> 
         Ok(())
     })?;
     let mut provider = hub.comfy_provider();
-    for model in hub.offered(&provider, "").await? {
+    let mut offered = hub.offered(&provider, "").await?;
+    // The first one is used for pictures when nothing was chosen.
+    offered.sort_by_key(|m| crate::comfy_recipes::rank(&m.id));
+    for model in offered {
         if !provider.models.iter().any(|m| m.id == model.id) {
             provider.models.push(ModelEntry { id: model.id, services: model.services, ..Default::default() });
         }
@@ -998,6 +1005,11 @@ async fn fulfil(hub: &Hub, want: &crate::offering::Want) -> Result<crate::offeri
         let preset = preset_for(&want.what).ok_or("Unknown provider")?;
         if !one_click(preset) {
             return Ok(Stage::NeedsUser);
+        }
+        if preset.id == comfy::PRESET {
+            // Which of several copies, or where it is, only the user knows.
+            let Some(folder) = hub.comfy().only_one(&hub.comfy_provider()).await else { return Ok(Stage::NeedsUser) };
+            return use_comfy(hub, &folder).await.map(|_| Stage::Done);
         }
         if !hub.store.config().providers.iter().any(|p| p.preset == preset.id) {
             add_known(hub, preset.id, String::new()).await?;
