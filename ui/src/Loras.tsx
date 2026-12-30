@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
 import * as api from './api.ts';
 import type { Lora, LorasView } from './types.ts';
 import { CivitaiCard } from './Civitai.tsx';
@@ -58,7 +59,7 @@ export default function Loras({ using }: { using: string }) {
                 <div className="flex min-h-8 items-center gap-3">
                   <Toggle label={l.id} on={l.on} disabled={!base} onChange={(on) => set(l, { on })} />
                   <span className="min-w-0 flex-1 truncate" title={l.id}>{l.id}{l.adult && <span className="ml-2 rounded bg-raised px-1.5 text-[12px] text-warn">18+</span>}{l.words && <span className="ml-2 text-[13px] text-muted">{l.words}</span>}</span>
-                  <input type="range" min={0.1} max={1.5} step={0.05} value={l.strength} aria-label={`How strong ${l.id} is`} className="w-36 accent-accent"
+                  <input type="range" min={0.1} max={1.5} step={0.05} value={l.strength} aria-label={`How strong ${l.id} is`} className="slider w-36" style={{ '--at': `${((l.strength - 0.1) / 1.4) * 100}%` } as CSSProperties}
                     onChange={(e) => setView({ ...view, loras: view.loras.map((x) => (x.id === l.id ? { ...x, strength: Number(e.target.value) } : x)) })}
                     onPointerUp={(e) => set(l, { strength: Number(e.currentTarget.value) })} onKeyUp={(e) => set(l, { strength: Number(e.currentTarget.value) })} />
                   <span className="w-12 text-right text-[13px] tabular-nums text-muted">{Math.round(l.strength * 100)}%</span>

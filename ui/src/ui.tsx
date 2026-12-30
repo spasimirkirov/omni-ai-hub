@@ -1,6 +1,6 @@
 // The small pieces every screen is made of.
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Check, ChevronLeft, ChevronRight, CircleAlert, Info, X } from 'lucide-react';
 import * as api from './api.ts';
@@ -107,6 +107,11 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
     </div>
   );
 }
+
+/** A track that is filled up to where it stands. */
+export const Slider = ({ min, max, value, className, onChange, ...rest }: { min: number; max: number; step: number; value: number; disabled?: boolean; className?: string; 'aria-label': string; onChange: (value: number) => void }) =>
+  <input type="range" {...rest} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className={cx('slider', className)}
+    style={{ '--at': `${(100 * (Math.min(max, Math.max(min, value)) - min)) / (max - min || 1)}%` } as CSSProperties} />;
 
 export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
   return (
@@ -307,9 +312,9 @@ export function ModelSelect({ value, onChange, options, label, empty = 'Choose a
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, string, LucideIcon?][]; value: T; onChange: (v: T) => void; label: string }) {
+export function Tabs<T extends string>({ tabs, value, onChange, label, wide }: { /** All as wide as the place, in equal parts. */ wide?: boolean; tabs: [T, string, LucideIcon?][]; value: T; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 rounded-xl border border-line bg-panel p-1">
+    <div role="tablist" aria-label={label} className={cx('flex gap-1 rounded-xl border border-line p-1', wide ? 'bg-bg' : 'flex-wrap bg-panel')}>
       {tabs.map(([id, name, Icon], i) => (
         <button key={id} type="button" role="tab" aria-selected={id === value} tabIndex={id === value ? 0 : -1} onClick={() => onChange(id)}
           onKeyDown={(e) => {
@@ -319,7 +324,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs:
             onChange(next[0]);
             (e.currentTarget.parentElement?.children[tabs.indexOf(next)] as HTMLElement | undefined)?.focus();
           }}
-          className={cx('inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] transition', id === value ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>{Icon && <Icon size={15} aria-hidden />}{name}</button>
+          className={cx('inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] transition', wide && 'flex-1 justify-center', id === value ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised hover:text-ink')}>{Icon && <Icon size={15} aria-hidden />}{name}</button>
       ))}
     </div>
   );

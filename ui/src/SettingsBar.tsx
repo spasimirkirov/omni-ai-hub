@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Dices, Eye, EyeOff, ImagePlus, PanelRightClose, Repeat, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Dices, Eye, EyeOff, ImagePlus, Minus, PanelRightClose, Plus, Repeat, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import * as api from './api.ts';
@@ -7,7 +7,7 @@ import { choices, inUse, seconds } from './logic.ts';
 import type { Choice } from './logic.ts';
 import { useHub } from './state.tsx';
 import type { Everything, Lora, LorasView, Range, Takes } from './types.ts';
-import { cx, Input, Mark, ModelSelect, Toggle } from './ui.tsx';
+import { cx, Input, Mark, ModelSelect, Slider, Toggle } from './ui.tsx';
 import { FILMS, fitting, NOTHING, planOf, planText, QUALITY, readWishes, SHAPES, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
 import type { Custom, Pick, Plan, Wishes } from './wishes.ts';
 
@@ -52,9 +52,9 @@ export function useTakes(model: string, visible: boolean): { takes: Takes | null
   return now;
 }
 
-const Part = ({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) => (
-  <section className="flex flex-col gap-2.5 border-t border-line px-4 py-3.5 first:border-t-0">
-    <div className="flex h-5 items-center justify-between gap-2"><h3 className="text-[13px] font-semibold">{title}</h3>{side}</div>
+const Part = ({ title, side, children }: { title: ReactNode; side?: ReactNode; children?: ReactNode }) => (
+  <section className="flex flex-col gap-2.5 border-t border-line px-4 py-3 first:border-t-0">
+    <div className="flex min-h-5 items-center justify-between gap-2"><h3 className="text-[13px] font-semibold">{title}</h3>{side}</div>
     {children}
   </section>
 );
@@ -68,7 +68,17 @@ function Slide({ name, range, value, step = 1, unit = '', onChange, about }: { n
       <div className="flex h-5 items-center gap-2 text-[13px]"><span className="flex-1">{name}</span>
         <Small title={`Back to the usual ${range.usual}`} disabled={value === undefined || value === range.usual} onClick={() => onChange(undefined)}><RotateCcw size={12} aria-hidden />Usual</Small>
         <span className="min-w-8 text-right font-semibold tabular-nums">{now}{unit}</span></div>
-      <input type="range" aria-label={name} min={range.min} max={range.max} step={step} value={now} className="block w-full accent-accent" onChange={(e) => onChange(Number(e.target.value))} />
+      <Slider aria-label={name} min={range.min} max={range.max} step={step} value={now} className="w-full" onChange={onChange} />
+    </div>
+  );
+}
+
+function Count({ value, most, onChange }: { value: number; most: number; onChange: (value: number) => void }) {
+  const step = (by: number, name: string, icon: ReactNode) => (
+    <button type="button" aria-label={name} title={name} disabled={value + by < 1 || value + by > most} onClick={() => onChange(value + by)} className="grid size-8 place-items-center text-muted enabled:hover:bg-raised enabled:hover:text-ink disabled:opacity-35">{icon}</button>);
+  return (
+    <div role="group" aria-label="How many" className="flex items-center overflow-hidden rounded-lg border border-line bg-bg">
+      {step(-1, 'One less', <Minus size={14} aria-hidden />)}<span aria-live="polite" className="w-7 text-center text-[13px] font-semibold tabular-nums">{value}</span>{step(1, 'One more', <Plus size={14} aria-hidden />)}
     </div>
   );
 }
@@ -91,6 +101,7 @@ const tookBefore = (takes: Takes, plan: Plan, n: number): number | undefined => 
 function Result({ takes, plan, n, free }: { takes: Takes; plan: Plan; n: number; free: boolean }) {
   const took = tookBefore(takes, plan, n);
   const warning = tooMuch(takes, plan);
+  if (free && !warning) return <p aria-live="polite" className="text-[12px] text-muted">As you ask for it in the chat.{took ? ` Took ${seconds(took)} the last time.` : ''}</p>;
   return (
     <div aria-live="polite" className="rounded-xl bg-raised px-3 py-2 text-[13px]">
       <p className="font-semibold tabular-nums">{free ? 'As you ask for it in the chat' : planText(takes, plan) || 'As the model likes it'}</p>
@@ -105,10 +116,11 @@ function Shapes({ takes, wishes, set, given }: { takes: Takes; wishes: Wishes; s
   const shapes = given ? [] : SHAPES.filter(([id]) => all.some((sizes) => sizes[id]));
   const custom = takes.steps || takes.cfg || takes.seed;
   if (!shapes.length && !custom) return null;
+  const few = !shapes.length;
   return (
-    <div role="group" aria-label="Preset" className="grid grid-cols-4 gap-1.5">
+    <div role="group" aria-label="Preset" className={cx('grid gap-1.5', few ? 'auto-cols-fr grid-flow-col' : 'grid-cols-4')}>
       {[['', 'Auto', ''], ...shapes, ...(custom ? [['custom', 'Custom', '']] : [])].map(([id, name, ratio]) => (
-        <button key={id} type="button" aria-pressed={wishes.preset === id} onClick={() => set({ preset: id! })} className={cx(press(wishes.preset === id), 'flex h-16 flex-col items-center justify-center gap-0.5 text-[12px]')}>
+        <button key={id} type="button" aria-pressed={wishes.preset === id} onClick={() => set({ preset: id! })} className={cx(press(wishes.preset === id), 'flex items-center justify-center text-[12px]', few ? 'h-10 gap-2' : 'h-16 flex-col gap-0.5')}>
           <span className="grid h-6 place-items-center" aria-hidden>{BOX[id!] ? <span className={cx('block rounded-[3px] border-[1.5px] border-current', BOX[id!])} /> : id ? <SlidersHorizontal size={16} /> : <Sparkles size={16} />}</span>
           <span className="leading-tight">{name}</span>{ratio && <span className="text-[10px] leading-none opacity-70">{ratio}</span>}
         </button>))}
@@ -188,7 +200,7 @@ function Face({ lora, name }: { lora: Lora; name: string }) {
   const veiled = lora.adult && !open;
   const does = src && lora.adult ? (veiled ? `Show the picture of ${name} (18+)` : 'Hide the picture') : `Choose a picture for ${name}`;
   return (
-    <button type="button" aria-label={does} title={does} onClick={() => (src && lora.adult ? setOpen(!open) : file.current?.click())} className="group relative size-14 shrink-0 overflow-hidden rounded-lg bg-raised">
+    <button type="button" aria-label={does} title={does} onClick={() => (src && lora.adult ? setOpen(!open) : file.current?.click())} className="group relative size-11 shrink-0 overflow-hidden rounded-lg bg-raised">
       {src ? <img src={src} alt="" className={cx('h-full w-full object-cover', veiled && 'scale-125 blur-md')} /> : <span className="grid h-full place-items-center"><Mark name={name} /></span>}
       <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white', !(src && veiled) && 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>{src && lora.adult ? (veiled ? <Eye size={18} aria-hidden /> : <EyeOff size={18} aria-hidden />) : <ImagePlus size={18} aria-hidden />}</span>
       <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { void give(e.target.files?.[0]); e.target.value = ''; }} />
@@ -196,27 +208,29 @@ function Face({ lora, name }: { lora: Lora; name: string }) {
   );
 }
 
-/** Everything of it is always there, on or off, so that a press moves nothing. */
+/** As high on as off, so that a press moves nothing; its trigger words open below it. */
 function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; given: boolean; set: (change: Pick) => void }) {
   const is = stateOf(lora, wishes);
   const name = lora.id.replaceAll(/[-_]+/g, ' ');
   const barred = given && lora.adult;
   const on = is.on && !barred;
+  const [words, setWords] = useState(false);
   return (
-    <li className="flex flex-col gap-1.5 py-2" title={barred ? 'Those for adults are used for new ones only, never on a given picture.' : undefined}>
+    <li className="flex flex-col gap-2 py-2" title={barred ? 'Those for adults are used for new ones only, never on a given picture.' : undefined}>
       <div className="flex items-center gap-2.5">
         <Face lora={lora} name={name} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2"><span className={cx('min-w-0 flex-1 truncate text-[13px]', on ? 'font-semibold' : 'text-muted')} title={lora.id}>{name}</span>
-            {lora.adult && <span className="text-[11px] text-muted">18+</span>}
+            {lora.adult && <span className="rounded border border-line px-1 text-[10px] leading-4 text-muted">18+</span>}
             <Toggle label={`Use ${name}`} on={on} disabled={barred} onChange={(next) => set({ on: next })} /></div>
-          <div className={cx('mt-1.5 flex items-center gap-2', !on && 'opacity-40')}>
-            <input type="range" aria-label={`How strong ${name} is`} disabled={!on} min={0.1} max={1.5} step={0.05} value={is.strength} className="min-w-0 flex-1 accent-accent" onChange={(e) => set({ strength: Number(e.target.value) })} />
-            <span className="w-9 text-right text-[12px] text-muted tabular-nums">{Math.round(is.strength * 100)}%</span>
+          <div className="mt-1 flex h-5 items-center gap-2 text-[12px] text-muted">
+            {on ? <><Slider aria-label={`How strong ${name} is`} min={0.1} max={1.5} step={0.05} value={is.strength} className="min-w-0 flex-1" onChange={(strength) => set({ strength })} />
+              <span className="w-9 text-right text-ink tabular-nums">{Math.round(is.strength * 100)}%</span></> : <span className="min-w-0 flex-1 truncate opacity-70">{barred ? 'Only for new pictures' : lora.triggers.join(', ') || 'Off'}</span>}
+            {lora.triggers.length > 0 && <button type="button" aria-expanded={words} aria-label={`Trigger words of ${name}`} title="Trigger words" onClick={() => setWords(!words)} className="grid size-5 shrink-0 place-items-center rounded hover:bg-raised hover:text-ink"><ChevronDown size={14} aria-hidden className={cx('transition-transform', words && 'rotate-180')} /></button>}
           </div>
         </div>
       </div>
-      {lora.triggers.length > 0 && <div role="group" aria-label={`Trigger words of ${name}`} className={cx('flex flex-wrap gap-1', !on && 'opacity-40')}>
+      {words && <div role="group" aria-label={`Trigger words of ${name}`} className={cx('flex flex-wrap gap-1', !on && 'opacity-40')}>
         {lora.triggers.map((word) => {
           const said = !is.off.includes(word);
           return <button key={word} type="button" disabled={!on} aria-pressed={said} title={said ? 'Goes into the prompt. Press to leave it out' : 'Left out. Press to put it in the prompt'} onClick={() => set({ off: said ? [...is.off, word] : is.off.filter((w) => w !== word) })}
@@ -224,6 +238,21 @@ function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; gi
         })}
       </div>}
     </li>
+  );
+}
+
+const FIRST = 5;
+/** Those that are on come first when the list opens; after that none changes its place. */
+function LoraList({ loras, wishes, given, set }: { loras: Lora[]; wishes: Wishes; given: boolean; set: (lora: Lora, change: Pick) => void }) {
+  const [first] = useState(() => loras.filter((l) => stateOf(l, wishes).on).map((l) => l.id));
+  const [whole, setWhole] = useState(false);
+  const sorted = [...loras].sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)));
+  const shown = Math.max(FIRST, first.length);
+  return (
+    <>
+      <ul aria-label="LoRAs for this model" className="-my-1 divide-y divide-line">{(whole ? sorted : sorted.slice(0, shown)).map((l) => <LoraLine key={l.id} lora={l} wishes={wishes} given={given} set={(change) => set(l, change)} />)}</ul>
+      {loras.length > shown && <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className="h-8 rounded-lg border border-line text-[12px] text-muted hover:border-muted hover:text-ink">{whole ? 'Show fewer' : `Show all ${loras.length}`}</button>}
+    </>
   );
 }
 
@@ -254,6 +283,7 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
   const scales = Object.keys(takes?.sizes ?? {});
   const scale = scales.includes(wishes.scale) ? wishes.scale : 'normal';
   const loras = fitting(view?.loras ?? [], takes);
+  const using = loras.filter((l) => stateOf(l, wishes).on && !(given && l.adult)).length;
   const touched = JSON.stringify({ ...wishes, model: undefined }) !== JSON.stringify(NOTHING);
   return (
     <aside aria-label="Settings" className="flex w-[340px] min-h-0 flex-col border-l border-line bg-panel">
@@ -261,7 +291,7 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
         <Small title="Everything as the model likes it; the model stays" disabled={!touched} onClick={() => put(kind, { ...NOTHING, ...(wishes.model && { model: wishes.model }) })}><RotateCcw size={12} aria-hidden />Reset</Small>
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>
       <div className="thin min-h-0 flex-1 overflow-y-auto">
-        {top && <div className="px-4 pt-3.5">{top}</div>}
+        {top && <div className="px-4 py-3">{top}</div>}
         <Part title="Model"><ModelSelect label="Model" value={model} options={options.map((o) => ({ ...o, label: o.label.replace(/^workflow\//, '') }))} onChange={(id) => set({ model: id ? { id, over: inUse(all.uses, kind)[0] ?? '' } : undefined })} />
           <div className="flex items-center gap-2 text-[13px]" title={better.writer ? better.about ?? `${better.writer} corrects your words and writes them the way the model likes them.` : 'Choose a chat model first, under Models in use.'}>
             <span className="min-w-0 flex-1">Write my prompt better first<span className="block truncate text-[12px] text-muted">{better.writer ? `with ${better.writer.slice(better.writer.lastIndexOf('/') + 1)}` : 'needs a chat model'}</span></span>
@@ -274,9 +304,9 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
             {kind === 'images' && !given && !own && scales.length > 1 && <div role="group" aria-label="Quality" className="flex rounded-xl bg-raised p-1">{QUALITY.filter(([id]) => scales.includes(id)).map(([id, name]) => <button key={id} type="button" aria-pressed={id === scale} onClick={() => set({ scale: id })} className={cx('h-8 flex-1 rounded-lg text-[13px] transition-colors', id === scale ? 'bg-panel font-semibold text-accent shadow' : 'text-muted hover:text-ink')}>{name}</button>)}</div>}
             {given && kind === 'images' ? <p className="text-[12px] text-muted">It keeps the size of the picture you change.</p> : <Result takes={takes} plan={plan} n={wishes.n} free={!!free && !wishes.preset} />}
           </Part>}
-          {takes.n > 1 && <Part title="How many"><Slide name="Pictures" range={{ min: 1, max: Math.min(10, takes.n), usual: 1 }} value={wishes.n} onChange={(n) => set({ n: n ?? 1 })} /></Part>}
-          {takes.loras && <Part title="LoRAs" side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
-            {loras.length ? <ul aria-label="LoRAs for this model" className="-my-1 divide-y divide-line">{loras.map((l) => <LoraLine key={l.id} lora={l} wishes={wishes} given={given} set={(change) => put(kind, withPick(kept[kind], l, change))} />)}</ul>
+          {takes.n > 1 && <Part title="How many" side={<Count value={Math.min(wishes.n, takes.n, 10)} most={Math.min(10, takes.n)} onChange={(n) => set({ n })} />} />}
+          {takes.loras && <Part title={<>LoRAs{using > 0 && <span className="ml-1.5 font-normal text-accent">{using} on</span>}</>} side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
+            {loras.length ? <LoraList key={takes.loras} loras={loras} wishes={wishes} given={given} set={(l, change) => put(kind, withPick(kept[kind], l, change))} />
               : <p className="text-[13px] text-muted">None for this model yet.</p>}
           </Part>}
           {takes.seed && <Part title="Seed">

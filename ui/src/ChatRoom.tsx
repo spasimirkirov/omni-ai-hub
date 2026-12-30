@@ -554,7 +554,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
         </div>
       </div>
       {makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && (images.length > 0 || !!aimed)} like="" free
-        top={makes.length > 1 && <Tabs label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
+        top={makes.length > 1 && <Tabs wide label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }} />}
     </div>
     </Enlarge>
