@@ -11,6 +11,7 @@ mod comfy_recipes;
 mod config;
 mod connect;
 mod elevenlabs;
+mod edge;
 mod engine;
 mod hub;
 mod lifecycle;

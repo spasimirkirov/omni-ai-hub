@@ -12,13 +12,14 @@ function State({ server }: { server: ToolServer }) {
   if (state === 'downloading') return <span className="text-accent">Downloading{size ? ` ${gigabytes(got)} of ${gigabytes(size)}` : '…'}</span>;
   if (state === 'starting') return <span className="text-accent">Starting…</span>;
   if (state === 'ready') return <span className="text-good">● Ready</span>;
+  if (state === 'set_up') return <span className="text-warn">Needs its settings</span>;
   if (state === 'sign_in') return <span className="text-warn">Sign in first</span>;
   if (state === 'failed') return <span className="text-bad">Did not start</span>;
   return <span className="text-muted">Starts when it is used</span>;
 }
 
-function Server({ server, act, signing, onSignIn, onStart, onRemove }:
-  { server: ToolServer; act: (job: () => Promise<unknown>) => void; signing: boolean; onSignIn: () => void; onStart: () => void; onRemove: () => void }) {
+function Server({ server, act, signing, onSignIn, onStart, onRemove, onSettings }:
+  { server: ToolServer; act: (job: () => Promise<unknown>) => void; signing: boolean; onSignIn: () => void; onStart: () => void; onRemove: () => void; onSettings: () => void }) {
   const { state, problem } = server.status;
   const busy = state === 'downloading' || state === 'starting';
   return (
@@ -27,9 +28,10 @@ function Server({ server, act, signing, onSignIn, onStart, onRemove }:
         <span className="min-w-0 flex-1"><b>{server.name}</b><span className="block truncate font-mono text-[12px] text-muted" title={server.runs}>{server.runs}</span></span>
         <span className="text-[13px]"><State server={server} /></span>
         {signing ? <Button onClick={() => void api.cancelSignIn()}>Cancel the sign-in</Button>
-          : server.on && (state === 'sign_in' ? <Button look="main" onClick={onSignIn}>Sign in</Button>
+          : server.on && state !== 'set_up' && (state === 'sign_in' ? <Button look="main" onClick={onSignIn}>Sign in</Button>
             : state === 'ready' ? <Button onClick={() => act(() => api.toolsStop(server.id))}>Stop</Button>
               : <Button busy={busy} onClick={onStart}>{state === 'failed' ? 'Try again' : 'Start'}</Button>)}
+        {server.fields.length > 0 && <Button look={state === 'set_up' ? 'main' : 'plain'} aria-label={`Settings of ${server.name}`} onClick={onSettings}>Settings</Button>}
         <Button look="quiet" aria-label={`Remove ${server.name}`} onClick={onRemove}>Remove</Button>
         <Toggle label={server.name} on={server.on} onChange={(on) => act(() => api.toolsSwitch(server.id, on))} />
       </div>
@@ -53,31 +55,87 @@ function Server({ server, act, signing, onSignIn, onStart, onRemove }:
   );
 }
 
-/** Shows everything there is to know before something is added. */
-function Install({ offer, checked, onClose, onDone }: { offer: ToolOffer; checked: boolean; onClose: () => void; onDone: (ids: string[]) => void }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+/** Shows everything there is to know before something is added. What it needs is filled in later, in its settings. */
+function Install({ offer, checked, onClose, onDone }: { offer: ToolOffer; checked: boolean; onClose: () => void; onDone: (id: string) => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true);
     setError('');
-    try { onDone(await api.toolsInstall(offer, values)); } catch (e) { setError(api.errorText(e)); setBusy(false); }
+    try { onDone(await api.toolsInstall(offer)); } catch (e) { setError(api.errorText(e)); setBusy(false); }
   };
   return (
     <Modal title={`Install ${offer.name}?`} onClose={onClose}>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+      <div className="flex flex-col gap-3">
         <p className="text-muted">{offer.about}{offer.by && ` By ${offer.by}.`}{offer.license && ` Licence: ${offer.license}.`} {offer.link && <Link url={offer.link}>About it</Link>}</p>
         {!checked && <Note tone="warn">Nobody has checked this one: not we, and not the list it comes from. Add it only if you trust who made it.</Note>}
         {offer.note && <Note>{offer.note}</Note>}
-        {offer.steps.length > 0 && <ol className="list-decimal pl-5 text-[13px] text-muted">{offer.steps.map((s) => <li key={s}>{s}</li>)}</ol>}
-        {offer.fields.map((f) => (
-          <Field key={f.name} label={f.label || f.name} hint={f.optional ? 'Not needed' : f.folder ? 'In full, such as D:\\My notes' : undefined}>
-            {(id) => <Input id={id} type={f.secret ? 'password' : 'text'} autoComplete="off" value={values[f.name] ?? ''} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />}
-          </Field>
-        ))}
+        {!offer.fields.length && <Steps steps={offer.steps} />}
         <div className="text-[13px]"><span className="text-muted">{offer.url ? 'It is on the internet, at' : 'On this computer it runs'}</span><pre className="mt-1 rounded-lg bg-raised p-2 font-mono text-[12px] break-all whitespace-pre-wrap select-text">{runs(offer)}</pre></div>
         {error && <Note tone="bad">{error}</Note>}
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" busy={busy}>Install</Button></div>
+        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button look="main" data-first busy={busy} onClick={() => void add()}>Install</Button></div>
+      </div>
+    </Modal>
+  );
+}
+
+const Steps = ({ steps }: { steps: string[] }) => (steps.length ? <ol className="list-decimal pl-5 text-[13px] text-muted">{steps.map((s) => <li key={s}>{s}</li>)}</ol> : null);
+
+function Folders({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
+  const [typed, setTyped] = useState('');
+  const list = value.split('\n').filter(Boolean);
+  const add = (folder: string) => { if (folder.trim()) onChange([...new Set([...list, folder.trim()])].join('\n')); setTyped(''); };
+  return (
+    <div className={disabled ? 'opacity-50' : ''}>
+      <p className="mb-1 font-medium">{label}</p>
+      {!list.length && <p className="text-[13px] text-muted">None yet: it has only an empty folder of its own.</p>}
+      <ul>{list.map((f) => (
+        <li key={f} className="flex items-center gap-2 border-t border-line py-1 first:border-0"><span className="min-w-0 flex-1 truncate" title={f}>{f}</span>
+          <Button look="quiet" disabled={disabled} aria-label={`Remove ${f}`} onClick={() => onChange(list.filter((x) => x !== f).join('\n'))}>Remove</Button></li>
+      ))}</ul>
+      <div className="mt-2 flex gap-2">
+        <Input aria-label="Another folder" placeholder="Or write it in full, such as D:\My notes" disabled={disabled} value={typed} onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(typed); } }} />
+        <Button disabled={disabled} onClick={() => (typed.trim() ? add(typed) : void api.pickFolder().then((f) => f && add(f)))}>{typed.trim() ? 'Add it' : 'Choose a folder…'}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** What an installed tool may do and needs. */
+function Settings({ server, onClose, onDone }: { server: ToolServer; onClose: () => void; onDone: () => void }) {
+  const [values, setValues] = useState(server.values);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (name: string, value: string) => setValues({ ...values, [name]: value });
+  const full = values['full'] === 'true';
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try { await api.toolsSetUp(server.id, values); onDone(); } catch (e) { setError(api.errorText(e)); setBusy(false); }
+  };
+  return (
+    <Modal title={`Settings of ${server.name}`} onClose={onClose}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Steps steps={server.steps} />
+        {server.fields.map((f) => {
+          if (f.many) return <Folders key={f.name} label={f.label} value={values[f.name] ?? ''} onChange={(v) => set(f.name, v)} disabled={full} />;
+          if (f.switch) return (
+            <div key={f.name}>
+              <div className="flex items-center justify-between gap-4"><span className="font-medium">{f.label}</span><Toggle label={f.label} on={values[f.name] === 'true'} onChange={(on) => set(f.name, on ? 'true' : '')} /></div>
+              {values[f.name] === 'true' && <div className="mt-2"><Note tone="warn">No folder is closed to it: it can read, change and overwrite any file you can. You are still asked before each use, unless you allow a tool for always.</Note></div>}
+            </div>
+          );
+          const there = f.secret && server.secrets.includes(f.name);
+          return (
+            <Field key={f.name} label={f.label || f.name} hint={there ? 'Saved. Write a new one only to change it.' : f.optional ? 'Not needed' : undefined}>
+              {(id) => <span className="flex gap-2"><Input id={id} type={f.secret ? 'password' : 'text'} autoComplete="off" value={values[f.name] ?? ''} onChange={(e) => set(f.name, e.target.value)} />
+                {f.folder && <Button onClick={() => void api.pickFolder().then((v) => v && set(f.name, v))}>Choose…</Button>}</span>}
+            </Field>
+          );
+        })}
+        {error && <Note tone="bad">{error}</Note>}
+        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" busy={busy}>Save</Button></div>
       </form>
     </Modal>
   );
@@ -89,6 +147,7 @@ export default function Tools() {
   const [error, setError] = useState('');
   const [offer, setOffer] = useState<{ offer: ToolOffer; checked: boolean } | null>(null);
   const [removing, setRemoving] = useState<ToolServer | null>(null);
+  const [setting, setSetting] = useState<ToolServer | null>(null);
   const [signing, setSigning] = useState('');
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<ToolDraft[] | null>(null);
@@ -105,6 +164,13 @@ export default function Tools() {
   const act = (job: () => Promise<unknown>) => { setError(''); void job().catch((e) => setError(api.errorText(e))).finally(() => void look()); };
   // Starting shows its own problem beside the server.
   const start = (ids: string[]) => { for (const id of ids) void api.toolsStart(id).catch(() => {}).finally(() => void look()); setTimeout(() => void look(), 200); };
+  // One that cannot start without its settings shows them at once.
+  const installed = async (id: string) => {
+    const next = await api.toolsView();
+    setView(next);
+    const made = next.servers.find((s) => s.id === id);
+    if (made?.status.state === 'set_up') setSetting(made); else start([id]);
+  };
   if (!view) return <p role="status" className="p-6 text-muted">{error || 'Reading…'}</p>;
   const has = (id: string) => view.servers.some((s) => s.ready === id);
   return (
@@ -112,7 +178,7 @@ export default function Tools() {
       {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
       {view.servers.length > 0 && (
         <Card title="Yours">
-          <ul>{view.servers.map((s) => <Server key={s.id} server={s} signing={signing === s.id} onRemove={() => setRemoving(s)}
+          <ul>{view.servers.map((s) => <Server key={s.id} server={s} signing={signing === s.id} onRemove={() => setRemoving(s)} onSettings={() => setSetting(s)}
             act={act} onStart={() => start([s.id])} onSignIn={() => { setSigning(s.id); act(() => api.toolsSignIn(s.id).finally(() => setSigning(''))); }} />)}</ul>
         </Card>
       )}
@@ -121,8 +187,7 @@ export default function Tools() {
           {view.ready.map((o) => (
             <li key={o.id} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
               <span className="min-w-0 flex-1"><b>{o.name}</b><span className="block text-[13px] text-muted">{o.about}</span></span>
-              {has(o.id) && <span className="text-[13px] text-good">✓ Added</span>}
-              <Button look={has(o.id) ? 'plain' : 'main'} aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: true })}>{has(o.id) ? 'Add another' : 'Install'}</Button>
+              {has(o.id) ? <span className="text-good">✓ Installed</span> : <Button look="main" aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: true })}>Install</Button>}
             </li>
           ))}
         </ul>
@@ -147,11 +212,12 @@ export default function Tools() {
         <ul className="max-h-96 overflow-auto">{found?.map((o, i) => (
           <li key={i} className="flex items-center gap-3 border-t border-line py-2">
             <span className="min-w-0 flex-1"><b>{o.name}</b><span className="block text-[13px] text-muted">{o.about}</span></span>
-            <Button aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: false })}>Install</Button>
+            {has(o.id) ? <span className="text-good">✓ Installed</span> : <Button aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: false })}>Install</Button>}
           </li>
         ))}</ul>
       </Card>
-      {offer && <Install key={offer.offer.id} {...offer} onClose={() => setOffer(null)} onDone={(ids) => { setOffer(null); start(ids); }} />}
+      {offer && <Install key={offer.offer.id} {...offer} onClose={() => setOffer(null)} onDone={(id) => { setOffer(null); void installed(id); }} />}
+      {setting && <Settings key={setting.id} server={setting} onClose={() => setSetting(null)} onDone={() => { const { id } = setting; setSetting(null); start([id]); }} />}
       {drafts && (
         <Confirm title={drafts.length > 1 ? `Add ${drafts.length} tools?` : `Add ${drafts[0]?.name}?`} action="Add" onClose={() => setDrafts(null)}
           onConfirm={async () => { const ids = await api.toolsAdd(text); setText(''); start(ids); }}

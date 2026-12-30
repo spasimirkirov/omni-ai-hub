@@ -335,6 +335,12 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             }
             return elevenlabs::speech(&state_ref.client, provider, &target.key, &target.model, text, voice, format, speed).await;
         }
+        if provider.adapter() == "edge" {
+            if !["mp3", "wav"].contains(&format) {
+                return Err(bad_request("Edge voices come as mp3.", "invalid_format"));
+            }
+            return Ok((edge(state_ref)?.speech(text, voice, speed).await?, "audio/mpeg"));
+        }
         if provider.adapter() == "tiktok" {
             if !["mp3", "wav"].contains(&format) {
                 return Err(bad_request("TikTok voices come as mp3.", "invalid_format"));
@@ -517,6 +523,12 @@ pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Exte
     }
 }
 
+fn edge(state: &AppState) -> Result<&crate::edge::Edge, UpstreamError> {
+    state.edge.get().ok_or_else(|| {
+        UpstreamError::new(503, "The Edge voices speak only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
+    })
+}
+
 pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(query): Query<HashMap<String, String>>) -> Response {
     let route = match find(&state, &caller, query.get("model").map(String::as_str), need("tts")) {
         Ok(route) => route,
@@ -525,6 +537,15 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
     let Target { provider, model, key } = &route.targets[0];
     let voices = if provider.adapter() == "elevenlabs" {
         match elevenlabs::list_voices(&state.client, provider, key).await {
+            Ok(voices) => voices,
+            Err(error) => return error_answer(&error),
+        }
+    } else if provider.adapter() == "edge" {
+        let list = match edge(&state) {
+            Ok(edge) => edge.voices().await,
+            Err(error) => Err(error),
+        };
+        match list {
             Ok(voices) => voices,
             Err(error) => return error_answer(&error),
         }

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
@@ -245,6 +246,11 @@ impl Hub {
             self.comfy().ready(provider).await.map_err(|e| e.message)?;
             let models = list_models(&self.state.client, provider, key).await.map_err(|e| e.message)?;
             return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
+        }
+        // Downloads what it needs the first time; adding it means that it speaks.
+        if provider.preset == crate::edge::PRESET {
+            let edge = self.state.edge.get().ok_or("The Edge voices are not ready yet")?;
+            edge.speech("Hello", "", None).await.map_err(|e| e.message)?;
         }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
@@ -634,8 +640,21 @@ fn tools_add(hub: State<'_, Hub>, text: String) -> Answer<Vec<String>> {
 }
 
 #[tauri::command(async)]
-fn tools_install(hub: State<'_, Hub>, offer: tool_specs::Offer, values: std::collections::BTreeMap<String, String>) -> Answer<Vec<String>> {
-    hub.tools.add(vec![tool_specs::filled(&offer, &values)?])
+fn tools_install(hub: State<'_, Hub>, offer: tool_specs::Offer) -> Answer<String> {
+    hub.tools.install(&offer)
+}
+
+#[tauri::command]
+async fn tools_set_up(hub: State<'_, Hub>, id: String, values: std::collections::BTreeMap<String, String>) -> Answer<()> {
+    hub.tools.set_up(&id, &values).await
+}
+
+/// The window of the system for choosing a folder. None when it was closed.
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Answer<Option<String>> {
+    let (send, chosen) = oneshot::channel();
+    app.dialog().file().pick_folder(move |folder| drop(send.send(folder)));
+    Ok(chosen.await.ok().flatten().map(|f| f.to_string()))
 }
 
 #[tauri::command(async)]
@@ -1102,6 +1121,9 @@ fn leave(app: &AppHandle) {
     if let Some(hub) = app.try_state::<Hub>() {
         hub.usage.flush();
         hub.comfy().end();
+        if let Some(edge) = hub.state.edge.get() {
+            edge.end();
+        }
         hub.tools.end();
     }
     app.exit(0);
@@ -1166,6 +1188,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
     let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
+    let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
@@ -1176,6 +1199,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                 show(app);
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1236,7 +1260,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             context_size,
             address_look, address_get,
             comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
-            tools_view, tools_read, tools_add, tools_install, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
+            tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

@@ -35,11 +35,14 @@
     ]
   },
   {
-    "id": "files", "name": "Files", "about": "Reads and writes files in one folder you choose.",
-    "by": "The MCP project", "link": "https://github.com/modelcontextprotocol/servers", 
-    "program": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2.6.0", "{folder}"],
-    "fields": [{"name": "folder", "label": "Folder", "folder": true}],
-    "note": "It can change and overwrite files in this folder."
+    "id": "files", "name": "Files", "about": "Reads and writes files in the folders you choose, or everywhere.",
+    "by": "The MCP project", "link": "https://github.com/modelcontextprotocol/servers",
+    "program": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2.6.0", "{folders}"],
+    "fields": [
+      {"name": "folders", "label": "Folders it may use", "folder": true, "many": true, "optional": true},
+      {"name": "full", "label": "Full access to this computer", "switch": true, "optional": true}
+    ],
+    "note": "It begins with one empty folder of its own. Give it more under Settings. It can change and overwrite files there."
   },
   {
     "id": "browser", "name": "Browser", "about": "Opens pages in a browser of its own, clicks and fills in forms.",

@@ -459,6 +459,10 @@ pub struct ToolServer {
     pub allowed: BTreeMap<String, String>,
     /// Tools models are not shown.
     pub off: Vec<String>,
+    /// What it was installed from, when it has settings, and what they are. The secret ones are not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Box<crate::tool_specs::Offer>>,
+    pub values: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

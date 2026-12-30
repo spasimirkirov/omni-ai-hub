@@ -10,18 +10,22 @@ use serde_json::Value;
 use crate::config::{host_kind, slugify, HostKind, ToolServer};
 
 /// Something the user has to fill in.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Field {
     pub name: String,
     pub label: String,
     pub secret: bool,
     pub folder: bool,
+    /// Several, one on each line.
+    pub many: bool,
+    /// "true" or nothing.
+    pub switch: bool,
     pub optional: bool,
 }
 
 /// A server that can be installed, with what to know before that.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Offer {
     pub id: String,
@@ -45,36 +49,70 @@ pub fn ready() -> &'static [Offer] {
     READY.get_or_init(|| serde_json::from_str(include_str!("../tools.json")).expect("tools.json"))
 }
 
-/// Puts what the user filled in where it belongs. Secrets come back apart.
-pub fn filled(offer: &Offer, values: &BTreeMap<String, String>) -> Result<(ToolServer, Vec<(String, String)>), String> {
+/// Every disk of this computer.
+fn disks() -> Vec<String> {
+    if cfg!(windows) { ('A'..='Z').map(|l| format!("{l}:\\")).filter(|d| Path::new(d).is_dir()).collect() } else { vec!["/".into()] }
+}
+
+/// Puts what the user filled in where it belongs; new secrets come back apart. Nothing has to be
+/// filled in to install it: see `missing`. `kept` are the secrets it has already, and `own` is the
+/// folder of a tool that was given none.
+pub fn filled(offer: &Offer, values: &BTreeMap<String, String>, kept: &[String], own: &Path) -> Result<(ToolServer, Vec<(String, String)>), String> {
     let mut server = ToolServer {
         name: offer.name.clone(), on: true, ready: offer.id.clone(), program: offer.program.clone(), args: offer.args.clone(), url: offer.url.clone(),
-        settings: offer.settings.clone(), ..Default::default()
+        settings: offer.settings.clone(), offer: (!offer.fields.is_empty()).then(|| Box::new(offer.clone())), ..Default::default()
     };
     let mut secrets = Vec::new();
+    let full = offer.fields.iter().any(|f| f.switch && f.name == "full") && values.get("full").is_some_and(|v| v == "true");
     for field in &offer.fields {
         let value = values.get(&field.name).map(|v| v.trim()).unwrap_or("");
-        if value.is_empty() {
-            if field.optional {
-                continue;
+        let lines: Vec<&str> = if field.many { value.lines().map(str::trim).filter(|l| !l.is_empty()).collect() } else { vec![value] };
+        for folder in lines.iter().filter(|l| field.folder && !l.is_empty()) {
+            if !(Path::new(folder).is_absolute() && Path::new(folder).is_dir()) {
+                return Err(format!("There is no folder {folder}. Write it in full."));
             }
-            return Err(format!("Fill in “{}”", field.label));
         }
-        if field.folder && !(Path::new(value).is_absolute() && Path::new(value).is_dir()) {
-            return Err(format!("There is no folder {value}. Write it in full."));
+        if !value.is_empty() && !field.secret {
+            server.values.insert(field.name.clone(), lines.join("\n"));
         }
         let place = format!("{{{}}}", field.name);
-        if server.args.iter().any(|a| a.contains(&place)) {
-            server.args.iter_mut().for_each(|a| *a = a.replace(&place, value));
+        if field.many {
+            let all = if full { disks() } else if lines.is_empty() { vec![own.to_string_lossy().into_owned()] } else { lines.iter().map(|l| l.to_string()).collect() };
+            server.args = server.args.into_iter().flat_map(|a| if a == place { all.clone() } else { vec![a] }).collect();
         } else if field.secret {
+            // In a command its place stays: the value comes from the key store at the start.
+            if !value.is_empty() {
+                secrets.push((field.name.clone(), value.to_string()));
+            } else if !kept.contains(&field.name) {
+                if field.optional {
+                    server.args.retain(|a| !a.contains(&place));
+                }
+                continue;
+            }
             server.secrets.push(field.name.clone());
-            secrets.push((field.name.clone(), value.to_string()));
-        } else {
+        } else if value.is_empty() {
+            if field.optional {
+                server.args.retain(|a| !a.contains(&place));
+            }
+        } else if server.args.iter().any(|a| a.contains(&place)) {
+            server.args.iter_mut().for_each(|a| *a = a.replace(&place, value));
+        } else if !field.switch {
             server.settings.insert(field.name.clone(), value.into());
         }
     }
     check(&server)?;
     Ok((server, secrets))
+}
+
+/// What the user still has to fill in before it can start.
+pub fn missing(server: &ToolServer) -> Vec<String> {
+    let there = |name: &String| server.values.contains_key(name) || server.secrets.contains(name);
+    server.offer.iter().flat_map(|o| &o.fields).filter(|f| !f.optional && !there(&f.name)).map(|f| f.label.clone()).collect()
+}
+
+/// The same thing, installed before.
+pub fn same(a: &ToolServer, b: &ToolServer) -> bool {
+    (!a.ready.is_empty() && a.ready == b.ready) || (a.program == b.program && a.url == b.url && a.args == b.args)
 }
 
 /// What may not be saved at all.
@@ -289,7 +327,7 @@ pub fn from_bundle(manifest: &str, dir: &Path) -> Result<Offer, String> {
     for (name, field) in data["user_config"].as_object().into_iter().flatten() {
         let label = field["title"].as_str().unwrap_or(name).to_string();
         let required = field["required"].as_bool().unwrap_or(false);
-        fields.push(Field { name: name.clone(), label, secret: field["sensitive"] == true, folder: field["type"] == "directory", optional: !required });
+        fields.push(Field { name: name.clone(), label, secret: field["sensitive"] == true, folder: field["type"] == "directory", optional: !required, ..Default::default() });
     }
     // An environment value that is only a field takes the field's place, so a secret stays one.
     let mut settings = BTreeMap::new();
@@ -321,7 +359,7 @@ pub fn from_registry(entry: &Value) -> Option<Offer> {
         by: full.split('/').next()?.to_string(), link: text(server.get("repository").unwrap_or(&Value::Null), "url"), ..Default::default()
     };
     let field = |v: &Value| Field {
-        name: text(v, "name"), label: text(v, "name"), secret: v["isSecret"] == true || is_secret(&text(v, "name")), folder: false, optional: v["isRequired"] != true,
+        name: text(v, "name"), label: text(v, "name"), secret: v["isSecret"] == true || is_secret(&text(v, "name")), optional: v["isRequired"] != true, ..Default::default()
     };
     let remote = server["remotes"].as_array().into_iter().flatten().find(|r| r["type"] == "streamable-http" && !text(r, "url").contains('{'));
     if let Some(remote) = remote {
@@ -387,7 +425,8 @@ mod tests {
         let exact = regex::Regex::new(r"(==|@)\d+\.\d+\.\d+$").unwrap();
         for offer in ready() {
             let all = offer.fields.iter().map(|f| (f.name.clone(), if f.folder { here.clone() } else { "x".into() })).collect();
-            let (server, _) = filled(offer, &all).unwrap();
+            let (server, _) = filled(offer, &all, &[], Path::new("/own")).unwrap();
+            assert!(missing(&server).is_empty() && filled(offer, &BTreeMap::new(), &[], Path::new("/own")).is_ok());
             assert!(!command_line(&server).contains('{'), "{}", offer.id);
             assert!(offer.link.starts_with("https://") && !offer.about.is_empty() && !offer.by.is_empty());
             if !server.program.is_empty() {
@@ -399,12 +438,31 @@ mod tests {
 
     #[test]
     fn a_secret_never_lands_among_the_settings() {
-        let (server, secrets) = filled(offer("gmail"), &values(&[("client_id", "me"), ("client_secret", " hush ")])).unwrap();
+        let (server, secrets) = filled(offer("gmail"), &values(&[("client_id", "me"), ("client_secret", " hush ")]), &[], Path::new("/own")).unwrap();
         assert_eq!((server.settings["client_id"].as_str(), server.secrets.as_slice()), ("me", ["client_secret".to_string()].as_slice()));
         assert_eq!(secrets, [("client_secret".to_string(), "hush".to_string())]);
         assert!(!serde_json::to_string(&server).unwrap().contains("hush"));
-        assert!(filled(offer("gmail"), &values(&[("client_id", "me")])).unwrap_err().contains("Client secret"));
-        assert!(filled(offer("files"), &values(&[("folder", "relative")])).is_err());
+        // Only what is new has to be written again.
+        let kept = |kept: &[String]| missing(&filled(offer("gmail"), &values(&[("client_id", "you")]), kept, Path::new("/own")).unwrap().0);
+        assert_eq!((kept(&[]), kept(&server.secrets)), (vec!["Client secret".to_string()], vec![]));
+    }
+
+    #[test]
+    fn files_begin_with_their_own_folder_and_get_more_in_the_settings() {
+        let args = |list: &[(&str, &str)]| filled(offer("files"), &values(list), &[], Path::new("/own")).map(|(s, _)| s.args[2..].to_vec());
+        assert_eq!(args(&[]).unwrap(), ["/own"]);
+        let here = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(args(&[("folders", &format!("{here}\n\n {here} "))]).unwrap(), [here.clone(), here.clone()]);
+        assert_eq!(args(&[("folders", &here), ("full", "true")]).unwrap(), disks());
+        assert!(!disks().is_empty() && args(&[("folders", "relative")]).is_err());
+    }
+
+    #[test]
+    fn one_thing_is_installed_once() {
+        let gmail = |id: &str| filled(offer("gmail"), &values(&[("client_id", id)]), &[], Path::new("/own")).unwrap().0;
+        assert!(same(&gmail("a"), &gmail("b")));
+        let pasted = |text: &str| from_text(text).unwrap().remove(0).0;
+        assert!(same(&pasted("npx -y a@1"), &pasted("npx -y a@1")) && !same(&pasted("npx -y a@1"), &pasted("npx -y b@1")));
     }
 
     #[test]
@@ -454,7 +512,7 @@ mod tests {
             "user_config":{"dir":{"type":"directory","title":"Folder","required":true},"key":{"type":"string","title":"Key","sensitive":true,"required":true}}}"#, dir).unwrap();
         assert_eq!(node.args, ["/bundles/b/s.js", "{dir}"]);
         let here = std::env::temp_dir().to_string_lossy().to_string();
-        let (server, secrets) = filled(&node, &values(&[("dir", &here), ("API", "s3")])).unwrap();
+        let (server, secrets) = filled(&node, &values(&[("dir", &here), ("API", "s3")]), &[], Path::new("/own")).unwrap();
         assert_eq!((server.args[1].as_str(), server.settings["MODE"].as_str(), secrets[0].0.as_str(), secrets[0].1.as_str()), (here.as_str(), "x", "API", "s3"));
         let python = from_bundle(r#"{"name":"p","server":{"type":"python","mcp_config":{"command":"python","args":["${__dirname}/m.py"]}}}"#, dir).unwrap();
         assert_eq!((python.program.as_str(), python.args.join(" ").as_str()), ("uv", "run --no-project python /bundles/b/m.py"));

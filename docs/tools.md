@@ -3,7 +3,7 @@
 With tools a model can do more than talk: search the web, work in Blender, read your mail. They speak
 [MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
 
-1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree.
+1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree. What it needs, such as a key or folders, is in its **Settings** afterwards.
 2. In a chat of the Playground turn the tool on, under the message. In a new chat all are off.
 3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
    changes after you allowed it, you are asked again.
@@ -18,7 +18,7 @@ Python and Node are not needed: the Hub downloads its own copies the first time 
 | Blender | A community project. Its add-on has to be installed in Blender. For the official add-on of Blender Lab download their `.mcpb` file and use **Add a file**. |
 | ComfyUI | By Comfy Org. The chat can make pictures with ComfyUI without it: see [Pictures with ComfyUI](comfyui.md). |
 | Gmail | By Google. You make a sign-in client of your own once; the window shows how. |
-| Files | One folder that you choose. |
+| Files | Begins with one empty folder of its own. Under **Settings** give it the folders it may use, or full access to the computer. |
 | Browser | A window of Chrome or Edge without your sign-ins. |
 
 ## Your own

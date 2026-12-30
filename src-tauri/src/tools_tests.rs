@@ -6,7 +6,7 @@ use axum::{routing::post, Json, Router};
 use serde_json::{json, Value};
 
 use crate::store::Store;
-use crate::tool_specs::{filled, from_text, ready};
+use crate::tool_specs::{from_text, ready};
 use crate::tools::{Allow, Tools};
 use crate::vault::MemoryVault;
 
@@ -69,10 +69,27 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
     assert_eq!(serde_json::to_value(tools.view()).unwrap()["servers"], json!([]));
 }
 
+#[tokio::test]
+async fn it_is_installed_once_without_questions_and_set_up_later() {
+    let (tools, _place) = tools();
+    let gmail = ready().iter().find(|o| o.id == "gmail").unwrap();
+    let id = tools.install(gmail).unwrap();
+    assert_eq!(tools.install(gmail).unwrap_err(), "Gmail is installed already");
+    let seen = || serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["fields"].as_array().unwrap().len()), (Some("set_up"), 2));
+    assert!(tools.start(&id).await.unwrap_err().contains("Client secret"));
+    let set = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    tools.set_up(&id, &set(&[("client_id", "me"), ("client_secret", "hush")])).await.unwrap();
+    tools.set_up(&id, &set(&[("client_id", "you")])).await.unwrap();
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["values"]["client_id"].as_str()), (Some(""), Some("you")));
+    assert!(!seen().to_string().contains("hush"));
+}
+
 async fn real(id: &str, values: &[(&str, &str)], tool: &str, input: Value) -> String {
     let (tools, _place) = tools();
     let offer = ready().iter().find(|o| o.id == id).unwrap();
-    let id = tools.add(vec![filled(offer, &values.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).unwrap()]).unwrap().remove(0);
+    let id = tools.install(offer).unwrap();
+    tools.set_up(&id, &values.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).await.unwrap_or_else(|e| assert_eq!(e, "It has no settings"));
     let said = tools.call(1, &id, tool, input, Allow::Once).await.unwrap();
     tools.stop(&id).await;
     assert!(!said.failed, "{}", said.text);
@@ -92,5 +109,10 @@ async fn files_are_read_with_our_own_node() {
     std::fs::create_dir_all(&folder.0).unwrap();
     std::fs::write(folder.0.join("a.txt"), "hello").unwrap();
     let path = folder.0.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    assert!(real("files", &[("folder", &path)], "list_directory", json!({"path": path})).await.contains("a.txt"));
+    let look = |settings: Vec<(&'static str, String)>| {
+        let path = path.clone();
+        async move { real("files", &settings.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), "list_directory", json!({"path": path})).await }
+    };
+    assert!(look(vec![("folders", path.clone())]).await.contains("a.txt"));
+    assert!(look(vec![("full", "true".into())]).await.contains("a.txt"), "full access reaches every folder");
 }

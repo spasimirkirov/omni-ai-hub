@@ -42,7 +42,7 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Ollama, LM Studio and Basalt on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Ollama, LM Studio and Basalt on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.

@@ -385,6 +385,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
     if provider.adapter() == "tiktok" {
         return Ok(crate::tiktok::models());
     }
+    if provider.adapter() == "edge" {
+        return Ok(crate::edge::models());
+    }
     if provider.adapter() == "comfyui" {
         return crate::comfy::list_models(client, provider).await;
     }

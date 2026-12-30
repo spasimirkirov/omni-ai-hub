@@ -25,7 +25,7 @@ pub struct Preset {
     #[serde(skip)]
     pub key_header: &'static str,
     pub services: &'static [&'static str],
-    /// "" = OpenAI-compatible; "elevenlabs" and "tiktok" = small TTS adapters; "cohere" = rerank and
+    /// "" = OpenAI-compatible; "elevenlabs", "edge" and "tiktok" = small TTS adapters; "cohere" = rerank and
     /// the model list live outside its OpenAI-compatible address.
     #[serde(skip)]
     pub adapter: &'static str,
@@ -344,6 +344,19 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
+        id: crate::edge::PRESET,
+        name: "Edge voices",
+        base_url: "https://speech.platform.bing.com",
+        category: "unofficial",
+        services: &["tts"],
+        adapter: "edge",
+        key_optional: true,
+        description: "The natural voices Microsoft Edge reads pages with: over 300, in many languages, Bulgarian too. Free, no account.",
+        warning: "Microsoft made these voices for its Edge browser, not for other programs, and can close them at any time. Every text you turn into speech goes to Microsoft. When you add them, the open program edge-tts and Python are downloaded once and kept in the Hub's folder: that can take a minute.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
         id: "tiktok",
         name: "TikTok voices",
         base_url: "https://ottsy.weilbyte.dev",
@@ -410,7 +423,7 @@ mod tests {
     #[test]
     fn unofficial_services_say_so_and_take_no_key() {
         let unofficial: Vec<_> = PRESETS.iter().filter(|p| p.category == "unofficial").collect();
-        assert_eq!(unofficial.iter().map(|p| p.id).collect::<Vec<_>>(), ["tiktok"]);
+        assert_eq!(unofficial.iter().map(|p| p.id).collect::<Vec<_>>(), ["edge", "tiktok"]);
         for preset in PRESETS.iter() {
             assert_eq!(preset.category == "unofficial", !preset.warning.is_empty(), "{}", preset.id);
         }

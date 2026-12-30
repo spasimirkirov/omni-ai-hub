@@ -4,6 +4,8 @@ import type { MicVAD } from '@ricky0123/vad-web';
 import * as api from './api.ts';
 import { wav } from './logic.ts';
 import { Reader, Speaker } from './speaker.ts';
+import { byLanguage, firstVoice } from './voices.ts';
+import type { Speaking } from './voices.ts';
 import { Button, Field, Input, Select } from './ui.tsx';
 
 const micProblem = (e: unknown) => (e instanceof DOMException && e.name === 'NotAllowedError'
@@ -49,22 +51,25 @@ export function Microphone({ label = 'Record', disabled, onDone, onError }: { la
 
 /** `inline`: without a label above it, for a row of buttons. */
 export function VoiceSelect({ model, value, onChange, inline }: { inline?: boolean; model: string; value: string; onChange: (v: string) => void }) {
-  const [voices, setVoices] = useState<{ id: string; name: string }[]>([]);
+  const [voices, setVoices] = useState<Speaking[]>([]);
   const now = useRef(value);
   now.current = value;
   useEffect(() => {
     let current = true;
     setVoices([]);
     if (model) api.ask({ path: `/audio/voices?model=${encodeURIComponent(model)}` }).then((a) => {
-      const list = (JSON.parse(a.text) as { data: { id: string; name: string }[] }).data;
+      const list = (JSON.parse(a.text) as { data: Speaking[] }).data;
       if (!current) return;
       setVoices(list);
-      if (!list.some((v) => v.id === now.current)) onChange(list[0]?.id ?? '');
+      if (!list.some((v) => v.id === now.current)) onChange(firstVoice(list, navigator.language));
     }, () => {});
     return () => { current = false; };
   }, [model, onChange]);
   const control = (id?: string) => (voices.length
-    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select>
+    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{byLanguage(voices, navigator.language).map(([language, some]) => {
+        const list = some.map((v) => <option key={v.id} value={v.id}>{v.name}{language && v.gender && `, ${v.gender}`}</option>);
+        return language ? <optgroup key={language} label={language}>{list}</optgroup> : list;
+      })}</Select>
     : <Input id={id} aria-label="Name of a voice" value={value} placeholder="Name of a voice" onChange={(e) => onChange(e.target.value)} />);
   return inline ? <span className="w-44">{control()}</span> : <Field label="Voice">{control}</Field>;
 }

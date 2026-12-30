@@ -8,4 +8,4 @@ The program contains these files unchanged, besides the libraries named in `pack
 | [Silero VAD](https://github.com/snakers4/silero-vad), the model in it | the same | MIT, Copyright (c) 2020-present Silero Team |
 | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) | runs that model | MIT, Copyright (c) Microsoft Corporation |
 
-uv and Node.js are not inside: they are downloaded from their own makers when you ask for them.
+uv, Node.js and edge-tts are not inside: they are downloaded from their own makers when you ask for them.

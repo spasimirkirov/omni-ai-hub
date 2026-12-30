@@ -43,7 +43,10 @@ export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */
 export const toolsRead = (text: string) => invoke<ToolDraft[]>('tools_read', { text });
 export const toolsAdd = (text: string) => invoke<string[]>('tools_add', { text });
-export const toolsInstall = (offer: ToolOffer, values: Record<string, string>) => invoke<string[]>('tools_install', { offer, values });
+export const toolsInstall = (offer: ToolOffer) => invoke<string>('tools_install', { offer });
+/** A secret that is left out stays as it was. */
+export const toolsSetUp = (id: string, values: Record<string, string>) => invoke<void>('tools_set_up', { id, values });
+export const pickFolder = () => invoke<string | null>('pick_folder');
 export const toolsBundle = (base64: string) => invoke<ToolOffer>('tools_bundle', { base64 });
 export const base64Of = (file: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();

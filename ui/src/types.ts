@@ -47,17 +47,19 @@ export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 export interface Job { id: string; done: number; size: number; problem: string | null }
 /** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
 export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
+export interface ToolField { name: string; label: string; secret: boolean; folder: boolean; many: boolean; switch: boolean; optional: boolean }
 /** Something that can be installed, with what to know before that. */
 export interface ToolOffer {
   id: string; name: string; about: string; by: string; link: string; license: string; note: string; steps: string[];
-  fields: { name: string; label: string; secret: boolean; folder: boolean; optional: boolean }[];
+  fields: ToolField[];
   scopes: string[]; program: string; args: string[]; url: string; settings: Record<string, string>;
 }
 /** `call` is its name as a model is told; `changed`: it was allowed, but looks different now. */
 export interface ToolView { name: string; title: string; about: string; call: string; input: unknown; on: boolean; allowed: boolean; changed: boolean; reads_only: boolean }
 export interface ToolServer {
   id: string; name: string; on: boolean; ready: string; runs: string; remote: boolean; signed_in: boolean;
-  status: { state: '' | 'downloading' | 'starting' | 'ready' | 'sign_in' | 'failed'; problem: string; got: number; size: number }; tools: ToolView[];
+  fields: ToolField[]; values: Record<string, string>; secrets: string[]; note: string; steps: string[];
+  status: { state: '' | 'downloading' | 'starting' | 'ready' | 'set_up' | 'sign_in' | 'failed'; problem: string; got: number; size: number }; tools: ToolView[];
 }
 export interface ToolsView { servers: ToolServer[]; ready: ToolOffer[] }
 export interface ToolDraft { name: string; runs: string; secrets: string[] }

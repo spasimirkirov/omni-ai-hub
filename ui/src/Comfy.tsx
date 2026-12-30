@@ -62,6 +62,7 @@ export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void
         </ul>
         <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (folder.trim()) use(folder); }}>
           <Input aria-label="Another folder" placeholder="Another folder, such as D:\ComfyUI_windows_portable" value={folder} onChange={(e) => setFolder(e.target.value)} />
+          <Button disabled={!!busy} onClick={() => void api.pickFolder().then((f) => f && setFolder(f))}>Choose…</Button>
           <Button type="submit" busy={!!busy && busy === folder} disabled={!folder.trim() || !!busy}>Use it</Button>
         </form>
         {view.running && !view.folder && <div className="mt-3"><Note side={<Button busy={busy === 'running'} disabled={!!busy} onClick={() => use('')}>Use what runs</Button>}>One is running now. Without its folder the Hub can use it, but cannot start it or add models.</Note></div>}

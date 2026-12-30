@@ -64,8 +64,8 @@ const PASSED_ON: [&str; 32] = [
 ];
 
 /// A program that speaks with us; it ends with everything it started.
-struct Process {
-    child: tokio::process::Child,
+pub struct Process {
+    pub child: tokio::process::Child,
     #[cfg(windows)]
     _job: engine::job::Job,
 }
@@ -88,7 +88,7 @@ struct Live {
 
 #[derive(Default, Clone, Serialize)]
 pub struct Status {
-    /// "": not started, "downloading", "starting", "ready", "sign_in" or "failed".
+    /// "": not started, "downloading", "starting", "ready", "set_up", "sign_in" or "failed".
     pub state: String,
     pub problem: String,
     pub got: u64,
@@ -130,6 +130,12 @@ pub struct ServerView {
     remote: bool,
     signed_in: bool,
     status: Status,
+    /// What can be set, with the values that are not secret and the names of the secrets that are there.
+    fields: Vec<tool_specs::Field>,
+    values: std::collections::BTreeMap<String, String>,
+    secrets: Vec<String>,
+    note: String,
+    steps: Vec<String>,
     tools: Vec<ToolView>,
 }
 
@@ -166,6 +172,7 @@ pub struct Tools {
     calls: Mutex<HashMap<u32, tokio::sync::oneshot::Sender<()>>>,
     /// Only one download of uv or Node at a time.
     runtimes: tokio::sync::Mutex<()>,
+    adding: Mutex<()>,
 }
 
 /// The sign-in of one server, in the key store. Windows takes at most 2560 bytes a key, so it is
@@ -257,7 +264,7 @@ fn build(builds: &[Build], from: String) -> Result<Package, String> {
 
 impl Tools {
     pub fn new(dir: PathBuf, store: Arc<Store>) -> Tools {
-        Tools { dir, store, running: Default::default(), calls: Default::default(), runtimes: Default::default() }
+        Tools { dir, store, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
     }
 
     fn server(&self, id: &str) -> Result<ToolServer, String> {
@@ -285,10 +292,15 @@ impl Tools {
                     reads_only: t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true), name: t.name.to_string(),
                 }
             }).collect();
-            let status = one.status.lock().unwrap().clone();
+            let mut status = one.status.lock().unwrap().clone();
+            if !tool_specs::missing(server).is_empty() {
+                status = Status { state: "set_up".into(), ..Default::default() };
+            }
+            let offer = server.offer.clone().unwrap_or_default();
             ServerView {
                 id: server.id.clone(), name: server.name.clone(), on: server.on, ready: server.ready.clone(), runs: command_line(server), remote: !server.url.is_empty(),
                 signed_in: !server.url.is_empty() && self.store.vault().get(&self.kept(&server.id).part(0)).is_some(), status, tools,
+                fields: offer.fields, note: offer.note, steps: offer.steps, values: server.values.clone(), secrets: server.secrets.clone(),
             }
         }).collect();
         View { servers, ready: tool_specs::ready() }
@@ -296,6 +308,11 @@ impl Tools {
 
     /// Saves servers a person has just agreed to.
     pub fn add(&self, drafts: Drafts) -> Result<Vec<String>, String> {
+        // Two quick clicks must not add it twice.
+        let _one_at_a_time = self.adding.lock().unwrap();
+        if let Some(there) = self.store.config().tools.iter().find(|s| drafts.iter().any(|(d, _)| tool_specs::same(s, d))) {
+            return Err(format!("{} is installed already", there.name));
+        }
         let mut ids = Vec::new();
         for (mut server, secrets) in drafts {
             tool_specs::check(&server)?;
@@ -312,6 +329,36 @@ impl Tools {
             })?;
         }
         Ok(ids)
+    }
+
+    /// The folder of a tool that was given none.
+    fn own_folder(&self) -> PathBuf {
+        self.dir.parent().unwrap_or(&self.dir).join("files")
+    }
+
+    /// Nothing is asked: what it needs is in its settings.
+    pub fn install(&self, offer: &Offer) -> Result<String, String> {
+        let own = self.own_folder();
+        std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
+        let draft = tool_specs::filled(offer, &Default::default(), &[], &own)?;
+        Ok(self.add(vec![draft])?.remove(0))
+    }
+
+    /// Changes its settings. A secret that is left empty stays as it was. It has to be started again.
+    pub async fn set_up(&self, id: &str, values: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+        let old = self.server(id)?;
+        let offer = old.offer.as_ref().ok_or("It has no settings")?;
+        let (new, secrets) = tool_specs::filled(offer, values, &old.secrets, &self.own_folder())?;
+        for (name, value) in &secrets {
+            self.store.vault().set(&secret_id(id, name), value)?;
+        }
+        // A sign-in belongs to the client it was made with.
+        if !old.url.is_empty() && (old.values != new.values || !secrets.is_empty()) {
+            self.kept(id).delete();
+        }
+        self.change(id, |s| (s.args, s.settings, s.secrets, s.values) = (new.args, new.settings, new.secrets, new.values))?;
+        self.stop(id).await;
+        Ok(())
     }
 
     /// Unpacks a bundle and says what is in it. It is added only after the user agreed.
@@ -414,6 +461,10 @@ impl Tools {
         if !server.on {
             return Err(format!("{} is turned off", server.name));
         }
+        let missing = tool_specs::missing(&server);
+        if !missing.is_empty() {
+            return Err(format!("Fill in “{}” in the settings of {} first, on the page Tools", missing.join("” and “"), server.name));
+        }
         self.say(&one, "starting", "");
         let started = async {
             let started = if server.url.is_empty() { self.run_program(&server, &one).await? } else { self.reach(&server).await? };
@@ -491,6 +542,19 @@ impl Tools {
         Ok((own, [first, server.args.clone()].concat(), folder))
     }
 
+    /// A program of our own run by our `uv`, spoken to over its input and output. Not a tool of a model.
+    pub async fn with_uv(&self, args: &[&str], name: &str) -> Result<Process, String> {
+        let program = self.runtime("uv", &One::default()).await?;
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let log = self.log(name);
+        let _ = std::fs::remove_file(&log);
+        self.spawn(self.command(&program, &args, program.parent(), &log)?, name)
+    }
+
+    pub fn log_end(&self, name: &str) -> String {
+        tail(&self.log(name))
+    }
+
     fn command(&self, program: &Path, args: &[String], path: Option<&Path>, log: &Path) -> Result<tokio::process::Command, String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let mut command = std::process::Command::new(program);
@@ -556,11 +620,15 @@ impl Tools {
             }
             self.say(one, "starting", "");
         }
-        let mut command = self.command(&program, &args, path.as_deref(), &log)?;
-        command.envs(&server.settings);
+        let mut args = args;
+        let mut secrets = Vec::new();
         for name in &server.secrets {
-            command.env(name, self.store.vault().get(&secret_id(&server.id, name)).ok_or("Its key is missing. Remove it and add it again.")?);
+            let value = self.store.vault().get(&secret_id(&server.id, name)).ok_or("Its key is missing. Write it again in its settings, or remove it and add it again.")?;
+            args.iter_mut().for_each(|a| *a = a.replace(&format!("{{{name}}}"), &value));
+            secrets.push((name, value));
         }
+        let mut command = self.command(&program, &args, path.as_deref(), &log)?;
+        command.envs(&server.settings).envs(secrets);
         let mut process = self.spawn(command, &server.program)?;
         let (Some(output), Some(input)) = (process.child.stdout.take(), process.child.stdin.take()) else { return Err("It cannot be spoken to".into()) };
         match tokio::time::timeout(START, who().serve_with_lifecycle((output, input), lifecycle())).await {
