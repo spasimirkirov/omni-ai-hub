@@ -1,7 +1,7 @@
 # Videos
 
-**On this computer**, free: Wan 2.2 5B, from words or from a picture. Get it under **Providers › This computer › Pictures and
-videos, with Stable Diffusion** (about 13 GB), or for your ComfyUI under **Providers › ComfyUI** (about 18 GB). In the chat just say
+**On this computer**, free, with your [ComfyUI](comfyui.md): Wan 2.2 5B, from words or from a picture. Get it under **Providers ›
+ComfyUI** (about 18 GB). In the chat just say
 what should happen: "make a film of it, the fox runs away". The videos are kept in a folder for each chat: **Open Generated
 Videos**. A few seconds take minutes; a card with 12 GB or more is recommended.
 

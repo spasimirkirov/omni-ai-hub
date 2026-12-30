@@ -948,12 +948,6 @@ pub async fn prepare(state: &AppState, target: &mut Target) -> Result<(), Upstre
             return local.ready(target).await;
         }
     }
-    if let (Err(error), Some(paint)) = (&first, state.paint.get()) {
-        if error.code == "model_too_big" && !paint.is_working() {
-            paint.rest().await;
-            return local.ready(target).await;
-        }
-    }
     first
 }
 

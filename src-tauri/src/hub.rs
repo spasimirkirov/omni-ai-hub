@@ -21,7 +21,6 @@ use tokio::sync::oneshot;
 use tower::ServiceExt;
 
 use crate::connect::Asking;
-use crate::paint::{self, Paint};
 use crate::config::{
     key_hint, new_app_key, sha256_hex, unique_id, validate_alias, validate_provider, Alias, AppEntry, LocalSettings, ModelEntry, Provider,
     DEFAULT_PORT, MAX_KEY_CHARS, SERVICES,
@@ -251,9 +250,6 @@ impl Hub {
             self.comfy().ready(provider).await.map_err(|e| e.message)?;
             let models = list_models(&self.state.client, provider, key).await.map_err(|e| e.message)?;
             return Ok(models.into_iter().chain(self.comfy().own_models()).collect());
-        }
-        if provider.preset == paint::PRESET {
-            return Ok(self.paint().offers());
         }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
@@ -620,70 +616,10 @@ async fn local_save(hub: State<'_, Hub>, settings: LocalSettings) -> Answer<()> 
     let paused = settings.paused;
     hub.local().save(settings).await?;
     // Gaming mode: the card is free of pictures too.
-    if paused {
-        hub.paint().rest().await;
-        if hub.store.config().providers.iter().any(|p| p.preset == comfy::PRESET) {
-            hub.comfy().rest(Some(&hub.comfy_provider())).await;
-        }
+    if paused && hub.store.config().providers.iter().any(|p| p.preset == comfy::PRESET) {
+        hub.comfy().rest(Some(&hub.comfy_provider())).await;
     }
     Ok(())
-}
-
-impl Hub {
-    fn paint(&self) -> &Arc<Paint> {
-        self.state.paint.get().expect("it is set before the window opens")
-    }
-
-    /// The models that are there are on; the ones that are gone are not.
-    fn paint_changed(&self, new: Option<&str>) -> Answer<()> {
-        let offers = self.paint().offers();
-        let there: Vec<String> = offers.iter().map(|m| m.id.clone()).collect();
-        let old = self.store.config().providers.iter().find(|p| p.preset == paint::PRESET).cloned();
-        let mut provider = old.clone().unwrap_or_else(|| Provider {
-            id: self.free_id(paint::PRESET), name: "Stable Diffusion".into(), base_url: "http://127.0.0.1/v1".into(), kind: "llm".into(), preset: paint::PRESET.into(), ..Default::default()
-        });
-        provider.models.retain(|m| there.contains(&m.id));
-        // The first time all; later only the one just downloaded, the others may have been turned off.
-        for one in offers.iter().filter(|m| old.is_none() || new == Some(&m.id)) {
-            if !provider.models.iter().any(|m| m.id == one.id) {
-                provider.models.push(ModelEntry { id: one.id.clone(), services: one.services.clone(), ..Default::default() });
-            }
-        }
-        if old.as_ref() != Some(&provider) && !(old.is_none() && there.is_empty()) {
-            self.save_provider(provider, &KeyChange::Keep, "")?;
-        }
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn paint_view(hub: State<'_, Hub>) -> Answer<paint::View> {
-    Ok(hub.paint().view().await)
-}
-
-#[tauri::command]
-async fn paint_install(hub: State<'_, Hub>, build: String) -> Answer<()> {
-    hub.paint().install(&build).await?;
-    hub.paint_changed(None)
-}
-
-/// Ends when the model is there: `paint_view` tells how far it is.
-#[tauri::command]
-async fn paint_get(hub: State<'_, Hub>, id: String) -> Answer<String> {
-    let model = hub.paint().get(&id).await?;
-    hub.paint_changed(Some(&model))?;
-    Ok(model)
-}
-
-#[tauri::command]
-fn paint_cancel(hub: State<'_, Hub>, id: String) {
-    hub.paint().cancel(&id);
-}
-
-#[tauri::command]
-async fn paint_delete(hub: State<'_, Hub>, id: String) -> Answer<()> {
-    hub.paint().delete(&id).await?;
-    hub.paint_changed(None)
 }
 
 #[tauri::command(async)]
@@ -870,17 +806,12 @@ async fn address_look(address: String) -> Answer<crate::address::Found> {
     crate::address::look(&crate::engine::client(), &address, &machine).await
 }
 
-/// Downloads it, for the Hub's own Stable Diffusion (`own`) or for ComfyUI. Looked at again: the page is not believed.
+/// Downloads it for ComfyUI. Looked at again: the page is not believed.
 #[tauri::command]
-async fn address_get(hub: State<'_, Hub>, address: String, own: bool) -> Answer<String> {
+async fn address_get(hub: State<'_, Hub>, address: String) -> Answer<String> {
     let found = address_look(address).await?;
     if found.fit == "too_big" {
         return Err("It is too big for this computer.".into());
-    }
-    if own {
-        let model = hub.paint().get_pack(&found.pack).await?;
-        hub.paint_changed(Some(&model))?;
-        return Ok(model);
     }
     let model = hub.comfy().get_pack(&hub.comfy_provider(), &found.pack).await?;
     let mut provider = hub.comfy_provider();
@@ -1239,7 +1170,6 @@ fn leave(app: &AppHandle) {
         hub.usage.flush();
         hub.local().end();
         hub.comfy().end();
-        hub.paint().end();
         hub.tools.end();
     }
     app.exit(0);
@@ -1303,7 +1233,6 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let comfy = Arc::new(Comfy::new(local_dir.join("comfyui"), store.clone()));
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
-    let _ = state.paint.set(Arc::new(Paint::new(local_dir.join("stable-diffusion"), store.clone())));
     let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
     let local = Arc::new(Local::new(local_dir, store.clone()));
     if let Err(problem) = local.refresh() {
@@ -1378,7 +1307,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
-            address_look, address_get, paint_view, paint_install, paint_get, paint_cancel, paint_delete,
+            address_look, address_get,
             comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             tools_view, tools_read, tools_add, tools_install, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,

@@ -34,11 +34,9 @@ export const PICTURE_TOOLS: Tool[] = [
 
 export const PICTURE_ADVICE = 'You can make and change pictures, and make short videos, with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so, nor a video unless make_video said so.';
 
-/** Where downloads go: the user's ComfyUI, or else the Hub's own Stable Diffusion. */
-export interface Source extends Pick<ComfyView, 'folder' | 'sets'> { engine?: number }
 export interface Ready { id: string; local: boolean }
 export interface World {
-  view: () => Promise<Source>;
+  view: () => Promise<ComfyView>;
   /** The models for pictures that are on, the one in use first. */
   ready: () => Promise<Ready[]>;
   /** The same for videos. */
@@ -56,6 +54,7 @@ export interface World {
   last: () => Promise<string[]>;
 }
 
+const NO_COMFY: Result = { failed: true, text: 'Ask the user to choose their ComfyUI first: in Omni AI Hub under Providers, Add a provider, ComfyUI.' };
 const NO: Result = { failed: true, text: 'The user said no. Do not try again unless they ask for it.' };
 
 export async function usePictures(name: string, input: Record<string, unknown>, world: World): Promise<Result> {
@@ -64,8 +63,9 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     const [view, ready, films] = await Promise.all([world.view(), world.ready(), world.readyFilms()]);
     const tell = (m: Ready) => { const set = view.sets.find((s) => m.id.endsWith(`/${s.model}`)); return { model: m.id, runs: m.local ? 'on this computer' : 'online, may cost money', ...(set && { good_for: set.good_for }) }; };
     return { text: JSON.stringify({
+      ...(!view.folder && { note: `Nothing can be downloaded yet. ${NO_COMFY.text}` }),
       ready: ready.map(tell), ready_for_videos: films.map(tell),
-      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, makes: s.video ? 'videos' : 'pictures', changes_pictures: s.changes, download: gigabytes(s.missing + (view.engine ?? 0)), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
+      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, makes: s.video ? 'videos' : 'pictures', changes_pictures: s.changes, download: gigabytes(s.missing), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
     }) };
   }
   if (name === 'download_picture_model') {
@@ -73,13 +73,16 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     const set = view.sets.find((s) => s.id === text('id'));
     if (!set) return { failed: true, text: `There is no download "${text('id')}". Look at picture_models.` };
     if (set.fit === 'too_big') return { failed: true, text: `${set.name} is too big for this computer. Choose another one.` };
-    if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing + (view.engine ?? 0))} from Hugging Face${view.engine ? ' and GitHub' : ''}, into ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
+    if (!view.folder) return NO_COMFY;
+    if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing)} from Hugging Face, into the models folder of ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
     return { text: `It is ready. Use it in ${set.video ? 'make_video' : 'make_picture'} as model "${await world.get(set.id)}".` };
   }
   if (name === 'download_from_address') {
-    const [view, found] = await Promise.all([world.view(), world.look(text('address'))]);
+    const view = await world.view();
+    if (!view.folder) return NO_COMFY;
+    const found = await world.look(text('address'));
     if (found.fit === 'too_big') return { failed: true, text: `${found.name} is too big for this computer.` };
-    const about = `${gigabytes(found.size + (view.engine ?? 0))}, from ${found.repo} on Hugging Face, into ${view.folder}. ${found.kind}. Licence: ${found.license}.\n\nOmni AI Hub has not checked this model: anybody can put one there. Say yes only if you know it.`;
+    const about = `${gigabytes(found.size)}, from ${found.repo} on Hugging Face, into the models folder of ${view.folder}. ${found.kind}. Licence: ${found.license}.\n\nOmni AI Hub has not checked this model: anybody can put one there. Say yes only if you know it.`;
     if (!(await world.allow(`Download ${found.name}?`, about))) return NO;
     return { text: `It is ready. Use it in make_picture as model "${await world.getAddress(text('address'))}".` };
   }

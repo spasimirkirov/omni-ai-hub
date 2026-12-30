@@ -3,7 +3,6 @@ import * as api from '../api.ts';
 import EngineLive from '../EngineLive.tsx';
 import { gigabytes } from '../live.ts';
 import { FITS, suggested } from '../logic.ts';
-import Paint from '../Paint.tsx';
 import { download, Progress } from '../Progress.tsx';
 import { useHub } from '../state.tsx';
 import type { Fit, Local, LocalModel, LocalSettings } from '../types.ts';
@@ -202,7 +201,6 @@ export default function Computer() {
           <p className="mt-2 text-[13px] text-muted">Any other .gguf model works too: put its file in <button type="button" className="text-accent hover:underline" onClick={() => void api.localOpenFolder()}>the folder</button>.</p>
         </Card>
       )}
-      <Paint onChange={() => void reload()} />
       {local.installed && <Card title="What it is doing" side={<Toggle label="What it is doing" on={watching} onChange={setWatching} />}>{watching ? <EngineLive name="the engine" look={live} /> : <p className="text-muted">Speed, slots, hardware and logs, live.</p>}</Card>}
       <Card><details><summary className="cursor-pointer font-semibold">Settings</summary><div className="mt-4"><Settings key={JSON.stringify(settings)} local={local} onInstall={install} onSave={(s) => run(() => api.localSave(s))} /></div></details></Card>
       {deleting && <Confirm title={`Delete ${deleting.id}?`} text={`Its file (${gigabytes(deleting.size)}) is deleted from this computer. You can download it again.`} action="Delete" onClose={() => setDeleting(null)}

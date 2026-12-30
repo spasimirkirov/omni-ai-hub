@@ -177,19 +177,16 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     setAsking({ title, text: about, always, answer });
   });
   const allow = async (title: string, about: string) => (await question(title, about)) !== 'no';
-  /** The user's ComfyUI when there is one, else the Hub's own Stable Diffusion. */
-  const source = async () => { const comfy = await api.comfyView(); return comfy.folder ? { ...comfy, engine: 0, own: false } : { ...(await api.paintView()), own: true }; };
   /** A set by its id, or a model by its address. */
   const download = async (id: string, address?: string) => {
-    const { own } = await source();
-    work.current.stop = () => void (own ? api.paintCancel(id) : api.comfyCancel(id));
+    work.current.stop = () => void api.comfyCancel(id);
     const timer = setInterval(() => {
-      (own ? api.paintView() : api.comfyView()).then((v) => { const job = v.jobs.find((j) => j.id === id || j.id === 'engine'); if (job) setNote(`${gigabytes(job.done)} of ${gigabytes(job.size)}`); }, () => {});
+      api.comfyView().then((v) => { const job = v.jobs.find((j) => j.id === id); if (job) setNote(`${gigabytes(job.done)} of ${gigabytes(job.size)}`); }, () => {});
     }, 1500);
     try {
-      const name = await (address ? api.addressGet(address, own) : own ? api.paintGet(id) : api.comfyGet(id));
+      const name = await (address ? api.addressGet(address) : api.comfyGet(id));
       await reload();
-      return `${(await api.load()).providers.find((p) => p.preset === (own ? 'stable-diffusion' : 'comfyui'))?.id}/${name}`;
+      return `${(await api.load()).providers.find((p) => p.preset === 'comfyui')?.id}/${name}`;
     } catch (e) { throw new Error(e === 'Stopped.' ? 'The user stopped the download.' : api.errorText(e)); } finally { clearInterval(timer); setNote(''); }
   };
   const make = async (session: string, body: Record<string, unknown>, change: boolean) => {
@@ -274,7 +271,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       return choices(providers, aliases, kind).sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen)).map((m) => ({ id: m.id, local: local(m.id) }));
     };
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
-      view: source, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: (body, change) => make(now.id, body, change), film: (body) => film(now.id, body),
+      view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: (body, change) => make(now.id, body, change), film: (body) => film(now.id, body),
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
       attached: () => now.items.flatMap((i) => (i.role === 'user' && (i.images ?? i.unseen) ? [(i.images ?? i.unseen)!] : [])).at(-1) ?? [],
       last: async () => { const path = made().filter((p) => !isFilm(p)).at(-1); return path ? [dataUrl(await api.readMade(path))] : []; },
@@ -352,7 +349,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
             )}
             <span className="text-[13px] text-muted" title="The model may make pictures and videos, and ask you to download models for them">Pictures and videos</span><Toggle label="Pictures" on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></>}>
           <div className="flex max-h-[46vh] min-h-40 flex-col gap-3 overflow-auto" aria-live="polite">
-            {!chat.items.length && <p className="m-auto max-w-md text-center text-muted">Ask something, or say what you want to see. When a model for it is missing, the chat finds one and asks before it downloads.</p>}
+            {!chat.items.length && <p className="m-auto max-w-md text-center text-muted">Ask something, or say what you want to see. Pictures and videos are made with your ComfyUI. When a model is missing, the chat finds one and asks before it downloads.</p>}
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
             {asking && (

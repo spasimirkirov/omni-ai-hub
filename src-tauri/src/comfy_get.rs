@@ -2,7 +2,6 @@
 //! on the page of ComfyUI or from the chat. Nothing that is there is overwritten.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -27,9 +26,6 @@ pub struct Pack {
     pub video: bool,
     pub license: String,
     pub page: String,
-    /// What stable-diffusion.cpp calls this kind (paint.rs); not for ComfyUI.
-    #[serde(default)]
-    pub recipe: String,
     pub files: Vec<File>,
 }
 
@@ -88,8 +84,8 @@ fn is_there(file: &File, seen: Option<&Files>, models: Option<&Path>) -> bool {
     listed || models.is_some_and(|m| m.join(&file.folder).join(&file.name).is_file())
 }
 
-pub fn offers(packs: &[Pack], seen: Option<&Files>, models: Option<&Path>, machine: &Machine) -> Vec<Offer> {
-    packs.iter().map(|p| Offer {
+pub fn offers(seen: Option<&Files>, models: Option<&Path>, machine: &Machine) -> Vec<Offer> {
+    PACKS.iter().map(|p| Offer {
         id: p.id.clone(), model: id_of(&p.files[0].name), name: p.name.clone(), good_for: p.good_for.clone(), changes: p.changes, video: p.video, license: p.license.clone(), page: p.page.clone(),
         size: p.files.iter().map(|f| f.size).sum(), missing: p.files.iter().filter(|f| !is_there(f, seen, models)).map(|f| f.size).sum(), fit: fit(p, machine),
     }).collect()
@@ -140,38 +136,29 @@ impl Downloads {
         // What an earlier try left does not need room again.
         let begun: u64 = files.iter().filter_map(|f| std::fs::metadata(part_of(models, f)).ok()).map(|m| m.len()).sum();
         let room = size - begun.min(size);
-        self.run_with(&pack.id, size, room, models, |cancel, done| async move { fetch(&files, models, &cancel, &done).await }).await
-    }
-
-    /// A download by another name, such as an engine: seen, stopped and remembered like the sets.
-    pub async fn run<F: Future<Output = Result<(), String>>>(&self, id: &str, size: u64, into: &Path, job: impl FnOnce(Arc<AtomicBool>, Arc<AtomicU64>) -> F) -> Result<(), String> {
-        self.run_with(id, size, size, into, job).await
-    }
-
-    async fn run_with<F: Future<Output = Result<(), String>>>(&self, id: &str, size: u64, room: u64, into: &Path, job: impl FnOnce(Arc<AtomicBool>, Arc<AtomicU64>) -> F) -> Result<(), String> {
         let need = room + 2 * GB;
-        if let Some(free) = machine::free_space(into).filter(|f| *f < need && size > 0) {
+        if let Some(free) = machine::free_space(models).filter(|f| *f < need && size > 0) {
             return Err(format!("It needs {:.1} GB on the disk, and {:.1} GB are free.", need as f64 / GB as f64, free as f64 / GB as f64));
         }
         let (done, cancel) = {
             let mut jobs = self.0.lock().unwrap();
-            if jobs.get(id).is_some_and(|j| j.problem.is_none()) {
+            if jobs.get(&pack.id).is_some_and(|j| j.problem.is_none()) {
                 return Err("It is being downloaded already.".into());
             }
             let new = Job { size, ..Default::default() };
             let shared = (new.done.clone(), new.cancel.clone());
-            jobs.insert(id.into(), new);
+            jobs.insert(pack.id.clone(), new);
             shared
         };
-        let result = job(cancel, done).await;
+        let result = fetch(&files, models, &cancel, &done).await;
         let mut jobs = self.0.lock().unwrap();
         match &result {
             Err(problem) if problem != "Stopped." => {
-                if let Some(job) = jobs.get_mut(id) {
+                if let Some(job) = jobs.get_mut(&pack.id) {
                     job.problem = Some(problem.clone());
                 }
             }
-            _ => drop(jobs.remove(id)),
+            _ => drop(jobs.remove(&pack.id)),
         }
         result
     }
@@ -228,14 +215,14 @@ mod tests {
     #[test]
     fn it_says_what_fits_and_what_is_still_missing() {
         let machine = |card: u64, ram: u64| Machine { ram_total: ram * GB, cards: if card > 0 { vec![Card { total: card * GB, ..Default::default() }] } else { vec![] }, ..Default::default() };
-        let fits = |m: &Machine| offers(&PACKS, None, None, m).into_iter().map(|o| (o.id, o.fit)).collect::<BTreeMap<_, _>>();
+        let fits = |m: &Machine| offers(None, None, m).into_iter().map(|o| (o.id, o.fit)).collect::<BTreeMap<_, _>>();
         let big = fits(&machine(16, 64));
         assert_eq!((big["z-image-turbo"], big["qwen-image-edit-2511"]), ("fits", "slower"));
         assert_eq!(fits(&machine(4, 8))["qwen-image-edit-2511"], "too_big");
         assert_eq!(fits(&machine(0, 64))["sdxl"], "too_big");
         // The text encoder of one set serves the other.
         let seen = Files { encoders: vec!["sub\\qwen_3_4b.safetensors".into()], ..Default::default() };
-        let klein = offers(&PACKS, Some(&seen), None, &machine(16, 64)).into_iter().find(|o| o.id == "flux2-klein-4b").unwrap();
+        let klein = offers(Some(&seen), None, &machine(16, 64)).into_iter().find(|o| o.id == "flux2-klein-4b").unwrap();
         assert_eq!(klein.size - klein.missing, 8044982048);
     }
 

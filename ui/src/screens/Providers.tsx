@@ -237,7 +237,7 @@ function Editor({ provider, preset, onAdded, onDone }:
 
 export default function Providers() {
   const { all, presets, reload, go } = useHub();
-  const own = all.providers.filter((p) => ['this-computer', 'stable-diffusion'].includes(p.preset));
+  const own = all.providers.filter((p) => p.preset === 'this-computer');
   const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;

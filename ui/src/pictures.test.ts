@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { usePictures } from './pictures.ts';
-import type { Source, World } from './pictures.ts';
+import type { World } from './pictures.ts';
+import type { ComfyView } from './types.ts';
 
 const set = (id: string, more: object = {}) => ({ id, model: `${id}-file`, name: id, good_for: 'Photos.', changes: true, license: 'MIT', page: '', size: 2 ** 33, missing: 2 ** 33, fit: 'fits', ...more });
-function world(more: Partial<World> = {}) {
+function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
   const done: unknown[] = [];
   const w: World = {
-    view: async () => ({ folder: 'D:\\ComfyUI', sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as Source,
+    view: async () => ({ folder, sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as ComfyView,
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
@@ -20,6 +21,15 @@ test('the model hears what is ready and what it can get', async () => {
   const said = JSON.parse((await usePictures('picture_models', {}, world().w)).text);
   assert.deepEqual(said.ready.map((r: { model: string }) => r.model), ['comfyui/here-file', 'openai/gpt-image']);
   assert.deepEqual(said.downloads.map((d: { id: string; on_this_computer: string }) => [d.id, d.on_this_computer]), [['fox', 'fits'], ['huge', 'too big']]);
+});
+
+test('without a ComfyUI the user is told where to choose it', async () => {
+  assert.match(JSON.parse((await usePictures('picture_models', {}, world({}, '').w)).text).note, /Providers/);
+  for (const [name, input] of [['download_picture_model', { id: 'fox' }], ['download_from_address', { address: 'https://a' }]] as const) {
+    const { w, done } = world({}, '');
+    assert.match((await usePictures(name, input, w)).text, /choose their ComfyUI/);
+    assert.deepEqual(done, []);
+  }
 });
 
 test('nothing is downloaded without a yes', async () => {

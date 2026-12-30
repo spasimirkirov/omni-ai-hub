@@ -54,11 +54,11 @@ fn read(address: &str) -> Result<Place, String> {
 }
 
 /// Which Stable Diffusion the description at the start of a file tells of; other kinds are not guessed.
-pub fn recipe(head: &[u8]) -> Option<&'static str> {
+fn kind_of(head: &[u8]) -> Option<&'static str> {
     let head = String::from_utf8_lossy(head);
     match () {
-        _ if head.contains("\"conditioner.embedders.1.") => Some("sdxl-checkpoint"),
-        _ if head.contains("\"cond_stage_model.transformer.") => Some("sd1-checkpoint"),
+        _ if head.contains("\"conditioner.embedders.1.") => Some("Stable Diffusion XL"),
+        _ if head.contains("\"cond_stage_model.transformer.") => Some("Stable Diffusion 1.5"),
         _ => None,
     }
 }
@@ -104,18 +104,18 @@ async fn look_at(client: &reqwest::Client, host: &str, address: &str, machine: &
     if !(2..LONGEST_HEAD).contains(&long) {
         return Err("This is not a .safetensors file.".into());
     }
-    let recipe = recipe(&part(client, &url, 8, 7 + long).await.ok_or(strange)?)
+    let kind = kind_of(&part(client, &url, 8, 7 + long).await.ok_or(strange)?)
         .ok_or("Only whole Stable Diffusion 1.5 and XL models (checkpoints) can be used by address. This file is something else, or only a part of a model.")?;
     let name = place.path.rsplit('/').next().unwrap_or_default().to_string();
     if !crate::comfy_recipes::makes_pictures(&name) {
         return Err("The name of this file says it is for something else than making pictures.".into());
     }
     let pack = Pack {
-        id: ADDRESS.into(), name: name.clone(), good_for: String::new(), changes: false, video: false, license, page: format!("{HOST}/{}", place.repo), recipe: recipe.into(),
+        id: ADDRESS.into(), name: name.clone(), good_for: String::new(), changes: false, video: false, license, page: format!("{HOST}/{}", place.repo),
         files: vec![File { folder: "checkpoints".into(), name: name.clone(), url, size, sha256: sha256.into() }],
     };
     Ok(Found {
-        kind: if recipe == "sdxl-checkpoint" { "Stable Diffusion XL" } else { "Stable Diffusion 1.5" }, fit: fit(&pack, machine),
+        kind, fit: fit(&pack, machine),
         name, repo: place.repo, page: pack.page.clone(), license: pack.license.clone(), size, pack,
     })
 }

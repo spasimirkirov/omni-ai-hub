@@ -45,7 +45,7 @@ enum FilmState {
 const KEPT: usize = 10;
 
 fn is_here(provider: &Provider) -> bool {
-    matches!(provider.adapter(), "paint" | "comfyui")
+    provider.adapter() == "comfyui"
 }
 
 impl Films {

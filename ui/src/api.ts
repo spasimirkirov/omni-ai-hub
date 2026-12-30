@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, PaintView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -37,14 +37,8 @@ export const localUnload = (model: string | null) => invoke<void>('local_unload'
 export const localSave = (settings: LocalSettings) => invoke<void>('local_save', { settings });
 export const localOpenFolder = () => invoke<void>('local_open_folder');
 export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
-/** The download is called "address" in the view of ComfyUI, or of the Hub's own Stable Diffusion. */
-export const addressGet = (address: string, own: boolean) => invoke<string>('address_get', { address, own });
-export const paintView = () => invoke<PaintView>('paint_view');
-export const paintInstall = (build: string) => invoke<void>('paint_install', { build });
-/** Ends when the model is there, with the engine if it was missing. Gives the name of the model. */
-export const paintGet = (id: string) => invoke<string>('paint_get', { id });
-export const paintCancel = (id: string) => invoke<void>('paint_cancel', { id });
-export const paintDelete = (id: string) => invoke<void>('paint_delete', { id });
+/** The download is called "address" in the view of ComfyUI. */
+export const addressGet = (address: string) => invoke<string>('address_get', { address });
 export const comfyView = () => invoke<ComfyView>('comfy_view');
 /** Starts the ComfyUI in this folder and turns on its models; '' uses the one that runs. */
 export const comfyUse = (folder: string) => invoke<Provider>('comfy_use', { folder });

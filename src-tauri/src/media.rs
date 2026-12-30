@@ -201,11 +201,7 @@ async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, siz
 
 /// A video made on this computer, as base64.
 pub async fn film(state: &AppState, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
-    let made = if target.provider.adapter() == "paint" {
-        paint_with_room(state).await?.make(&target.model, &wish, first).await?
-    } else {
-        comfy_with_room(state, target).await?.make(&target.provider, &target.model, wish, first).await?
-    };
+    let made = comfy_with_room(state, target).await?.make(&target.provider, &target.model, wish, first).await?;
     made.into_iter().next().ok_or_else(|| UpstreamError::bad_answer("No video was made.".into()))
 }
 
@@ -217,9 +213,6 @@ async fn comfy_with_room<'a>(state: &'a AppState, target: &Target) -> Result<&'a
     // The language models of the Hub make room when they hold much of the card; they come back by themselves.
     if let (Some(local), true) = (state.local.get(), comfy.is_crowded(&target.provider).await) {
         let _ = local.unload(None).await;
-    }
-    if let Some(paint) = state.paint.get().filter(|p| !p.is_working()) {
-        paint.rest().await;
     }
     Ok(comfy)
 }
@@ -233,36 +226,6 @@ pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Valu
             prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
             seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0,
     }).collect()
-}
-
-/// With the Hub's own Stable Diffusion.
-async fn with_paint(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
-    let paint = paint_with_room(state).await?;
-    let mut made = Vec::new();
-    for wish in wishes(prompt, n, size, asked) {
-        made.extend(paint.make(&target.model, &wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
-    }
-    Ok(made)
-}
-
-async fn paint_with_room(state: &AppState) -> Result<&crate::paint::Paint, UpstreamError> {
-    let paint = state.paint.get().ok_or_else(|| {
-        UpstreamError::new(503, "Pictures and videos are made on this computer only while Omni AI Hub is open.", "local_not_running", "api_error").failover(crate::upstream::Failover::Safe)
-    })?;
-    if !paint.is_working() {
-        let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
-        let crowded = machine.cards.iter().max_by_key(|c| c.total).is_some_and(|c| c.free.is_some_and(|f| f < c.total / 2));
-        if let (Some(local), true) = (state.local.get(), crowded) {
-            let _ = local.unload(None).await;
-        }
-        let comfy = state.store.config().providers.iter().find(|p| p.preset == crate::comfy::PRESET).cloned();
-        if let (Some(comfy), Some(provider), true) = (state.comfy.get(), comfy, crowded) {
-            if !comfy.is_working() {
-                comfy.free(&provider).await;
-            }
-        }
-    }
-    Ok(paint)
 }
 
 async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
@@ -281,9 +244,6 @@ async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, 
         let provider = &target.provider;
         if provider.adapter() == "comfyui" {
             return Ok((with_comfy(state_ref, &target, prompt, n, size, body, sources).await?, Tokens::default()));
-        }
-        if provider.adapter() == "paint" {
-            return Ok((with_paint(state_ref, &target, prompt, n, size, body, sources).await?, Tokens::default()));
         }
         if provider.adapter() == "elevenlabs" {
             let message = format!("{} does not make pictures.", provider.name);

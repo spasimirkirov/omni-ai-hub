@@ -62,11 +62,6 @@ export interface Local {
 }
 /** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
 export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
-/** The Hub's own Stable Diffusion (src-tauri/src/paint.rs). `engine`: bytes that come with the first model. */
-export interface PaintView {
-  installed: string; builds: { id: string; size: number; suits: boolean }[]; engine: number; running: boolean; folder: string; models: string[];
-  sets: ComfyView['sets']; jobs: Local['jobs'];
-}
 /** Something that can be installed, with what to know before that. */
 export interface ToolOffer {
   id: string; name: string; about: string; by: string; link: string; license: string; note: string; steps: string[];
