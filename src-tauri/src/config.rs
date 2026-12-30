@@ -452,8 +452,22 @@ pub struct Settings {
     /// Every program gets the models in use in the Hub; off, each may have its own (`AppEntry::uses`).
     #[serde(default = "yes")]
     pub one_choice: bool,
+    /// Minutes after which voices, hearing and a ComfyUI the Hub started leave the memory when nobody asks for them.
+    #[serde(default = "ten")]
+    pub rest_minutes: u64,
+    /// Threads of the processor a voice or hearing engine may use there.
+    #[serde(default = "four")]
+    pub speech_threads: u64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn ten() -> u64 {
+    10
+}
+
+fn four() -> u64 {
+    4
 }
 
 fn default_port() -> u16 {
@@ -462,7 +476,7 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, make_room: true, one_choice: true, extra: Map::new() }
+        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, make_room: true, one_choice: true, rest_minutes: ten(), speech_threads: four(), extra: Map::new() }
     }
 }
 

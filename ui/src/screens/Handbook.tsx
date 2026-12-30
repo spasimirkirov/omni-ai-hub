@@ -96,18 +96,19 @@ const CHAPTERS: Chapter[] = [
       { need: 'Feeling and expression', name: 'ElevenLabs', from: ['elevenlabs'], best: true },
       { need: 'Free, over 300 voices', name: 'Edge voices', why: 'Unofficial: Microsoft can close them at any time.', from: ['edge'] },
     ],
-    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic and Kokoro get quicker. Piper is quick enough without it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
+    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic, Kokoro and Kitten get quicker, for about 1 GB of the card. MOSS and Piper do not need it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
   },
   {
     id: 'stt',
     what: 'Understands speech and writes it down.',
     when: 'For dictating, for talking hands free, and for turning a recording into text.',
     here: [
-      { need: 'Conversation, the quickest', name: 'Parakeet', get: 'parakeet/parakeet-tdt-0.6b-v3', why: '25 European languages, Bulgarian too.', size: '0.66 GB', from: ['parakeet'], best: true },
-      { need: 'Every language, more exact', name: 'Whisper', get: 'whisper/whisper-large-v3-turbo', why: 'Nearly 100 languages. Slower without a graphics card.', size: '1.1 GB', from: ['whisper'] },
+      { need: 'Every language', name: 'Whisper', get: 'whisper/whisper-large-v3-turbo', why: 'Nearly 100 languages, on any graphics card, with less than 1 GB of it.', size: '0.6 GB', from: ['whisper'], best: true },
+      { need: 'Without a graphics card', name: 'Parakeet', get: 'parakeet/parakeet-tdt-0.6b-v3', why: '25 European languages. Quick on the processor too.', size: '0.66 GB', from: ['parakeet'] },
+      { need: 'The lightest', name: 'Cohere Nano', get: 'cohere-nano/cohere-transcribe-2.0-nano', why: '14 languages, Chinese, Japanese and Korean among them. Not Russian or Turkish.', size: '0.55 GB', from: ['cohere-nano'] },
     ],
     online: [{ need: 'Quick, without a strong computer', name: 'Whisper Large Turbo', from: ['groq', 'openrouter'], best: true }],
-    tips: ['Whisper is surer when you tell it the language, on its page.', 'With the ones on this computer no recording leaves it.'],
+    tips: ['Whisper and Cohere Nano are surer when you tell them the language, on their page.', 'Automatic, on the page of each, uses the processor while the card makes a picture. Without it a model stays where you put it.', 'With the ones on this computer no recording leaves it.'],
   },
   {
     id: 'decision',

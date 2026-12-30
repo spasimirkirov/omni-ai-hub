@@ -36,12 +36,13 @@ A kind of model is offered only where the provider documents it (sources below).
 | Kitten | this computer | voice, 73 in 16 languages, eleven of them characters; no key | |
 | Parakeet | this computer | hearing, 25 European languages, Bulgarian too; no key | |
 | Whisper | this computer | hearing, nearly 100 languages; no key | |
+| Cohere Nano | this computer | hearing, 14 languages; no key | |
 | Edge voices | `https://speech.platform.bing.com` | voice, over 300 in many languages; no key; mp3 only. **Unofficial:** see below | |
 | TikTok voices | `https://ottsy.weilbyte.dev` | voice (its own API, translated); no key; mp3 only, no speed. **Unofficial:** see below | |
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
 
-**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet and Whisper** run on this computer: [how](voice.md#on-this-computer).
+**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
 
 **Edge voices** are the ones Microsoft Edge reads pages with. Microsoft made them for its browser and can close them at any time;
 the text goes to Microsoft. They are spoken by [edge-tts](https://github.com/rany2/edge-tts) (LGPL-3.0), which is not a part of the

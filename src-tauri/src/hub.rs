@@ -136,6 +136,8 @@ struct Everything {
     look_for_updates: bool,
     make_room: bool,
     one_choice: bool,
+    rest_minutes: u64,
+    speech_threads: u64,
     /// A newer version of the app, when there is one.
     update: Option<update::View>,
     /// When the prices were last checked; none while the built-in ones are used.
@@ -407,6 +409,8 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         look_for_updates: config.settings.look_for_updates,
         make_room: config.settings.make_room,
         one_choice: config.settings.one_choice,
+        rest_minutes: config.settings.rest_minutes,
+        speech_threads: config.settings.speech_threads,
         update: hub.updates.view(),
         prices_checked: crate::catalog::checked(),
     }
@@ -679,9 +683,6 @@ fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
     Ok(sizes.into_iter().min())
 }
 
-/// Minutes after which a ComfyUI the Hub started ends when nobody asks for pictures.
-const COMFY_RESTS: u64 = 15;
-
 impl Hub {
     /// Another connection may have this name already.
     fn free_id(&self, id: &str) -> String {
@@ -702,9 +703,7 @@ async fn speech_view(hub: State<'_, Hub>, engine: String) -> Answer<crate::speec
     if !crate::speech::ENGINES.contains(&engine.as_str()) {
         return Err("There is no such engine".into());
     }
-    static NVIDIA: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    let nvidia = NVIDIA.get_or_init(|| async { tokio::task::spawn_blocking(|| crate::machine::look().cards.iter().any(|c| c.nvidia)).await.unwrap_or_default() }).await;
-    Ok(hub.speech()?.view(&engine, *nvidia))
+    Ok(hub.speech()?.view(&engine).await)
 }
 
 /// Ends when it has spoken or heard there.
@@ -1683,6 +1682,8 @@ fn save_settings(
     look_for_updates: Option<bool>,
     make_room: Option<bool>,
     one_choice: Option<bool>,
+    rest_minutes: Option<u64>,
+    speech_threads: Option<u64>,
 ) -> Answer<()> {
     hub.store.update(|config| {
         config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
@@ -1690,6 +1691,8 @@ fn save_settings(
         config.settings.look_for_updates = look_for_updates.unwrap_or(config.settings.look_for_updates);
         config.settings.make_room = make_room.unwrap_or(config.settings.make_room);
         config.settings.one_choice = one_choice.unwrap_or(config.settings.one_choice);
+        config.settings.rest_minutes = rest_minutes.unwrap_or(config.settings.rest_minutes).clamp(1, 240);
+        config.settings.speech_threads = speech_threads.unwrap_or(config.settings.speech_threads).clamp(1, 64);
         Ok(())
     })
 }
@@ -1999,11 +2002,12 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(60)).await;
+                    let idle = speaking.store.config().settings.rest_minutes.max(1);
                     if let Some(speech) = speaking.speech.get() {
-                        speech.rest_when_idle(COMFY_RESTS);
+                        speech.rest_when_idle(idle);
                     }
                     comfy.notice_new().await;
-                    comfy.rest_when_idle(COMFY_RESTS).await;
+                    comfy.rest_when_idle(idle).await;
                 }
             });
             // Pal Engine replaces its own copy itself.

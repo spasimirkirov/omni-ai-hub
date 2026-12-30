@@ -333,8 +333,9 @@ GET  /v1/hub/loaded
 - A model may run on another computer of the user: its provider has a name of its own, such as `ollama-2/gemma4:e4b`, and is used in the same way. `load` and
   `unload` reach it there; `loaded` shows only this computer.
 - The memory is shared by all programs: the Hub makes room by itself when another model is needed.
-- **While ComfyUI makes a picture or a video on this computer** the models of Ollama and LM Studio leave the card, except one that is answering, and
-  are loaded again as soon as it is ready. You do nothing for it. A question meanwhile is answered, but slowly: better wait with it.
+- **While ComfyUI makes a picture or a video on this computer** the models of Ollama and LM Studio, the voices and the hearing leave the card, except one
+  that is answering, and are loaded again as soon as it is ready. You do nothing for it. A question meanwhile is answered, but slowly: better wait with it. Voices and
+  hearing that the user has set to Automatic answer from the processor meanwhile.
 
 ### What you have asked for and is not ready yet
 

@@ -1,8 +1,10 @@
-# Started by Omni AI Hub (speech.rs) as a program of its own: python speech_here.py ENGINE DEVICE FOLDER.
+# Started by Omni AI Hub (speech.rs) as a program of its own: python speech_here.py ENGINE DEVICE FOLDER THREADS.
 # One JSON object a line, in and out: {"check": true}, {"text", "voice", "speed", "format", "language"} or {"recording", "language"};
 # the answer has "text" or "error". Sound comes as {"part": base64} after {"part"}, each followed by {"go": bool} from
 # the Hub, and {"done": true} at the end.
 import base64
+import ctypes
+import glob
 import io
 import json
 import os
@@ -18,27 +20,52 @@ os.dup2(2, 1)
 import av
 import av.filter
 import numpy as np
-import onnxruntime
 import soundfile
 
 engine, device, folder = sys.argv[1:4]
-WANTED = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "gpu": "WebGpuExecutionProvider"}[device]
-# Sound has one dimension. Without this cuDNN is some thirty times slower with Supertonic than it can be.
-SETTINGS = {"cudnn_conv1d_pad_to_nc1d": "1"} if device == "cuda" else {}
-PROVIDERS = [WANTED] if device == "cpu" else [(WANTED, SETTINGS), "CPUExecutionProvider"]
-if device == "cuda":
-    onnxruntime.preload_dlls()
-options = onnxruntime.SessionOptions()
-options.log_severity_level = 3
-if device == "cuda" and engine in ("kokoro", "whisper"):
-    # It takes memory of the card by doubling and keeps all of it: gigabytes for a small model. So it takes what it
-    # needs, and gives back what is left over after each run. The others make many small runs, which this would slow.
-    SETTINGS["arena_extend_strategy"] = "kSameAsRequested"
-    lean = onnxruntime.RunOptions()
-    lean.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
-    run, run_bound = onnxruntime.InferenceSession.run, onnxruntime.InferenceSession.run_with_iobinding
-    onnxruntime.InferenceSession.run = lambda self, names, given, how=None: run(self, names, given, how or lean)
-    onnxruntime.InferenceSession.run_with_iobinding = lambda self, bound, how=None: run_bound(self, bound, how or lean)
+# More threads than some four are not faster here, and only make the computer loud.
+THREADS = max(1, min(int(sys.argv[4]), os.cpu_count() or 1))
+if device == "cpu":
+    # Games and everything else go first. What this starts gets the same.
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), 0x4000)
+    else:
+        os.nice(5)
+# Whisper runs in whisper.cpp where there is a build of it (speech.rs), Cohere in transcribe.cpp, everything else on ONNX Runtime.
+CPP = next(iter(glob.glob(f"{glob.escape(folder)}/whisper-cpp-{'cpu' if device == 'cpu' else 'vulkan'}*/**/whisper-server.exe", recursive=True)), "") if engine == "whisper" else ""
+
+if not CPP and engine != "cohere-nano":
+    import onnxruntime
+
+    WANTED = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "gpu": "WebGpuExecutionProvider"}[device]
+    # Sound has one dimension. Without this cuDNN is some thirty times slower with Supertonic than it can be.
+    SETTINGS = {"cudnn_conv1d_pad_to_nc1d": "1"} if device == "cuda" else {}
+    PROVIDERS = [WANTED] if device == "cpu" else [(WANTED, SETTINGS), "CPUExecutionProvider"]
+    options = onnxruntime.SessionOptions()
+    options.log_severity_level = 3
+    if device == "cpu":
+        # Threads that spin while they wait would keep the processor busy for nothing.
+        options.intra_op_num_threads = THREADS
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    if device == "cuda":
+        onnxruntime.preload_dlls()
+        # It takes memory of the card by doubling and keeps all of it: gigabytes for a small model. So it takes what it
+        # needs, and gives back what is left over after each run. MOSS grows with every sound, which costs more that way.
+        if engine != "moss":
+            SETTINGS["arena_extend_strategy"] = "kSameAsRequested"
+        LEAN = onnxruntime.RunOptions()
+        LEAN.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+
+
+def lean(made):
+    """This session gives back what it does not need. The libraries have no place for these options of a run."""
+    if device == "cuda" and engine != "moss":
+        run, bound = made.run, made.run_with_iobinding
+        made.run = lambda names, given, how=None: run(names, given, how or LEAN)
+        made.run_with_iobinding = lambda binding, how=None: bound(binding, how or LEAN)
+    return made
 
 
 def session(path):
@@ -46,7 +73,7 @@ def session(path):
     # Without this it would quietly run on the processor.
     if made.get_providers()[0] != WANTED:
         raise RuntimeError("the graphics card could not be used. Choose another way to run it.")
-    return made
+    return lean(made)
 
 
 def sound(raw, rate):
@@ -154,8 +181,7 @@ elif engine == "piper":
             while len(loaded) > 2:
                 loaded.pop(next(iter(loaded)))
             made = PiperVoice.load(f"{folder}/{voice}.onnx")
-            if device != "cpu":
-                made.session = session(f"{folder}/{voice}.onnx")
+            made.session = session(f"{folder}/{voice}.onnx")
             loaded[voice] = made
         voice = loaded[voice]
         for part in voice.synthesize(text, SynthesisConfig(length_scale=(voice.config.length_scale or 1.0) / speed)):
@@ -367,14 +393,69 @@ elif engine == "moss":
         return parts if abs(speed - 1) < 0.02 else slower(parts, speed)
 
 else:
-    import onnx_asr
-
-    size = "int8" if device == "cpu" else "q4f16" if (engine, device) == ("whisper", "cuda") else "fp16"
-    if device != "cpu":
-        session(f"{folder}/nemo128.onnx" if engine == "parakeet" else f"{folder}/onnx/decoder_model_merged_{size}.onnx")
-    name = {"parakeet": "nemo-parakeet-tdt-0.6b-v3", "whisper": "onnx-community/whisper-large-v3-turbo"}[engine]
-    model = onnx_asr.load_model(name, folder, quantization=size, providers=PROVIDERS, sess_options=options)
     RATE = 16000
+    if CPP:
+        import http.client
+        import secrets
+        import socket
+        import subprocess
+        import time
+
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        # Any program here could ask it; only who knows this path gets an answer.
+        secret = "/" + secrets.token_hex(16)
+        how = [CPP, "-m", f"{folder}/ggml-large-v3-turbo-q5_0.bin", "--host", "127.0.0.1", "--port", str(port), "--request-path", secret,
+               "-t", str(THREADS if device == "cpu" else 2), "-l", "auto", "-nt", "-nc", "-sns", "-nlp"]
+        # It ends with this program: the Hub keeps both in one job.
+        server = subprocess.Popen(how, cwd=os.path.dirname(CPP), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+        def whisper(audio, language):
+            wav, edge = written(audio, RATE, "wav"), secrets.token_hex(16)
+            fields = {"language": language.split("-")[0] or "auto", "temperature": "0", "response_format": "json"}
+            body = "".join(f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items())
+            body += f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n'
+            for _ in range(1200):
+                if server.poll() is not None:
+                    raise RuntimeError("whisper.cpp did not start here" + ("" if device == "cpu" else ". Choose the processor"))
+                link = http.client.HTTPConnection("127.0.0.1", port, timeout=110)
+                try:
+                    link.connect()
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            link.request("POST", f"{secret}/inference", body.encode() + wav + f"\r\n--{edge}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={edge}"})
+            said = link.getresponse()
+            text = said.read().decode(errors="replace")
+            link.close()
+            if said.status != 200:
+                raise RuntimeError(f"whisper.cpp answered {said.status}")
+            return " ".join(json.loads(text)["text"].split())
+    elif engine == "cohere-nano":
+        import transcribe_cpp
+
+        KNOWN = "ar de el en es fr it ja ko nl pl pt vi zh".split()
+        # A card of its own before the one inside the processor.
+        found = {d.device_type: d for d in reversed(transcribe_cpp.backends())}
+        place = found.get("cpu") if device == "cpu" else found.get("gpu") or found.get("igpu")
+        if not place:
+            raise RuntimeError("the graphics card could not be used. Choose the processor.")
+        nano = transcribe_cpp.Model(f"{folder}/cohere-transcribe-2.0-nano-Q8_0.gguf", device=place)
+        talk = nano.session(n_threads=THREADS if device == "cpu" else 2)
+    else:
+        import onnx_asr
+
+        size = "int8" if device == "cpu" else "fp16"
+        name = {"parakeet": "nemo-parakeet-tdt-0.6b-v3", "whisper": "onnx-community/whisper-large-v3-turbo"}[engine]
+        model = onnx_asr.load_model(name, folder, quantization=size, providers=PROVIDERS, sess_options=options)
+        for part in ("_encoder", "_decoder", "_decoder_joint"):
+            if made := getattr(model.asr, part, None):
+                if made.get_providers()[0] != WANTED:
+                    raise RuntimeError("the graphics card could not be used. Choose another way to run it.")
+                # The small one runs for every word, and giving back each time would cost more than it holds.
+                if part == "_encoder":
+                    lean(made)
     # Without a second of silence around it Parakeet often mistakes the first word, or the language.
     SILENCE = np.zeros(RATE if engine == "parakeet" else 0, np.float32)
 
@@ -388,10 +469,20 @@ else:
             audio = audio[cut:]
         yield np.pad(audio, (0, max(0, RATE // 2 - len(audio))))
 
-    def hear(audio, language=""):
+    def understood(audio, language):
+        if CPP:
+            return whisper(audio, language)
+        if engine == "cohere-nano":
+            code = language.split("-")[0]
+            if code and code not in KNOWN:
+                raise ValueError(f"it does not understand this language ({code}). Whisper does")
+            return talk.run(np.ascontiguousarray(audio, np.float32), language=code or None, timestamps="none").text.strip()
         how = {"language": language.split("-")[0]} if language and engine == "whisper" else {}
+        return model.recognize(audio, sample_rate=RATE, **how).strip()
+
+    def hear(audio, language=""):
         parts = (np.concatenate([SILENCE, p, SILENCE]) for p in pieces(audio))
-        text = " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+        text = " ".join(filter(None, (understood(p, language) for p in parts)))
         # Quiet noise is heard as ".".
         return text if any(c.isalnum() for c in text) else ""
 
@@ -402,7 +493,7 @@ def say(what):
 
 def answer(ask):
     if ask.get("check"):
-        if engine in ("parakeet", "whisper"):
+        if engine in ("parakeet", "whisper", "cohere-nano"):
             hear(np.zeros(16000, np.float32))
         return {"ok": True}
     if "learn" in ask:

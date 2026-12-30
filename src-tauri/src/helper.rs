@@ -59,7 +59,7 @@ impl Helper {
 
     fn first(&self, args: &[&str]) -> Option<First> {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let kind = if matches!(self.name, "parakeet" | "whisper") { "hearing" } else { "voice" };
+        let kind = if matches!(self.name, "parakeet" | "whisper" | "cohere-nano") { "hearing" } else { "voice" };
         self.tools.first(self.name, self.title, kind, &args)
     }
 
@@ -146,11 +146,12 @@ impl Helper {
         }
     }
 
-    /// Gives its memory back when nobody has asked for a while.
-    pub fn rest_when_idle(&self, minutes: u64) {
-        if self.asked.lock().unwrap().elapsed() > Duration::from_secs(minutes * 60) {
-            self.end();
+    /// Gives its memory back when nobody has asked for so long and it answers nobody now. True: it has left.
+    pub fn rest_after(&self, idle: Duration) -> bool {
+        if self.asked.lock().unwrap().elapsed() < idle {
+            return false;
         }
+        self.talk.try_lock().is_ok_and(|mut talk| talk.take().is_some())
     }
 
     pub fn history(&self) -> &crate::downloads::History {

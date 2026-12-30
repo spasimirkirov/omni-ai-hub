@@ -1,5 +1,6 @@
 //! Room on the graphics card: one model for each thing. When a program or the user goes on with
-//! another chat model, the one before it leaves; those for decisions, pictures and voices stay.
+//! another chat model, the one before it leaves; those for decisions, pictures and voices stay. When something big needs the
+//! card (a picture, a video, a model that does not fit), what nobody uses now leaves, voices and hearing too (speech.rs).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,8 @@ use crate::upstream::UpstreamError;
 const SURE: Duration = Duration::from_secs(4 * 60);
 /// Until the card says that what was unloaded is gone.
 const SETTLE: Duration = Duration::from_millis(1200);
+/// Who has spoken or listened so lately is still in a conversation.
+const TALKING: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Model {
@@ -54,6 +57,8 @@ pub struct Room {
 struct Lending {
     making: u32,
     moved: Vec<Moved>,
+    /// The voices and the hearing that left.
+    voices: Vec<&'static str>,
     used: BTreeMap<String, Vec<Model>>,
 }
 
@@ -309,13 +314,25 @@ async fn clear(state: &Shared, me: &Model, role: &str, loaded: &[Loaded], size: 
             }
         }
     }
-    let Some(comfy) = state.comfy.get().filter(|c| !c.is_working()) else { return };
-    if let Some(provider) = crate::comfy::mine(&config) {
+    if let (Some(comfy), Some(provider)) = (state.comfy.get().filter(|c| !c.is_working()), crate::comfy::mine(&config)) {
         let step = state.doings.begin("", "Unloading the models of ComfyUI".into());
         comfy.free(provider).await;
         tokio::time::sleep(SETTLE).await;
         step.end(true);
     }
+    // They are small and start in some seconds, so they are the last to go.
+    if !enough(size).await && !voices_leave(state, TALKING).is_empty() {
+        tokio::time::sleep(SETTLE).await;
+    }
+}
+
+/// Voices and hearing nobody has asked for so long leave the card.
+fn voices_leave(state: &Shared, idle: Duration) -> Vec<&'static str> {
+    let left = state.speech.get().map(|s| s.leave_card(idle)).unwrap_or_default();
+    for engine in &left {
+        state.doings.begin("", format!("Unloading {}", crate::presets::preset_for(engine).map_or(*engine, |p| p.name))).end(true);
+    }
+    left
 }
 
 /// One that left for a moment, how much it read, and what it was used for.
@@ -413,15 +430,18 @@ pub struct Lent(Shared);
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        let (moved, used) = {
+        let (moved, voices, used) = {
             let mut lent = self.0.room.lent.lock().unwrap();
             lent.making -= 1;
             if lent.making > 0 {
                 return;
             }
-            (std::mem::take(&mut lent.moved), std::mem::take(&mut lent.used))
+            if let Some(speech) = self.0.speech.get() {
+                speech.making(false);
+            }
+            (std::mem::take(&mut lent.moved), std::mem::take(&mut lent.voices), std::mem::take(&mut lent.used))
         };
-        if moved.is_empty() {
+        if moved.is_empty() && voices.is_empty() {
             return;
         }
         // Taken here, so that the next question already finds it taken.
@@ -433,19 +453,28 @@ impl Drop for Lent {
             };
             let taken = others_came(&state.room.used.lock().unwrap(), &used);
             let again = state.room.lent.lock().unwrap().making > 0;
-            if !taken && !again {
-                bring_back(&state, moved).await;
-            } else if again {
+            if again {
                 // Another picture has begun already: they come back after it.
                 let mut lent = state.room.lent.lock().unwrap();
                 lent.moved.extend(moved);
+                lent.voices.extend(voices);
+                return;
+            }
+            if !taken {
+                bring_back(&state, moved).await;
+            }
+            // Only where there is still room for them; else they come when somebody asks.
+            if let Some(speech) = state.speech.get() {
+                for engine in voices {
+                    speech.wake(engine).await;
+                }
             }
         });
     }
 }
 
 /// `provider` (ComfyUI) is about to make something: what Ollama and LM Studio have on the card leaves, except one that is
-/// answering. Voices stay: somebody may talk meanwhile. None: it draws on another computer, or the user does not want it.
+/// answering, and so do the voices and the hearing that are silent now. None: it draws on another computer, or the user does not want it.
 pub async fn lend(state: &Shared, provider: &Provider) -> Option<Lent> {
     let config = state.store.config();
     if state.pal() || !config.settings.make_room || !provider.is_here() {
@@ -461,9 +490,14 @@ pub async fn lend(state: &Shared, provider: &Provider) -> Option<Lent> {
         if lent.making == 1 {
             lent.used = used.clone();
         }
+        if let Some(speech) = state.speech.get() {
+            speech.making(true);
+        }
     }
     let mine = Lent(state.clone());
-    let mut left = false;
+    let voices = voices_leave(state, Duration::ZERO);
+    let mut left = !voices.is_empty();
+    state.room.lent.lock().unwrap().voices.extend(voices);
     for (old, provider) in on_the_card(state, &config).await.into_iter().filter(|(l, _)| l.held > 0) {
         let moved = to_move(old, &provider, &used);
         let model = moved.0.clone();
@@ -572,11 +606,11 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
             step.end(comfy.make(&provider, &model, wish, &[]).await.is_ok());
         }
         // Piper is there in a second, and another voice of it may not be downloaded yet.
-        engine @ ("kokoro" | "supertonic" | "moss" | "kitten" | "whisper" | "parakeet") => {
+        engine @ ("kokoro" | "supertonic" | "moss" | "kitten" | "whisper" | "parakeet" | "cohere-nano") => {
             let Some(speech) = state.speech.get() else { return };
             if config.settings.make_room {
-                let other: &[&str] = if matches!(engine, "kokoro" | "supertonic" | "moss" | "kitten") { &["kokoro", "piper", "supertonic", "moss", "kitten"] } else { &["whisper", "parakeet"] };
-                for old in speech.up().into_iter().filter(|(id, ..)| *id != engine && other.contains(id)) {
+                let hearing = crate::speech::HEARING;
+                for old in speech.up().into_iter().filter(|(id, ..)| *id != engine && hearing.contains(id) == hearing.contains(&engine)) {
                     let step = state.doings.begin("", format!("Unloading {}", old.1));
                     speech.unload(old.0).await;
                     step.end(true);
@@ -589,10 +623,14 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
     }
 }
 
+/// What is free on the card. None: it does not tell.
+pub async fn free() -> Option<u64> {
+    tokio::task::spawn_blocking(|| crate::machine::look().cards.into_iter().find_map(|c| c.free)).await.ok().flatten()
+}
+
 /// True also when the card does not tell: then nothing is thrown out on a guess.
 async fn enough(size: u64) -> bool {
-    let free = tokio::task::spawn_blocking(|| crate::machine::look().cards.into_iter().find_map(|c| c.free)).await.ok().flatten();
-    free.is_none_or(|free| free >= need(size))
+    free().await.is_none_or(|free| free >= need(size))
 }
 
 #[cfg(test)]

@@ -406,7 +406,19 @@ pub const PRESETS: &[Preset] = &[
         services: &["stt"],
         adapter: "speech",
         key_optional: true,
-        description: "Understands speech on this computer in nearly 100 languages, best when you say which one. Large v3 Turbo; a graphics card helps much. Free, nothing you say leaves it. About 1.1 GB.",
+        description: "Understands speech on this computer in nearly 100 languages, best when you say which one. Large v3 Turbo, on any graphics card; it holds less than 1 GB of it. Free, nothing you say leaves it. About 0.6 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "cohere-nano",
+        name: "Cohere Nano",
+        base_url: "http://127.0.0.1/cohere-nano",
+        category: "own",
+        services: &["stt"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Understands speech on this computer in 14 languages, Chinese, Japanese and Korean among them, but not Russian or Turkish. Light, on any graphics card. Free, nothing you say leaves it. About 0.55 GB.",
         stream_usage: false,
         ..BASE
     },

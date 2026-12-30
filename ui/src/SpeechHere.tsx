@@ -6,7 +6,7 @@ import type { Provider, SpeechView } from './types.ts';
 import { Button, Card, cx, Field, Loading, Note, Select } from './ui.tsx';
 
 const names = new Intl.DisplayNames(['en'], { type: 'language' });
-/** The ones Whisper knows best. A program may ask for any other. */
+/** The ones Whisper knows best. A program may ask for any other; Cohere Nano says so when it does not know one. */
 const LANGUAGES = 'ar bg cs da de el en es et fi fr he hi hr hu id it ja ko lt lv mk ms nl no pl pt ro ru sk sl sr sv th tr uk vi zh'.split(' ')
   .map((code) => [code, names.of(code) ?? code] as const).sort((a, b) => a[1].localeCompare(b[1]));
 const mine = () => { const code = navigator.language.split('-')[0]!; return LANGUAGES.some(([known]) => known === code) ? code : ''; };

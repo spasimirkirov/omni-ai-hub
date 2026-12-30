@@ -7,9 +7,11 @@ import { Sections } from '../Sections.tsx';
 import type { Loaded, Status } from '../types.ts';
 import { useHub } from '../state.tsx';
 import { appName } from './Home.tsx';
-import { Button, Card, Note, Screen, Toggle } from '../ui.tsx';
+import { Button, Card, Note, Screen, Select, Toggle } from '../ui.tsx';
 
 const keyOf = (m: Loaded) => `${m.engine}/${m.id}`;
+
+const choices = (usual: number[], now: number) => (usual.includes(now) ? usual : [...usual, now].sort((a, b) => a - b));
 
 /** What was seen last: shown at once, until the new look is ready. */
 let last: Status | null = null;
@@ -40,6 +42,7 @@ export default function StatusScreen() {
     setError(problems.join('\n'));
     setBusy('');
   };
+  const change = (what: Parameters<typeof api.saveSettings>[0]) => void api.saveSettings(what).then(reload, (e) => setError(api.errorText(e)));
   if (!now) return <Screen title="Status" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
   const here = new Set(now.loaded.map(keyOf));
   const lines = [...seen.current.values()].map((m) => now.loaded.find((l) => keyOf(l) === keyOf(m)) ?? m);
@@ -73,8 +76,20 @@ export default function StatusScreen() {
           })}
         </ul>
         <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
-          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. While ComfyUI makes a picture or a video, all of Ollama and LM Studio leave the card, and come back right after it.</span></p>
+          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. While ComfyUI makes a picture or a video, all others leave the card, voices and hearing too, and come back right after it.</span></p>
           <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
+        </div>
+        <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
+          <p className="min-w-0 flex-1">Leave the memory when idle<span className="block text-[13px] text-muted">Voices, hearing and a ComfyUI started by the Hub. They load again at the next question. Ollama and LM Studio decide for themselves.</span></p>
+          <div className="w-40"><Select aria-label="Leave the memory when idle" value={all.rest_minutes} onChange={(e) => change({ restMinutes: Number(e.target.value) })}>
+            {choices([2, 5, 10, 15, 30, 60], all.rest_minutes).map((n) => <option key={n} value={n}>after {n} minutes</option>)}
+          </Select></div>
+        </div>
+        <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
+          <p className="min-w-0 flex-1">Voices and hearing on the processor<span className="block text-[13px] text-muted">Only for those you let run there. Fewer threads are quieter and slower. Counts from the next time one starts.</span></p>
+          <div className="w-40"><Select aria-label="Threads for voices and hearing on the processor" value={all.speech_threads} onChange={(e) => change({ speechThreads: Number(e.target.value) })}>
+            {choices([1, 2, 4, 6, 8], all.speech_threads).map((n) => <option key={n} value={n}>{n === 1 ? '1 thread' : `${n} threads`}</option>)}
+          </Select></div>
         </div>
         {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}
       </Card>

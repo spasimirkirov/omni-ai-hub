@@ -1,10 +1,12 @@
-//! Voices and hearing on this computer: Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet and Whisper hear. All run on
-//! ONNX Runtime in a small program of their own (helper.rs); nothing of them is inside the Hub.
+//! Voices and hearing on this computer: Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet, Whisper and Cohere Nano
+//! hear. Each runs in a small program of its own (helper.rs); nothing of them is inside the Hub. A new one also says in `takes`
+//! how much of the graphics card it holds: by that room.rs and "auto" decide.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,10 @@ use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
 /// The ids of their presets.
-pub const ENGINES: [&str; 7] = ["kokoro", "piper", "supertonic", "moss", "kitten", "parakeet", "whisper"];
+pub const ENGINES: [&str; 8] = ["kokoro", "piper", "supertonic", "moss", "kitten", "parakeet", "whisper", "cohere-nano"];
+pub const HEARING: [&str; 3] = ["parakeet", "whisper", "cohere-nano"];
+/// The graphics card, and the processor while the card is needed for something else. Only when the user chose it.
+const AUTO: &str = "auto";
 /// What they need is taken as it was on this day.
 const AS_OF: &str = "2026-12-29T00:00:00Z";
 const SCRIPT: &str = include_str!("speech_here.py");
@@ -27,6 +32,12 @@ const KOKORO_FILES: &str = "https://github.com/thewh1teagle/kokoro-onnx/releases
 const PIPER_FILES: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593";
 const PARAKEET_FILES: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e";
 const WHISPER_FILES: &str = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0";
+/// The same model and program as in Pal Engine; whisper.cpp itself publishes no build with Vulkan.
+const WHISPER_CPP_MODEL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+const WHISPER_CPP_CARD: &str = "https://github.com/spasimirkirov/whisper-vulkan/releases/download/v1.8.2/whisper-vulkan-bin-x64.zip";
+const WHISPER_CPP_PROCESSOR: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip";
+const COHERE_FILES: &str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11";
+const COHERE_LANGUAGES: &str = "ar de el en es fr it ja ko nl pl pt vi zh";
 const SUPERTONIC_FILES: &str = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323";
 const MOSS_FILES: &str = "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef";
 const MOSS_SOUND_FILES: &str = "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae";
@@ -78,17 +89,54 @@ pub struct Device {
     note: &'static str,
 }
 
-/// Where they can run on this computer.
-pub fn devices(nvidia: bool) -> Vec<Device> {
-    let mut list = vec![Device { id: "cpu", name: "Processor", note: "Works everywhere and leaves the graphics card to other models. Fast enough for all but Whisper, which needs some seconds." }];
-    if cfg!(all(target_arch = "x86_64", any(windows, target_os = "linux"))) {
-        if nvidia {
-            list.push(Device { id: "cuda", name: "NVIDIA (CUDA)", note: "The fastest for Kokoro, Supertonic and for hearing. Downloads about 0.8 GB more, and takes memory of the graphics card." });
-        }
-        let note = if cfg!(windows) { "AMD, Intel or NVIDIA, through Direct3D 12." } else { "AMD, Intel or NVIDIA, through Vulkan." };
-        list.push(Device { id: "gpu", name: "Any graphics card", note });
+/// Whisper runs in whisper.cpp, which needs much less memory than ONNX Runtime does for it.
+fn whisper_cpp(engine: &str) -> bool {
+    engine == "whisper" && cfg!(all(windows, target_arch = "x86_64"))
+}
+
+/// It uses any card through Vulkan and has nothing of its own for CUDA.
+fn through_vulkan(engine: &str) -> bool {
+    whisper_cpp(engine) || engine == "cohere-nano"
+}
+
+const CARDS: bool = cfg!(all(target_arch = "x86_64", any(windows, target_os = "linux")));
+
+/// Where one can run on this computer, the best first.
+pub fn devices(engine: &str, nvidia: bool) -> Vec<Device> {
+    let slow = engine == "whisper";
+    let processor = Device { id: "cpu", name: "Processor", note: if slow { "Leaves the graphics card alone. Needs some seconds for every sentence." } else { "Leaves the graphics card alone. Quick enough for a conversation." } };
+    if !CARDS {
+        return vec![processor];
     }
+    let auto = Device { id: AUTO, name: "Automatic", note: "The graphics card, and the processor while a picture or a video is made or the card is full." };
+    let vulkan = through_vulkan(engine);
+    let any = if vulkan || !cfg!(windows) { "AMD, Intel or NVIDIA, through Vulkan." } else { "AMD, Intel or NVIDIA, through Direct3D 12." };
+    let any = Device { id: "gpu", name: if vulkan { "Graphics card" } else { "Any graphics card" }, note: any };
+    if vulkan {
+        return vec![any, auto, processor];
+    }
+    let mut list = vec![processor, auto];
+    if nvidia {
+        let note = if engine == "moss" { "Not quicker than the processor for this one, and it holds 2.9 GB of the card." } else { "The quickest. Downloads about 0.8 GB more, and takes memory of the graphics card." };
+        list.push(Device { id: "cuda", name: "NVIDIA (CUDA)", note });
+    }
+    list.push(any);
     list
+}
+
+/// What it holds on the graphics card while it works, about; measured on an RTX 5080 (Cohere Nano: by its makers, Piper: a guess).
+pub fn takes(engine: &str) -> u64 {
+    crate::machine::MB * match engine {
+        "kokoro" => 1200,
+        "piper" => 500,
+        "supertonic" => 1200,
+        "moss" => 2900,
+        "kitten" => 750,
+        "parakeet" => 2700,
+        "whisper" if !whisper_cpp(engine) => 4300,
+        "whisper" => 850,
+        _ => 700,
+    }
 }
 
 /// What the program needs, for uv.
@@ -105,10 +153,17 @@ fn header(engine: &str, device: &str) -> String {
         "piper" => "piper-tts==1.9.3",
         "supertonic" => "supertonic==1.3.1",
         "moss" => "sentencepiece==0.2.3",
+        "cohere-nano" => "transcribe-cpp==0.6.0",
         _ => "onnx-asr==0.13.0",
     };
+    // These two bring a program of their own.
+    let needs = match engine {
+        _ if whisper_cpp(engine) => String::new(),
+        "cohere-nano" => format!("\"{library}\", "),
+        _ => format!("\"{library}\", \"{runtime}\", "),
+    };
     // The libraries ask for the plain runtime, which would lie over the chosen one, and for some that are not used here.
-    let mut without: Vec<&str> = if device == "cpu" { vec![] } else { vec!["onnxruntime"] };
+    let mut without: Vec<&str> = if device == "cpu" || through_vulkan(engine) { vec![] } else { vec!["onnxruntime"] };
     if matches!(engine, "kokoro" | "kitten") {
         without.extend(["pyopenjtalk", "unidic"]);
     }
@@ -117,7 +172,7 @@ fn header(engine: &str, device: &str) -> String {
     }
     let without = without.iter().map(|name| format!("\"{name}; sys_platform == 'never'\"")).collect::<Vec<_>>().join(", ");
     let instead = if without.is_empty() { String::new() } else { format!("# override-dependencies = [{without}]\n") };
-    format!("# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"{library}\", \"{runtime}\", \"soundfile==0.14.0\", \"av==19.1.0\"]\n# [tool.uv]\n# exclude-newer = \"{AS_OF}\"\n{instead}# ///\n")
+    format!("# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [{needs}\"soundfile==0.14.0\", \"av==19.1.0\"]\n# [tool.uv]\n# exclude-newer = \"{AS_OF}\"\n{instead}# ///\n")
 }
 
 /// (name on the disk, where it comes from)
@@ -192,6 +247,16 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
             ]));
             list
         }
+        // An archive is unpacked into a folder of its name.
+        "whisper" if whisper_cpp(engine) => vec![
+            ("ggml-large-v3-turbo-q5_0.bin".into(), package(format!("{WHISPER_CPP_MODEL}/ggml-large-v3-turbo-q5_0.bin"), 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2")),
+            if device == "cpu" {
+                ("whisper-cpp-cpu-1.8.2.zip".into(), package(WHISPER_CPP_PROCESSOR.into(), 3_832_432, "b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732"))
+            } else {
+                ("whisper-cpp-vulkan-1.8.2.zip".into(), package(WHISPER_CPP_CARD.into(), 15_451_577, "3e8e63284cd8b2b5d29490c80053925a42d8c89064ef0c9c9873733820bb7f89"))
+            },
+        ],
+        "cohere-nano" => from(COHERE_FILES, &[("cohere-transcribe-2.0-nano-Q8_0.gguf", 527_797_280, "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89")]),
         "whisper" => {
             let mut list = from(WHISPER_FILES, &[
                 ("config.json", 1332, "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1"),
@@ -202,12 +267,6 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
                 &[
                     ("onnx/decoder_model_merged_int8.onnx", 439_936_716, "61481bd3be3a445d5a4b9070e8f8b2c6cc4fbbbbdc9f0e7ed048a132b8b84e0d"),
                     ("onnx/encoder_model_int8.onnx", 644_822_094, "e44c0d5cfcc6ad283011602a738fa28dfa1ad7f7540c9503205479072a9cc1ef"),
-                ]
-            } else if device == "cuda" {
-                // Hears the same as fp16, in half of the memory of the card.
-                &[
-                    ("onnx/decoder_model_merged_q4f16.onnx", 193_505_017, "45981cdd958a4c8e1447839850d2e6e27e30974ccbe31b4a1e5ebe9ad8965a5f"),
-                    ("onnx/encoder_model_q4f16.onnx", 369_974_078, "aafd3383f1aa372db0825a885730ebbbae7e34871ec0460428663c69641a63d0"),
                 ]
             } else {
                 &[
@@ -247,6 +306,7 @@ pub fn models(engine: &str) -> Vec<OfferedModel> {
         "moss" => ("moss-tts-nano", "tts"),
         "kitten" => ("kitten-tts-2-mini", "tts"),
         "whisper" => ("whisper-large-v3-turbo", "stt"),
+        "cohere-nano" => ("cohere-transcribe-2.0-nano", "stt"),
         _ => ("parakeet-tdt-0.6b-v3", "stt"),
     };
     vec![OfferedModel { id: id.into(), services: vec![service.into()], recommended: true, ..Default::default() }]
@@ -328,6 +388,7 @@ pub fn languages(engine: &str) -> Option<Vec<String>> {
     match engine {
         "whisper" => None,
         "parakeet" => Some(PARAKEET_LANGUAGES.split(' ').map(String::from).collect()),
+        "cohere-nano" => Some(COHERE_LANGUAGES.split(' ').map(String::from).collect()),
         _ => Some(crate::media::spoken_in(&voices(engine))),
     }
 }
@@ -363,6 +424,8 @@ struct One {
     progress: Mutex<Progress>,
     /// One download of its files at a time.
     getting: tokio::sync::Mutex<()>,
+    /// Where it was started last: "cpu", "cuda" or "gpu".
+    on: Mutex<String>,
 }
 
 pub struct Speech {
@@ -370,25 +433,58 @@ pub struct Speech {
     store: Arc<Store>,
     client: reqwest::Client,
     engines: [One; ENGINES.len()],
+    /// The card is needed for a picture or a video now.
+    making: AtomicBool,
+    nvidia: tokio::sync::OnceCell<bool>,
 }
 
 impl Speech {
     pub fn new(tools: Arc<Tools>, store: Arc<Store>, dir: PathBuf) -> Speech {
-        let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default() };
-        Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("moss", "MOSS"), one("kitten", "Kitten"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
+        let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default(), on: Default::default() };
+        Speech { dir, store, client: engine::client(), making: Default::default(), nvidia: Default::default(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("moss", "MOSS"), one("kitten", "Kitten"), one("parakeet", "Parakeet"), one("whisper", "Whisper"), one("cohere-nano", "Cohere Nano")] }
     }
 
     fn one(&self, engine: &str) -> &One {
         self.engines.iter().find(|e| e.id == engine).expect("one of ENGINES")
     }
 
+    /// As the user chose it, also "auto".
     fn runs_on(&self, engine: &str) -> String {
-        self.store.config().runs_on.get(engine).cloned().unwrap_or_else(|| "cpu".into())
+        match self.store.config().runs_on.get(engine).map(String::as_str) {
+            Some("cuda") if through_vulkan(engine) => "gpu".into(),
+            Some(chosen) => chosen.into(),
+            None => if CARDS && through_vulkan(engine) { "gpu" } else { "cpu" }.into(),
+        }
     }
 
-    pub fn view(&self, engine: &str, nvidia: bool) -> View {
-        let language = (engine == "whisper").then(|| self.store.config().hearing_language.clone());
-        View { runs_on: self.runs_on(engine), language, devices: devices(nvidia), progress: self.one(engine).progress.lock().unwrap().clone() }
+    async fn nvidia(&self) -> bool {
+        *self.nvidia.get_or_init(|| async { tokio::task::spawn_blocking(|| crate::machine::look().cards.iter().any(|c| c.nvidia)).await.unwrap_or_default() }).await
+    }
+
+    async fn card(&self, engine: &str) -> &'static str {
+        if !through_vulkan(engine) && self.nvidia().await { "cuda" } else { "gpu" }
+    }
+
+    /// Where it runs for the next question.
+    async fn place(&self, engine: &str) -> String {
+        let chosen = self.runs_on(engine);
+        if chosen != AUTO {
+            return chosen;
+        }
+        if self.making.load(Ordering::Relaxed) {
+            return "cpu".into();
+        }
+        let one = self.one(engine);
+        let on = one.on.lock().unwrap().clone();
+        if one.helper.is_up() && !on.is_empty() {
+            return on;
+        }
+        if room_for(takes(engine)).await { self.card(engine).await.into() } else { "cpu".into() }
+    }
+
+    pub async fn view(&self, engine: &str) -> View {
+        let language = matches!(engine, "whisper" | "cohere-nano").then(|| self.store.config().hearing_language.clone());
+        View { runs_on: self.runs_on(engine), language, devices: devices(engine, self.nvidia().await), progress: self.one(engine).progress.lock().unwrap().clone() }
     }
 
     async fn get(&self, one: &One, device: &str, voice: &str) -> Result<PathBuf, String> {
@@ -396,16 +492,17 @@ impl Speech {
         let _one_at_a_time = one.getting.lock().await;
         let missing: Vec<_> = files(one.id, device, voice).into_iter().filter(|(name, _)| !folder.join(name).is_file()).collect();
         if missing.is_empty() {
-            return Ok(folder);
+            return unpacked(folder, files(one.id, device, voice)).await;
         }
         let size = missing.iter().map(|(_, p)| p.size).sum();
         let cancel = Arc::new(AtomicBool::new(false));
         let name = if one.id == "piper" { format!("Piper, voice {voice}") } else { one.helper.title().to_string() };
-        let kind = if matches!(one.id, "parakeet" | "whisper") { "hearing" } else { "voice" };
+        let kind = if HEARING.contains(&one.id) { "hearing" } else { "voice" };
         let get = one.helper.history().begin(What { name, key: format!("speech/{}", one.id), kind, from: &missing[0].1.url, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
         let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
         get.end(&result);
-        result.map(|_| folder)
+        result?;
+        unpacked(folder, files(one.id, device, voice)).await
     }
 
     fn own_folder(&self) -> PathBuf {
@@ -453,13 +550,13 @@ impl Speech {
 
     /// The files of this voice are here.
     pub fn has(&self, engine: &str, voice: &str) -> bool {
-        files(engine, &self.runs_on(engine), voice).iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
+        files(engine, files_for(&self.runs_on(engine)), voice).iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
     }
 
     /// Downloads a voice without speaking.
     pub async fn fetch_voice(&self, engine: &str, voice: &str) -> Result<(), String> {
         let one = self.one(engine);
-        let done = self.get(one, &self.runs_on(engine), voice).await.map(drop);
+        let done = self.get(one, files_for(&self.runs_on(engine)), voice).await.map(drop);
         *one.progress.lock().unwrap() = Progress::default();
         done
     }
@@ -481,9 +578,14 @@ impl Speech {
     }
 
     async fn ask(&self, engine: &str, voice: &str, what: Value) -> Result<Value, UpstreamError> {
-        let (one, device) = (self.one(engine), self.runs_on(engine));
+        let device = self.place(engine).await;
+        self.ask_on(engine, &device, voice, what).await
+    }
+
+    async fn ask_on(&self, engine: &str, device: &str, voice: &str, what: Value) -> Result<Value, UpstreamError> {
+        let one = self.one(engine);
         let done = async {
-            let args = self.starts(one, &device, voice).await?;
+            let args = self.starts(one, device, voice).await?;
             one.helper.ask(&args.iter().map(String::as_str).collect::<Vec<_>>(), &what).await
         };
         let done = done.await;
@@ -494,6 +596,10 @@ impl Speech {
     /// Its files are there, and this starts it.
     async fn starts(&self, one: &One, device: &str, voice: &str) -> Result<Vec<String>, String> {
         let folder = self.get(one, device, voice).await?;
+        let before = std::mem::replace(&mut *one.on.lock().unwrap(), device.to_string());
+        if before != device && one.helper.is_up() {
+            one.helper.stop().await;
+        }
         let script = self.dir.join(format!("{}-{device}.py", one.id));
         let text = format!("{}{SCRIPT}", header(one.id, device));
         if std::fs::read_to_string(&script).ok().as_ref() != Some(&text) {
@@ -501,15 +607,20 @@ impl Speech {
         }
         *one.progress.lock().unwrap() = Progress { note: "Starting. The first time what it runs on is downloaded too".into(), ..Default::default() };
         let path = |p: &Path| p.to_string_lossy().into_owned();
-        Ok(vec!["run".into(), "--script".into(), path(&script), one.id.into(), device.into(), path(&folder)])
+        Ok(vec!["run".into(), "--script".into(), path(&script), one.id.into(), device.into(), path(&folder), self.store.config().settings.speech_threads.clamp(1, 64).to_string()])
     }
 
     /// Downloads what is missing and tries it.
     pub async fn check(&self, engine: &str) -> Result<(), UpstreamError> {
-        match engine {
-            "parakeet" | "whisper" => self.ask(engine, "", json!({"check": true})).await.map(drop),
-            _ => self.speech(engine, "Hello!", "", Some("en"), None, "mp3").await?.all().await.map(drop).map_err(failed),
+        let device = self.place(engine).await;
+        self.check_on(engine, &device).await
+    }
+
+    async fn check_on(&self, engine: &str, device: &str) -> Result<(), UpstreamError> {
+        if HEARING.contains(&engine) {
+            return self.ask_on(engine, device, "", json!({"check": true})).await.map(drop);
         }
+        self.speech_on(engine, device, "Hello!", "", Some("en"), None, "mp3").await?.all().await.map(drop).map_err(failed)
     }
 
     /// "bg", or "" to find it out from the recording. Whisper understands better when it knows.
@@ -525,7 +636,7 @@ impl Speech {
 
     /// Runs it on something else from now on, if it can; else it stays as it was.
     pub async fn run_on(&self, engine: &str, device: &str) -> Result<(), String> {
-        if !ENGINES.contains(&engine) || !devices(true).iter().any(|d| d.id == device) {
+        if !ENGINES.contains(&engine) || !devices(engine, true).iter().any(|d| d.id == device) {
             return Err("It cannot run on this".into());
         }
         let set = |device: &str| {
@@ -537,7 +648,15 @@ impl Speech {
         let before = self.runs_on(engine);
         set(device)?;
         self.one(engine).helper.stop().await;
-        if let Err(problem) = self.check(engine).await {
+        let tried = async {
+            // Both, so that nothing is downloaded in the middle of a talk. The card last: it stays there.
+            if device == AUTO {
+                self.check_on(engine, "cpu").await?;
+                return self.check_on(engine, self.card(engine).await).await;
+            }
+            self.check_on(engine, device).await
+        };
+        if let Err(problem) = tried.await {
             set(&before)?;
             self.one(engine).helper.stop().await;
             return Err(problem.message);
@@ -546,6 +665,12 @@ impl Speech {
     }
 
     pub async fn speech(&self, engine: &str, text: &str, voice: &str, language: Option<&str>, speed: Option<f64>, format: &str) -> Result<Sound, UpstreamError> {
+        let device = self.place(engine).await;
+        self.speech_on(engine, &device, text, voice, language, speed, format).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn speech_on(&self, engine: &str, device: &str, text: &str, voice: &str, language: Option<&str>, speed: Option<f64>, format: &str) -> Result<Sound, UpstreamError> {
         if format == "aac" {
             return Err(UpstreamError::new(400, "These voices come as mp3, wav, opus, flac or pcm.", "invalid_format", "invalid_request_error"));
         }
@@ -563,9 +688,9 @@ impl Speech {
         let speed = speed.unwrap_or(1.0).clamp(0.5, 2.0);
         // Only for a voice that speaks more than one.
         let language = language.map(crate::language::short).filter(|l| known["languages"].as_array().is_some_and(|all| all.iter().any(|k| k == l))).unwrap_or_default();
-        let (one, device) = (self.one(engine), self.runs_on(engine));
+        let one = self.one(engine);
         let begun = async {
-            let args = self.starts(one, &device, voice).await?;
+            let args = self.starts(one, device, voice).await?;
             Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format, "language": language}))).await
         };
         let begun = begun.await;
@@ -582,12 +707,41 @@ impl Speech {
     }
 
     pub fn rest_when_idle(&self, minutes: u64) {
-        self.engines.iter().for_each(|e| e.helper.rest_when_idle(minutes));
+        for e in &self.engines {
+            e.helper.rest_after(Duration::from_secs(minutes * 60));
+        }
+    }
+
+    fn on_card(&self, one: &One) -> bool {
+        one.helper.is_up() && *one.on.lock().unwrap() != "cpu"
+    }
+
+    /// Those nobody has asked for so long give the graphics card back. One that is speaking or listening stays.
+    pub fn leave_card(&self, idle: Duration) -> Vec<&'static str> {
+        self.engines.iter().filter(|e| self.on_card(e) && e.helper.rest_after(idle)).map(|e| e.id).collect()
+    }
+
+    /// While the card makes something, those on "auto" run on the processor. After it they leave that.
+    pub fn making(&self, now: bool) {
+        self.making.store(now, Ordering::Relaxed);
+        if !now {
+            for e in self.engines.iter().filter(|e| self.runs_on(e.id) == AUTO && *e.on.lock().unwrap() == "cpu") {
+                e.helper.rest_after(Duration::ZERO);
+            }
+        }
+    }
+
+    /// Ready again after it has left the card for a moment, when there is room for it.
+    pub async fn wake(&self, engine: &str) -> bool {
+        if self.one(engine).helper.is_up() || self.making.load(Ordering::Relaxed) || self.runs_on(engine) == "cpu" || !room_for(takes(engine)).await {
+            return false;
+        }
+        self.check(engine).await.is_ok()
     }
 
     /// The engines that are in memory, with where they run ("cpu", "cuda", …) and their processes.
     pub fn up(&self) -> Vec<(&'static str, &'static str, String, Vec<u32>)> {
-        self.engines.iter().filter(|e| e.helper.is_up()).map(|e| (e.id, e.helper.title(), self.runs_on(e.id), e.helper.pids())).collect()
+        self.engines.iter().filter(|e| e.helper.is_up()).map(|e| (e.id, e.helper.title(), e.on.lock().unwrap().clone(), e.helper.pids())).collect()
     }
 
     /// After what it is saying now.
@@ -602,6 +756,34 @@ impl Speech {
     }
 }
 
+/// The files of "auto" are looked for as those of the processor: the voices are the same.
+fn files_for(chosen: &str) -> &str {
+    if chosen == AUTO { "cpu" } else { chosen }
+}
+
+/// True also when the card does not tell.
+async fn room_for(size: u64) -> bool {
+    crate::room::free().await.is_none_or(|free| free >= size + 300 * crate::machine::MB)
+}
+
+/// The archives among the files lie unpacked beside them.
+async fn unpacked(folder: PathBuf, files: Vec<(String, Package)>) -> Result<PathBuf, String> {
+    let work = move || {
+        for (name, _) in files.iter().filter(|(name, _)| name.ends_with(".zip")) {
+            let (into, part) = (folder.join(name.trim_end_matches(".zip")), folder.join(format!("{name}.out")));
+            if into.is_dir() {
+                continue;
+            }
+            let _ = std::fs::remove_dir_all(&part);
+            std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+            engine::unpack(&folder.join(name), &part)?;
+            std::fs::rename(&part, &into).map_err(|e| e.to_string())?;
+        }
+        Ok(folder)
+    };
+    tokio::task::spawn_blocking(work).await.map_err(|e| e.to_string())?
+}
+
 /// What is chosen for each engine, as the setup keeps it.
 pub type RunsOn = BTreeMap<String, String>;
 
@@ -611,7 +793,7 @@ mod tests {
 
     #[test]
     fn every_file_is_one_exact_file() {
-        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("moss", "cpu", "", 13), ("kitten", "cpu", "", 19), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", 5), ("whisper", "cuda", "", 5)] {
+        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("moss", "cpu", "", 13), ("kitten", "cpu", "", 19), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("whisper", "gpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("cohere-nano", "gpu", "", 1)] {
             let files = files(engine, device, voice);
             assert_eq!(files.len(), count, "{engine}");
             assert!(files.iter().all(|(_, p)| p.url.starts_with("https://") && p.size > 0 && p.sha256.len() == 64));
@@ -628,8 +810,31 @@ mod tests {
             let text = header("piper", device);
             assert!(text.contains("override-dependencies") && text.lines().all(|l| l.starts_with('#')));
         }
-        assert_eq!(devices(false).iter().filter(|d| d.id == "cuda").count(), 0);
-        assert_eq!(devices(true)[0].id, "cpu");
+        assert!(!header("cohere-nano", "gpu").contains("onnxruntime") && header("cohere-nano", "gpu").contains("transcribe-cpp"));
+        assert!(!devices("kokoro", false).iter().any(|d| d.id == "cuda"));
+        assert_eq!(devices("kokoro", true)[0].id, "cpu");
+        if CARDS {
+            assert_eq!(devices("cohere-nano", true).iter().map(|d| d.id).collect::<Vec<_>>(), ["gpu", "auto", "cpu"]);
+        }
+    }
+
+    fn some(home: &Path) -> (Speech, Arc<Store>) {
+        let store = Arc::new(Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
+        (Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone(), Default::default())), store.clone(), home.join("speech")), store)
+    }
+
+    #[tokio::test]
+    async fn only_who_chose_automatic_goes_to_the_processor_while_the_card_is_needed() {
+        let home = std::env::temp_dir().join(format!("omni-places-{}", rand::random::<u64>()));
+        let (speech, store) = some(&home);
+        store.update(|c| { c.runs_on = [("whisper", "cuda"), ("cohere-nano", "auto"), ("kokoro", "cuda")].map(|(e, d)| (e.to_string(), d.to_string())).into(); Ok(()) }).unwrap();
+        speech.making(true);
+        assert_eq!((speech.place("cohere-nano").await.as_str(), speech.place("kokoro").await.as_str(), speech.place("piper").await.as_str()), ("cpu", "cuda", "cpu"));
+        // What was chosen before whisper.cpp still means the card.
+        assert_eq!(speech.place("whisper").await, if whisper_cpp("whisper") { "gpu" } else { "cuda" });
+        speech.making(false);
+        assert!(speech.leave_card(Duration::ZERO).is_empty(), "nothing was started");
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
