@@ -943,11 +943,34 @@ async fn comfy_save_workflow(hub: State<'_, Hub>, name: String, text: String) ->
     turn_on_workflow(&hub, &name)
 }
 
-/// One that is saved in ComfyUI becomes a model too.
+/// The workflows that come with ComfyUI.
 #[tauri::command]
-async fn comfy_take_workflow(hub: State<'_, Hub>, name: String) -> Answer<()> {
-    let name = hub.comfy().take_workflow(&hub.comfy_provider(), &name).await?;
-    turn_on_workflow(&hub, &name)
+async fn ready_list(hub: State<'_, Hub>) -> Answer<Vec<crate::comfy_ready::Ready>> {
+    Ok(hub.comfy().ready_ones().await)
+}
+
+#[tauri::command]
+async fn ready_picture(hub: State<'_, Hub>, id: String) -> Answer<Option<String>> {
+    Ok(hub.comfy().ready_picture(id).await.map(|raw| base64::engine::general_purpose::STANDARD.encode(raw)))
+}
+
+/// What a workflow needs and what is here of it. Nothing is downloaded yet.
+#[tauri::command]
+async fn workflow_plan(hub: State<'_, Hub>, source: crate::comfy_ready::Source) -> Answer<crate::comfy_ready::Plan> {
+    hub.comfy().plan(&hub.comfy_provider(), &source, hugging_face_key(&hub).await.as_deref()).await
+}
+
+/// Gets what is missing and makes a model of it. Ends when it is ready; gives the full name of the model.
+#[tauri::command]
+async fn workflow_set_up(hub: State<'_, Hub>, source: crate::comfy_ready::Source) -> Answer<String> {
+    let model = set_up_workflow(&hub, &source).await?;
+    Ok(format!("{}/{model}", hub.comfy_provider().id))
+}
+
+async fn set_up_workflow(hub: &Hub, source: &crate::comfy_ready::Source) -> Answer<String> {
+    let name = hub.comfy().set_up(&hub.comfy_provider(), source, hugging_face_key(hub).await.as_deref()).await?;
+    turn_on_workflow(hub, &name)?;
+    Ok(format!("workflow/{name}"))
 }
 
 fn turn_on_workflow(hub: &Hub, name: &str) -> Answer<()> {
@@ -1202,6 +1225,11 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
     };
     let provider = hub.comfy_provider();
     let lora = hub.comfy().get_pack(&provider, &chosen.pack).await?;
+    if let Some(address) = &chosen.picture {
+        if let Some(raw) = crate::comfy_lora_shop::picture(&client, address).await {
+            let _ = hub.comfy().keep_lora_picture(&lora, &raw);
+        }
+    }
     // What the file itself says counts more than the shelf it was on.
     let known = hub.comfy().loras(&provider).await.into_iter().find(|l| l.id == lora).is_some_and(|l| !l.base.is_empty());
     hub.store.update(|config| {
@@ -1214,6 +1242,29 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
         Ok(())
     })?;
     Ok(lora)
+}
+
+/// The small picture of one, as base64.
+#[tauri::command]
+async fn lora_picture(hub: State<'_, Hub>, id: String) -> Answer<Option<String>> {
+    let adults = adult_loras(&hub)?;
+    Ok(hub.comfy().lora_picture(&hub.comfy_provider(), &id, adults).await.map(|raw| base64::engine::general_purpose::STANDARD.encode(raw)))
+}
+
+/// The user gives it a picture of their own.
+#[tauri::command(async)]
+fn lora_picture_set(hub: State<'_, Hub>, id: String, base64: String) -> Answer<()> {
+    let raw = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|_| "The picture could not be read")?;
+    hub.comfy().keep_lora_picture(&id, &raw)
+}
+
+/// What can be set for a picture or a video with this model, or with the first one behind a name.
+#[tauri::command]
+async fn model_options(hub: State<'_, Hub>, model: String) -> Answer<crate::takes::Takes> {
+    let config = hub.state.store.config();
+    let full = config.alias(&model).and_then(|a| a.targets.first()).map_or(model, |t| t.model.clone());
+    let (provider, name) = split_model(&full).and_then(|(p, name)| Some((config.provider(p)?, name))).ok_or("This model is not there any more.")?;
+    crate::control::takes(&hub.state, provider, name).await
 }
 
 #[tauri::command(async)]
@@ -1396,7 +1447,10 @@ async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<Stri
             let Some(folder) = hub.comfy().only_one(&hub.comfy_provider()).await else { return Ok(None) };
             use_comfy(hub, &folder).await?;
         }
-        let model = get_set(hub, &wish.model).await?;
+        let model = match wish.model.strip_prefix(crate::control::READY) {
+            Some(id) => set_up_workflow(hub, &crate::comfy_ready::Source::Ready { id: id.into() }).await?,
+            None => get_set(hub, &wish.model).await?,
+        };
         return name(&model).map(Some);
     }
     let preset = preset_for(wish.preset).ok_or("Unknown provider")?;
@@ -1967,9 +2021,9 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         })
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers,
-            context_size,
+            context_size, ready_list, ready_picture, workflow_plan, workflow_set_up, model_options, lora_picture, lora_picture_set,
             address_look, address_get,
-            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

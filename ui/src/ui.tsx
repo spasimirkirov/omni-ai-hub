@@ -261,7 +261,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, []);
   return (
     <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
-      className={cx('m-auto max-h-[90vh] w-full overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/50', wide ? 'max-w-[1400px]' : 'max-w-[480px]')}>
+      className={cx('m-auto max-h-[90vh] w-[calc(100%-3rem)] overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/50', wide ? 'max-w-[1400px]' : 'max-w-[480px]')}>
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 className="text-[17px] font-semibold">{title}</h2>
         <button type="button" aria-label="Close" className="rounded px-2 text-muted hover:text-ink" onClick={onClose}>✕</button>

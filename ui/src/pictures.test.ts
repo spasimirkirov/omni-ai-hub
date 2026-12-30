@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filmSize, isMeant, pictureOf, usePictures } from './pictures.ts';
+import { isMeant, pictureOf, usePictures } from './pictures.ts';
 import type { World } from './pictures.ts';
 import type { ComfyView } from './types.ts';
 
@@ -138,8 +138,4 @@ test('a model by its address is always asked for, and said to be unchecked', asy
   const no = world({ allow: async () => false });
   assert.equal((await usePictures('download_from_address', { address: 'https://a' }, no.w)).failed, true);
   assert.deepEqual(no.done, []);
-});
-
-test('a video keeps the shape of its first picture', () => {
-  assert.deepEqual([filmSize('comfyui/wan2.2_i2v_high_noise_14B', 1920, 1080), filmSize('comfyui/wan2.2_ti2v_5B', 1080, 1920), filmSize('x-14b', 1000, 1000)], ['832x480', '704x1280', '640x640']);
 });

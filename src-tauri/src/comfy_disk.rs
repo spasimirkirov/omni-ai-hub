@@ -107,17 +107,25 @@ pub fn loras(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(String, Option<Pa
     all.into_iter().collect()
 }
 
+fn in_folder(folder: &str, models: &[PathBuf], more: &[(String, PathBuf)]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let own = models.iter().flat_map(|m| [folder, "unet", "clip"].into_iter().filter(|f| today(f) == folder).map(|f| m.join(f)));
+    for dir in own.chain(more.iter().filter(|(name, _)| name == folder).map(|(_, dir)| dir.clone())) {
+        walk(&dir, &dir, 0, &mut found);
+    }
+    found
+}
+
+/// What lies in each of these folders, without the folders inside them.
+pub fn by_folder(folders: &BTreeSet<String>, models: &[PathBuf], settings: &[PathBuf]) -> std::collections::BTreeMap<String, BTreeSet<String>> {
+    let more = named(settings);
+    folders.iter().map(|f| (f.clone(), in_folder(f, models, &more).into_iter().map(|n| n.rsplit(['/', '\\']).next().unwrap_or_default().to_string()).collect())).collect()
+}
+
 /// `models`: its own folders of models; `settings`: the files that name more of them.
 pub fn files(models: &[PathBuf], settings: &[PathBuf]) -> Files {
     let more = named(settings);
-    let of = |folder: &str| {
-        let mut found = BTreeSet::new();
-        let own = models.iter().flat_map(|m| [folder, "unet", "clip"].into_iter().filter(|f| today(f) == folder).map(|f| m.join(f)));
-        for dir in own.chain(more.iter().filter(|(name, _)| name == folder).map(|(_, dir)| dir.clone())) {
-            walk(&dir, &dir, 0, &mut found);
-        }
-        found.into_iter().collect()
-    };
+    let of = |folder: &str| in_folder(folder, models, &more).into_iter().collect::<Vec<_>>();
     Files { checkpoints: of("checkpoints"), diffusion: of("diffusion_models"), encoders: of("text_encoders"), vaes: of("vae"), loras: of("loras") }
 }
 

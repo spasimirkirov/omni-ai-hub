@@ -53,6 +53,41 @@ fn read(address: &str) -> Result<Place, String> {
     Ok(Place { repo: format!("{owner}/{name}"), revision: revision.to_string(), path: path.join("/") })
 }
 
+/// Is this the address of one plain .safetensors file on Hugging Face?
+pub fn is_file(address: &str) -> bool {
+    read(address).is_ok()
+}
+
+/// Its address at this very version, its size and its sum. One whose maker asks for something first needs `key`.
+pub async fn file(client: &reqwest::Client, address: &str, key: Option<&str>) -> Result<(String, u64, String), String> {
+    file_at(client, HOST, address, key).await
+}
+
+async fn file_at(client: &reqwest::Client, host: &str, address: &str, key: Option<&str>) -> Result<(String, u64, String), String> {
+    let place = read(address)?;
+    let api = format!("{host}/api/models/{}", place.repo);
+    let ask = async |url: String| -> Result<Value, String> {
+        let answer = with(client.get(url), key).timeout(SOON).send().await.map_err(|_| "Hugging Face does not answer.")?;
+        match answer.status().as_u16() {
+            200 => {}
+            401 if key.is_none() => return Err(crate::comfy_lora_shop::HF_NEEDS_YOU.into()),
+            401 | 403 => return Err(crate::comfy_lora_shop::HF_AGREE.into()),
+            code => return Err(format!("Hugging Face does not have {} any more ({code}).", place.path)),
+        }
+        let raw = crate::upstream::read_limited(answer, LONGEST_HEAD as usize).await.map_err(|_| "Hugging Face gave a strange answer.")?;
+        Ok(serde_json::from_slice(&raw).unwrap_or_default())
+    };
+    let about = ask(format!("{api}/revision/{}", place.revision)).await?;
+    let sha = about["sha"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("Hugging Face gave a strange answer.")?;
+    let folder = place.path.rsplit_once('/').map_or(String::new(), |(dir, _)| format!("/{dir}"));
+    let list = ask(format!("{api}/tree/{sha}{folder}?limit=1000")).await?;
+    let one = list.as_array().into_iter().flatten().find(|f| f["path"] == place.path.as_str());
+    let (size, sum) = one.and_then(|f| f["lfs"]["size"].as_u64().zip(f["lfs"]["oid"].as_str())).filter(|(_, sum)| sum.len() == 64).ok_or_else(|| format!("Hugging Face does not have {} any more.", place.path))?;
+    let url = format!("{host}/{}/resolve/{sha}/{}", place.repo, place.path);
+    let gated = about["gated"].as_bool() != Some(false);
+    Ok((if gated { crate::comfy_lora_shop::open_place(&url, key).await? } else { url }, size, sum.into()))
+}
+
 /// Which Stable Diffusion the description at the start of a file tells of; other kinds are not guessed.
 fn kind_of(head: &[u8]) -> Option<&'static str> {
     let head = String::from_utf8_lossy(head);

@@ -224,6 +224,85 @@ async fn loras(State(state): State<Shared>) -> Response {
     Json(json!({"object": "list", "data": all})).into_response()
 }
 
+/// ?id=…: the small picture of one, for a list to choose from.
+async fn lora_picture(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let config = state.store.config();
+    let raw = match (state.comfy.get(), comfy::mine(&config), q.get("id")) {
+        (Some(comfy), Some(provider), Some(id)) => comfy.lora_picture(provider, id, config.adult_loras).await,
+        _ => None,
+    };
+    match raw {
+        Some(raw) => ([("content-type", if raw.starts_with(b"\x89PNG") { "image/png" } else if raw.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" })], raw).into_response(),
+        None => error_answer(&UpstreamError::new(404, "There is no picture for this LoRA.", "picture_not_found", "invalid_request_error")),
+    }
+}
+
+/// ?service=video&search=upscale: whole workflows that come with ComfyUI. Each is had by its id, as a model is.
+async fn workflows(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let mut all = match state.comfy.get() {
+        Some(comfy) => comfy.ready_ones().await,
+        None => vec![],
+    };
+    if let Some(service) = q.get("service") {
+        all.retain(|r| r.video == (service == "video"));
+    }
+    let words = q.get("search").map(|w| w.to_lowercase()).unwrap_or_default();
+    all.retain(|r| { let text = format!("{} {} {}", r.name, r.about, r.tags.join(" ")).to_lowercase(); words.split_whitespace().all(|w| text.contains(w)) });
+    let config = state.store.config();
+    let data: Vec<Value> = all.into_iter().map(|r| {
+        let mut one = json!(r);
+        one["id"] = json!(format!("{}/{READY}{}", comfy::PRESET, r.id));
+        one["model"] = json!(on(&config, comfy::PRESET, &format!("workflow/{}", r.name)));
+        one["service"] = json!(if r.video { "video" } else { "images" });
+        one
+    }).collect();
+    Json(json!({"object": "list", "data": data})).into_response()
+}
+
+async fn workflow_picture(State(state): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let id = q.get("id").map(|id| id.trim_start_matches("comfyui/").trim_start_matches(READY).to_string()).unwrap_or_default();
+    let raw = match state.comfy.get() {
+        Some(comfy) => comfy.ready_picture(id).await,
+        None => None,
+    };
+    match raw {
+        Some(raw) => ([("content-type", "image/webp")], raw).into_response(),
+        None => error_answer(&UpstreamError::new(404, "There is no picture for this workflow.", "picture_not_found", "invalid_request_error")),
+    }
+}
+
+/// Before the name of a workflow that comes with ComfyUI.
+pub const READY: &str = "ready/";
+
+/// What can be set for a picture or a video with this model.
+pub async fn takes(state: &AppState, provider: &Provider, model: &str) -> Result<crate::takes::Takes, String> {
+    let services = provider.model_services(model).unwrap_or_default();
+    let film = services.iter().any(|s| *s == "video");
+    if !film && !services.iter().any(|s| *s == "images") {
+        return Err(format!("\"{model}\" makes no pictures and no videos."));
+    }
+    let takes = if provider.adapter() == "comfyui" {
+        let comfy = state.comfy.get().ok_or("ComfyUI is used only while Omni AI Hub is open.")?;
+        comfy.takes(provider, model, film).await.ok_or_else(|| format!("{} cannot tell about \"{model}\" now.", provider.name))?
+    } else {
+        crate::takes::online(model, film)
+    };
+    Ok(crate::takes::Takes { model: format!("{}/{model}", provider.id), ..takes })
+}
+
+/// ?model=image: so that a program shows only what the model takes.
+async fn options(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let asked = json!({"model": q.get("model").map_or("image", String::as_str)}).to_string();
+    let (provider, model, ..) = match named(&state, &caller, asked.as_bytes()) {
+        Ok(found) => found,
+        Err(error) => return error_answer(&error),
+    };
+    match takes(&state, &provider, &model).await {
+        Ok(takes) => Json(takes).into_response(),
+        Err(why) => error_answer(&UpstreamError::new(400, why, "no_options", "invalid_request_error")),
+    }
+}
+
 /// What a program wants to have, checked: nothing is asked of the user that cannot be done.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wish {
@@ -284,6 +363,18 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
             }
             let name = if voice.is_empty() || e != "piper" { preset.name.to_string() } else { format!("{}, voice {voice}", preset.name) };
             Ok(ToGet(Wish { preset: preset.id, model, name, about: preset.description.into(), warning: preset.warning.into(), size: if there.is_some() { 0 } else { speech::size(e) }, installed: false, voice, key: format!("speech/{e}") }))
+        }
+        comfy::PRESET if name.starts_with(READY) => {
+            let id = &name[READY.len()..];
+            let Some(comfy) = state.comfy.get() else { return Err(unknown()) };
+            let Some(ready) = comfy.ready_ones().await.into_iter().find(|r| r.id == id) else { return Err(unknown()) };
+            if let Some(there) = on(&config, comfy::PRESET, &format!("workflow/{}", ready.name)) {
+                return Ok(Here(there));
+            }
+            if ready.fit == "too_big" {
+                return Err(too_big(&ready.name));
+            }
+            Ok(ToGet(Wish { preset: comfy::PRESET, model: name.into(), key: format!("comfy/{}", crate::comfy_ready::key_of(&ready.name)), name: ready.name, about: ready.about, warning: String::new(), size: ready.missing, installed: ready.missing == 0, voice: String::new() }))
         }
         comfy::PRESET => {
             let Some(pack) = PACKS.iter().find(|p| p.id == name || crate::comfy_recipes::id_of(&p.files[0].name) == name) else { return Err(unknown()) };
@@ -685,7 +776,7 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]

@@ -198,7 +198,8 @@ async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, siz
     let comfy = comfy_ready(state, target).await?;
     let mut made = Vec::new();
     for wish in wishes(prompt, n, size, asked) {
-        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
+        let seed = wish.seed;
+        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64, "seed": seed})));
     }
     Ok(made)
 }

@@ -97,7 +97,7 @@ impl Films {
     }
 }
 
-/// `size` as "1280x704", `seconds` (or `duration`), `image` = the first picture as a data: address; seed, steps, cfg, negative_prompt.
+/// `size` as "1280x704", `seconds` (or `duration`), `image` = the first picture as a data: address, or `images` = all that a workflow needs, in order; seed, steps, cfg, negative_prompt.
 fn wish_of(model: &str, body: &Map<String, Value>) -> Result<(Wish, Vec<Vec<u8>>), UpstreamError> {
     let wrong = |message: &str| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");
     let prompt = body.get("prompt").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| wrong("'prompt' is missing"))?;
@@ -109,15 +109,25 @@ fn wish_of(model: &str, body: &Map<String, Value>) -> Result<(Wish, Vec<Vec<u8>>
     (wish.width, wish.height) = (side(wish.width), side(wish.height));
     // The model works in steps of four pictures.
     wish.frames = (seconds * f64::from(FPS) / 4.0).round() as u32 * 4 + 1;
-    let first = match body.get("image").filter(|i| !i.is_null()) {
-        None => vec![],
-        Some(image) => {
-            let text = image.as_str().or_else(|| image["image_url"].as_str()).unwrap_or("");
-            let raw = text.split_once(";base64,").map_or(text, |(_, raw)| raw);
-            vec![base64::engine::general_purpose::STANDARD.decode(raw).ok().filter(|r| !r.is_empty()).ok_or_else(|| wrong("'image' must be a picture as a data: address"))?]
-        }
-    };
-    Ok((wish, first))
+    let given = given(body);
+    if given.len() > 10 {
+        return Err(wrong("Ten pictures at most."));
+    }
+    let pictures = given.into_iter().map(|image| {
+        let text = image.as_str().or_else(|| image["image_url"].as_str()).unwrap_or("");
+        let raw = text.split_once(";base64,").map_or(text, |(_, raw)| raw);
+        base64::engine::general_purpose::STANDARD.decode(raw).ok().filter(|r| !r.is_empty()).ok_or_else(|| wrong("A picture must be a data: address, in 'image' or 'images'"))
+    }).collect::<Result<_, _>>()?;
+    Ok((wish, pictures))
+}
+
+/// The pictures a video is made from.
+fn given(body: &Map<String, Value>) -> Vec<Value> {
+    match (body.get("images").and_then(Value::as_array), body.get("image").filter(|i| !i.is_null())) {
+        (Some(many), _) if !many.is_empty() => many.clone(),
+        (_, Some(one)) => vec![one.clone()],
+        _ => vec![],
+    }
 }
 
 fn no_store(detail: Option<String>) -> UpstreamError {
@@ -144,7 +154,7 @@ fn poll_url(provider: &Provider, given: Option<&str>, upstream_id: &str) -> Stri
 
 fn view(job: &Job, data: &Value) -> Value {
     let mut out = json!({"id": job.id, "object": "video", "model": job.model, "status": data.get("status").and_then(Value::as_str).unwrap_or("pending")});
-    for field in ["progress", "error", "usage", "created_at"] {
+    for field in ["progress", "error", "usage", "created_at", "seed"] {
         if let Some(value) = data.get(field).filter(|v| !v.is_null()) {
             out[field] = value.clone();
         }
@@ -166,13 +176,14 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
     let Some(usage) = &state.usage else { return error_answer(&no_store(None)) };
     let mut body = body;
     // A picture made here before, by its name.
-    if let Some(picture) = body.get("image").and_then(|image| crate::improve::named(&state, &caller, image)) {
-        match picture {
-            Ok(raw) => body.insert("image".into(), json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(raw)))),
-            Err(error) => return error_answer(&error),
-        };
+    for image in body.iter_mut().filter(|(name, _)| *name == "image" || *name == "images").flat_map(|(_, v)| match v { Value::Array(many) => many.iter_mut().collect(), one => vec![one] }) {
+        match crate::improve::named(&state, &caller, image) {
+            Some(Ok(raw)) => *image = json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(raw))),
+            Some(Err(error)) => return error_answer(&error),
+            None => {}
+        }
     }
-    let from_picture = body.get("image").is_some_and(|i| !i.is_null());
+    let from_picture = !given(&body).is_empty();
     let better = crate::improve::on_the_way(&state, &caller, &body, if from_picture { crate::improve::Purpose::VideoFromPicture } else { crate::improve::Purpose::Video }).await;
     body.remove("improve");
     if let Some(better) = &better {
@@ -185,9 +196,9 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
         if is_here(provider) {
             let (wish, first) = wish_of(&target.model, body)?;
             let (state, target) = (state_ref.clone(), target.clone());
-            let (name, model) = (provider.id.clone(), target.id());
+            let (name, model, seed) = (provider.id.clone(), target.id(), wish.seed);
             let id = state_ref.films.start(async move { crate::media::film(&state, &target, wish, &first).await })?;
-            return Ok((name, model, id, String::new(), json!({"status": "queued"})));
+            return Ok((name, model, id, String::new(), json!({"status": "queued", "seed": seed})));
         }
         let mut body = body.clone();
         body.insert("model".into(), json!(target.model));
@@ -327,6 +338,7 @@ mod tests {
         let (wish, first) = of(json!({"prompt": "a cat", "seconds": "4", "size": "1000x700", "image": "data:image/png;base64,aGk="})).ok().unwrap();
         assert_eq!((wish.frames, wish.width, wish.height, first), (97, 992, 704, vec![b"hi".to_vec()]));
         assert_eq!(of(json!({"prompt": "a cat", "duration": 500})).ok().unwrap().0.frames, 241);
+        assert_eq!(of(json!({"prompt": "a", "images": ["data:image/png;base64,aGk=", {"image_url": "data:image/png;base64,aG8="}]})).ok().unwrap().1, [b"hi", b"ho"]);
         assert!(of(json!({"prompt": " "})).is_err() && of(json!({"prompt": "a", "image": "https://a.b/c.png"})).is_err());
     }
 

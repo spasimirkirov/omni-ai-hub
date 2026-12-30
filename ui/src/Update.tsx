@@ -1,3 +1,4 @@
+import { ArrowUpCircle } from 'lucide-react';
 import { useState } from 'react';
 import * as api from './api.ts';
 import { downloaded } from './logic.ts';
@@ -5,7 +6,7 @@ import { useHub } from './state.tsx';
 import { Button, Link, Modal, Note } from './ui.tsx';
 
 /** The button that appears when there is a newer version, and what happens after it. */
-export default function Update() {
+export default function Update({ narrow }: { narrow?: boolean }) {
   const { all } = useHub();
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<{ part: number | null; text: string } | null>(null);
@@ -20,7 +21,7 @@ export default function Update() {
   };
   return (
     <>
-      <Button look="main" className="mb-3 w-full flex-col !gap-0" onClick={() => setOpen(true)}><span>New version available</span><span className="text-[12px] font-normal">{update.version} · Update now</span></Button>
+      {narrow ? <Button look="main" className="mb-2 h-8 w-10 !p-0" title={`New version available: ${update.version}`} onClick={() => setOpen(true)}><ArrowUpCircle size={17} aria-hidden /><span className="sr-only">New version available</span></Button> : <Button look="main" className="mb-3 w-full flex-col !gap-0" onClick={() => setOpen(true)}><span>New version available</span><span className="text-[12px] font-normal">{update.version} · Update now</span></Button>}
       {open && (
         <Modal title={`Omni AI Hub ${update.version} is ready`} onClose={() => { if (!progress) setOpen(false); }}>
           <p className="mb-2">You have {all.version}. <Link url={update.page}>What is new</Link></p>

@@ -1,4 +1,4 @@
-import { Blend, FolderSearch, Image, Layers, Download, PanelsTopLeft, Settings2, Video } from 'lucide-react';
+import { Blend, FolderSearch, Image, Layers, Download, PanelsTopLeft, Settings2, Video, Workflow } from 'lucide-react';
 import { useDownloads } from './working.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -7,6 +7,8 @@ import { gigabytes } from './live.ts';
 import { FITS } from './logic.ts';
 import { useLooking } from './looking.ts';
 import { download, Progress } from './Progress.tsx';
+import SetUp, { flowIn } from './GetWorkflows.tsx';
+import type { FlowSource } from './types.ts';
 import type { ComfyView, Provider, SavedFlow } from './types.ts';
 import { Button, Card, Confirm, cx, Input, Link, Note, Toast } from './ui.tsx';
 
@@ -15,7 +17,7 @@ export const COMFY_STEPS: [string, string][] = [
   ['copies', 'Looking for your ComfyUI'], ['running', 'Asking whether it runs'], ['models', 'Reading its model files'],
   ['workflows', 'Reading its workflows'], ['sets', 'Comparing with what can be downloaded'],
 ];
-export type ComfyTab = 'setup' | 'models' | 'get' | 'loras' | 'getloras' | 'image' | 'video' | 'saved';
+export type ComfyTab = 'setup' | 'ready' | 'models' | 'get' | 'loras' | 'getloras' | 'image' | 'video' | 'saved';
 type Side = 'portable' | 'installed';
 const sideOf = (kind: string): Side => (kind === 'portable' ? 'portable' : 'installed');
 
@@ -55,7 +57,7 @@ export type ComfyState = ReturnType<typeof useComfy>;
 export function comfyTabs(view: ComfyView, on: number) {
   const flows = (kind: string) => view.workflows.filter((w) => (w.kind === 'video') === (kind === 'video')).length;
   return [
-    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
+    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
     { id: 'loras' as const, title: 'LoRAs', icon: Blend }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
     { id: 'image' as const, title: 'Image workflows', icon: Image, count: flows('image') }, { id: 'video' as const, title: 'Video workflows', icon: Video, count: flows('video') },
     { id: 'saved' as const, title: 'UI workflows', icon: PanelsTopLeft, count: view.saved.length },
@@ -173,28 +175,31 @@ const Open = ({ comfy }: { comfy: ComfyState }) =>
   <Button busy={comfy.busy === 'open'} disabled={!!comfy.busy || !(comfy.view!.folder || comfy.view!.running)} title="In your browser. It stays on until you stop it under Setup." onClick={() => void comfy.run('open', api.comfyOpen)}>Open ComfyUI</Button>;
 
 function Saved({ comfy, flows }: { comfy: ComfyState; flows: SavedFlow[] }) {
+  const [chosen, setChosen] = useState<FlowSource | null>(null);
   // The Hub writes other signs in a name as "-".
   const taken = new Set(comfy.view!.workflows.map((w) => w.name));
-  const plain = (name: string) => [...name].map((c) => (/[\p{L}\p{N}\-_ ]/u.test(c) ? c : '-')).join('').slice(0, 60).trim();
+  const plain = (name: string) => [...name].map((c) => (/[\p{L}\p{N}\-_. ]/u.test(c) ? c : '-')).join('').slice(0, 60).replace(/^[ .]+|[ .]+$/g, '');
   return (
-    <ul className="divide-y divide-line">
+    <><ul className="divide-y divide-line">
       {flows.map((w) => (
         <li key={w.name} className="flex items-center gap-4 py-2.5">
           <span className="min-w-0 flex-1"><b className="block truncate" title={w.name}>{w.name}</b>
             <span className="block text-[13px] text-muted">{MAKES[w.kind]} · {w.steps} nodes · {new Date(w.changed * 1000).toLocaleDateString()}</span>
             {w.lacks.length > 0 && <span className="block text-[13px] text-warn">! Not on this computer: {w.lacks.join(', ')}</span>}</span>
           {taken.has(plain(w.name)) ? <b className="text-[13px] text-good">✓ In the Hub</b>
-            : w.kind === 'image' || w.kind === 'video' ? <Button busy={comfy.busy === w.name} disabled={!!comfy.busy} title="Makes a model of it. ComfyUI is started for this if it rests." onClick={() => void comfy.run(w.name, () => api.comfyTakeWorkflow(w.name))}>Use in the Hub</Button>
+            : w.kind === 'image' || w.kind === 'video' ? <Button busy={comfy.busy === w.name} disabled={!!comfy.busy} title="Makes a model of it. ComfyUI is started for this if it rests." onClick={() => setChosen({ from: 'saved', name: w.name })}>{w.lacks.length ? 'Get what is missing' : 'Use in the Hub'}</Button>
             : <span className="text-[13px] text-muted">Only in ComfyUI</span>}
         </li>
       ))}
     </ul>
+    {chosen && <SetUp source={chosen} onClose={() => setChosen(null)} onDone={() => void comfy.run('', async () => {})} />}</>
   );
 }
 
 /** Workflows of one kind: those the Hub runs, and those that can be taken from ComfyUI. */
 export function ComfyFlows({ comfy, video }: { comfy: ComfyState; video: boolean }) {
   const { view, run, busy } = comfy;
+  const [chosen, setChosen] = useState<FlowSource | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const what = video ? 'videos' : 'pictures';
   const mine = view!.workflows.filter((w) => (w.kind === 'video') === video);
@@ -202,16 +207,18 @@ export function ComfyFlows({ comfy, video }: { comfy: ComfyState; video: boolean
   return (
     <div className="flex flex-col gap-4">
       <Card title="In the Hub" side={<>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => {
+        <input ref={file} type="file" accept=".json,application/json,.png,image/png" hidden onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
-          if (f) void f.text().then((text) => run('workflow', () => api.comfySaveWorkflow(f.name.replace(/\.json$/i, ''), text)));
+          if (!f) return;
+          void flowIn(f).then(({ name, text, plain }) => (plain ? setChosen({ from: 'file', name, text }) : run('workflow', () => api.comfySaveWorkflow(name, text))), (e) => comfy.setError(api.errorText(e)));
         }} />
-        <Button busy={busy === 'workflow'} disabled={!!busy} onClick={() => file.current?.click()}>Add a file</Button></>}>
+        <Button busy={busy === 'workflow'} disabled={!!busy} title="A workflow (.json), or a picture made with ComfyUI (.png), which holds its workflow" onClick={() => file.current?.click()}>Add a file</Button></>}>
         <p className="text-[13px] text-muted">Each is a model for {what}, like the others: your programs and the chat can use it. The Hub puts the words, the size and the seed in it.</p>
         {mine.length ? <ul className="mt-2">{mine.map((w) => (
           <li key={w.name} className="flex items-center border-t border-line py-1.5"><span className="flex-1">{w.name}</span><Button look="quiet" disabled={!!busy} aria-label={`Delete ${w.name}`} onClick={() => void run('delete', () => api.comfyDeleteWorkflow(w.name))}>Delete</Button></li>
-        ))}</ul> : <p className="mt-3">None yet. {saved.length ? 'Take one from below.' : 'Save one in ComfyUI, or add a file.'}</p>}
+        ))}</ul> : <p className="mt-3">None yet. {saved.length ? 'Take one from below.' : 'Get a ready one under Get workflows, save one in ComfyUI, or add a file.'}</p>}
+        {chosen && <SetUp source={chosen} onClose={() => setChosen(null)} onDone={() => void run('', async () => {})} />}
       </Card>
       {saved.length > 0 && <Card title="Saved in your ComfyUI" side={<Open comfy={comfy} />}><Saved comfy={comfy} flows={saved} /></Card>}
     </div>

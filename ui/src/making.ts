@@ -26,21 +26,21 @@ export async function improve(model: string, text: string, job: Job): Promise<st
 }
 
 /** They are kept as files at once; gives their paths. */
-export async function makePictures(session: string, body: Record<string, unknown>, change: boolean, job: Job): Promise<{ paths: string[]; row: Row | null; asked: string }> {
+export async function makePictures(session: string, body: Record<string, unknown>, change: boolean, job: Job): Promise<{ paths: string[]; row: Row | null; asked: string; seeds: number[] }> {
   const { status, raw, row } = await whole(change ? '/images/edits' : '/images/generations', body, job);
   if (status >= 300 || !status) throw new Error(api.problemIn(raw) || `The picture was not made (${status}).`);
-  let made: { b64_json: string; revised_prompt?: string }[];
+  let made: { b64_json: string; revised_prompt?: string; seed?: number }[];
   // Some servers answer 200 with an error.
   try { made = (JSON.parse(raw) as { data: typeof made }).data; if (!made.length) throw new Error(); } catch { throw new Error(api.problemIn(raw) || 'The model answered without a picture.'); }
   const paths: string[] = [];
   for (const d of made) paths.push(await api.keepMade('images', session, d.b64_json));
-  return { paths, row, asked: made[0]!.revised_prompt ?? '' };
+  return { paths, row, asked: made[0]!.revised_prompt ?? '', seeds: made.flatMap((d) => d.seed ?? []) };
 }
 
-export async function makeFilm(session: string, body: Record<string, unknown>, job: Job, onNote: (text: string) => void): Promise<{ paths: string[]; cost?: number; asked: string }> {
+export async function makeFilm(session: string, body: Record<string, unknown>, job: Job, onNote: (text: string) => void): Promise<{ paths: string[]; cost?: number; asked: string; seeds: number[] }> {
   const begun = await whole('/videos', body, job);
   if (begun.status >= 300 || !begun.status) throw new Error(api.problemIn(begun.raw) || `The video was not begun (${begun.status}).`);
-  const { id, revised_prompt: asked = '' } = JSON.parse(begun.raw) as { id: string; revised_prompt?: string };
+  const { id, revised_prompt: asked = '', seed } = JSON.parse(begun.raw) as { id: string; revised_prompt?: string; seed?: number };
   const start = Date.now();
   // One at a provider goes on there; only the waiting ends.
   let wake = () => {};
@@ -52,7 +52,7 @@ export async function makeFilm(session: string, body: Record<string, unknown>, j
     const past = Math.round((Date.now() - start) / 1000);
     onNote(`is being made… ${Math.floor(past / 60)}:${String(past % 60).padStart(2, '0')}`);
     const now = await api.ask({ path: `/videos/${id}` }).then((a) => { failures = 0; return JSON.parse(a.text) as { status: string; error?: unknown; usage?: { cost?: number } }; }, (e) => { if (++failures > 5) throw e; return null; });
-    if (now?.status === 'completed') return { paths: [await api.keepMade('videos', session, (await api.ask({ path: `/videos/${id}/content` })).base64)], cost: now.usage?.cost, asked };
+    if (now?.status === 'completed') return { paths: [await api.keepMade('videos', session, (await api.ask({ path: `/videos/${id}/content` })).base64)], cost: now.usage?.cost, asked, seeds: seed === undefined ? [] : [seed] };
     if (now && ['failed', 'cancelled', 'expired'].includes(now.status) && !job.stopped) throw new Error(`The video was not made: ${typeof now.error === 'string' ? now.error : (now.error as { message?: string } | undefined)?.message ?? now.status}`);
     if (!job.stopped) await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, 3000); });
   }

@@ -381,6 +381,8 @@ fn hugging_name(repo: &str, file: &str) -> String {
 
 pub struct Chosen {
     pub pack: Pack,
+    /// Where Civitai has a picture of what it does.
+    pub picture: Option<String>,
     pub words: String,
     pub adult: bool,
 }
@@ -425,7 +427,14 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
     }
     let key = format!("lora-{}", files[0].name.trim_end_matches(".safetensors"));
     let pack = Pack { id: key, name: found.name, good_for: String::new(), changes: false, video: false, license: found.license, page: found.page, files };
-    Ok(Chosen { pack, words: found.words, adult: found.adult })
+    Ok(Chosen { pack, picture: found.pictures.into_iter().next(), words: found.words, adult: found.adult })
+}
+
+/// Only from where Civitai keeps them. Without one the LoRA is as good.
+pub async fn picture(client: &Client, address: &str) -> Option<Vec<u8>> {
+    let ours = address.starts_with("https://image.civitai.com/");
+    let answer = client.get(address).timeout(std::time::Duration::from_secs(15)).send().await.ok().filter(|a| ours && a.status().is_success())?;
+    crate::upstream::read_limited(answer, 4 * 1024 * 1024).await.ok().map(|raw| raw.to_vec())
 }
 
 /// Where Civitai keeps the file, and its true size. The key goes only to Civitai itself, not to that place.

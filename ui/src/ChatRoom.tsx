@@ -11,17 +11,19 @@ import type { Message } from './context.ts';
 import { dataUrl, isFilm, lastFrame, readFile, urlOf } from './files.ts';
 import { gigabytes } from './live.ts';
 import { choices, count, inUse, moment, money, seconds } from './logic.ts';
-import LoraPick, { pickedLoras } from './LoraPick.tsx';
+import SettingsBar, { asked, modelsFor, remember } from './SettingsBar.tsx';
+import type { Making } from './SettingsBar.tsx';
 import { improve, makeFilm, makePictures, newJob } from './making.ts';
 import { Step, useDoings } from './Doings.tsx';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
 import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
+import { chatModel } from './Studio.tsx';
 import { Words } from './Words.tsx';
 import { useWork, Works } from './Works.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolServer } from './types.ts';
-import { Button, Confirm, cx, Field, IconButton, Input, Modal, ModelSelect, Note, Popover, Toggle } from './ui.tsx';
+import { Button, Confirm, cx, Field, IconButton, Input, Modal, ModelSelect, Note, Popover, Tabs, Toggle } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; items: Item[]; summary: Summary }
 /** `always`: this kind of question can be answered for good. */
@@ -150,6 +152,10 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const model = options.some((o) => o.id === chat.model) ? chat.model : options[0]?.id ?? '';
   const preferred = (s: Service) => { const all_ = choices(all.providers, all.aliases, s); return all_.find((o) => o.id === inUse(all.uses, s)[0])?.id ?? all_[0]?.id ?? ''; };
   const stt = preferred('stt');
+  const makes = (['images', 'video'] as const).filter((k) => preferred(k));
+  const [wantedKind, setMaking] = useState<Making>('images');
+  const making = makes.includes(wantedKind) ? wantedKind : makes[0] ?? 'images';
+  const [betterFirst, setBetterFirst] = useState(() => localStorage.getItem('improve-chat') === 'yes');
   const tts = preferred('tts');
   // Said while an answer is still being written: it is sent after it.
   const [heard, setHeard] = useState('');
@@ -286,17 +292,18 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       return found.length ? { text: `Ready to use now:\n${found.map((t) => `${t.call}: ${t.about.slice(0, 200)}`).join('\n')}` } : { failed: true, text: 'Nothing was found. Try other words.' };
     };
     const readyFor = async (kind: 'images' | 'video') => {
-      const { providers, aliases, uses } = await api.load();
-      const chosen = inUse(uses, kind)[0];
-      const local = (id: string) => !!providers.find((p) => id.startsWith(`${p.id}/`))?.local;
-      return choices(providers, aliases, kind).sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen)).map((m) => ({ id: m.id, local: local(m.id) }));
+      const all_ = await api.load();
+      const local = (id: string) => !!all_.providers.find((p) => id.startsWith(`${p.id}/`))?.local;
+      return modelsFor(all_, kind).map((m) => ({ id: m.id, local: local(m.id) }));
     };
+    // What is set in the bar comes before what the chat model asks for.
+    const extra = async (kind: Making, body: Record<string, unknown>, given: boolean) => ({ ...(await asked(kind, String(body.model), given, body)), ...(localStorage.getItem('improve-chat') === 'yes' && { improve: true }) });
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: async (body, change) => {
         setNote('is being made…');
-        try { const made = (await makePictures(now.id, { ...body, ...(await pickedLoras(String(body.model), change)) }, change, work.current)).paths; target = 'newest'; return made; } finally { setNote(''); }
+        try { const { paths: made, seeds } = await makePictures(now.id, { ...body, ...(await extra('images', body, change)) }, change, work.current); remember('images', seeds); target = 'newest'; return made; } finally { setNote(''); }
       },
-      film: async (body) => { try { return (await makeFilm(now.id, body, work.current, setNote)).paths; } finally { setNote(''); } },
+      film: async (body) => { try { const { paths: made, seeds } = await makeFilm(now.id, { ...body, ...(await extra('video', body, !!body.image)) }, work.current, setNote); remember('video', seeds); return made; } finally { setNote(''); } },
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
       picture: async (which) => {
         if (which === 'newest' && target === 'new') return [];
@@ -383,7 +390,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const ideas = ['Explain something to me in simple words', ...(chat.pictures && preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
-    <div className="grid h-full grid-cols-[220px_minmax(0,1fr)] min-[1300px]:grid-cols-[260px_minmax(0,1fr)]">
+    <div className="grid h-full grid-cols-[180px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[240px_minmax(0,1fr)_auto]">
       <aside className="flex min-h-0 flex-col gap-3 border-r border-line p-3">
         <Button className="w-full !py-2" disabled={busy} onClick={begin}><Plus size={16} aria-hidden />New chat</Button>
         <ul aria-label="Chats" className="min-h-0 flex-1 overflow-auto">
@@ -391,7 +398,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
             <li key={c.id} className={cx('group flex items-center rounded-lg pr-1', c.id === chat.id ? 'bg-accent-soft' : 'hover:bg-raised')}>
               <button type="button" disabled={busy} aria-current={c.id === chat.id} title={c.name} onClick={() => void open(c.id)}
                 className={cx('min-w-0 flex-1 truncate px-3 py-2 text-left', c.id === chat.id && 'font-semibold text-accent')}>{c.name || 'New chat'}</button>
-              <span className="flex opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+              <span className="flex w-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
                 <button type="button" className="rounded p-1.5 text-muted hover:text-ink" disabled={busy} aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setDialog({ kind: 'rename', entry: c })}><Pencil size={14} aria-hidden /></button>
                 <button type="button" className="rounded p-1.5 text-muted hover:text-bad" disabled={busy} aria-label={`Delete ${c.name}`} title="Delete" onClick={() => setDialog({ kind: 'delete', entry: c })}><Trash2 size={14} aria-hidden /></button>
               </span>
@@ -465,7 +472,6 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
                     <Works className="max-h-72 grid-cols-5" paths={paths} chosen={fresh_ ? [] : [chosen || (newest && 'path' in newest ? newest.path : ' ')]} onChoose={(next) => { setAim(next.length ? next : 'new'); close(); box.current?.focus(); }} /></>}
                   </Popover>
                 )}
-                {chat.pictures && <LoraPick model={preferred('images')} change={images.length > 0 || !!aimed} visible={visible} disabled={busy} small />}
                 <IconButton icon={rough && text === rough.now ? Undo2 : WandSparkles} name={improving ? 'Writing it better…' : rough && text === rough.now ? 'Back to my own words' : 'Write my message better'} className={cx(improving && 'animate-pulse')} disabled={busy || improving || !text.trim() || !model} onClick={() => void polish()} />
                 {stt ? <Microphone small label={writingDown ? 'Writing it down…' : 'Dictate'} disabled={writingDown || talk.hands !== 'off'} onDone={(f) => void dictated(f)} onError={setError} /> : <IconButton icon={Mic} name="Dictate" onClick={() => missing('stt')} />}
                 {talk.hands === 'off'
@@ -485,6 +491,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
           </div>
         </div>
       </div>
+      {chat.pictures && makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && (images.length > 0 || !!aimed)} like="As you ask for it"
+        top={makes.length > 1 && <Tabs label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
+        better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }} />}
       {dialog?.kind === 'rename' && <Rename entry={dialog.entry} onDone={(name) => {
         const { id } = dialog.entry;
         setDialog(null);

@@ -33,7 +33,7 @@ export function useWork(path: string, wanted = true): string | null {
 const tile = 'relative aspect-square w-full overflow-hidden rounded-lg border-2 bg-raised transition';
 const edge = (on: boolean) => (on ? 'border-accent' : 'border-transparent hover:border-line');
 
-function Tile({ path, on, onPick, onAlso }: { path: string; on: boolean; onPick: () => void; onAlso?: () => void }) {
+export function Tile({ path, on, onPick, onAlso }: { path: string; on: boolean; onPick: () => void; onAlso?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -64,8 +64,8 @@ export function Works({ paths, chosen, onChoose, onFiles, several, className }: 
   const words = 'flex flex-col items-center justify-center gap-1 text-[12px]';
   return (
     <div role="group" aria-label="What to work on" className={cx('grid content-start gap-1.5 overflow-y-auto', className)}>
-      <button type="button" aria-pressed={!chosen.length} onClick={() => onChoose([])} className={cx(tile, words, chosen.length ? 'border-transparent text-muted hover:border-line' : 'border-accent text-accent')}><Sparkles size={18} aria-hidden />New</button>
-      {onFiles && <button type="button" onClick={() => file.current?.click()} className={cx(tile, words, 'border-transparent text-muted hover:border-line')}><ImagePlus size={18} aria-hidden />Upload</button>}
+      <div><button type="button" aria-pressed={!chosen.length} onClick={() => onChoose([])} className={cx(tile, words, chosen.length ? 'border-transparent text-muted hover:border-line' : 'border-accent text-accent')}><Sparkles size={18} aria-hidden />New</button></div>
+      {onFiles && <div><button type="button" onClick={() => file.current?.click()} className={cx(tile, words, 'border-transparent text-muted hover:border-line')}><ImagePlus size={18} aria-hidden />Upload</button></div>}
       {onFiles && <input ref={file} type="file" multiple={several} accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { onFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />}
       {paths.map((p) => {
         const on = chosen.includes(p);

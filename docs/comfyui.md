@@ -11,6 +11,23 @@ program that asks for one.
    own models folder; nothing that is there is replaced.
 4. Choose the one in use under **Pictures**, or let programs ask for it by its name.
 
+## Get workflows
+
+The easiest way to new things: **Providers › ComfyUI › Get workflows** shows the workflows that come with ComfyUI, each with a picture and what it does: new pictures,
+changing a picture (upscale, background, light, colours…) and videos. Press **Set up**. You see every file it needs, which ones you have already and how much is
+left to download. One press more, and the Hub gets them, checks each by its SHA-256, puts it where ComfyUI looks for it and makes a model of the workflow. Then it is
+in the Playground under **Model**, and programs can use it.
+
+- Before anything is downloaded the Hub makes sure that it can run the workflow. Paid ones, those that need nodes of other people and those that work on a sound or a video are not in the list.
+- **Only what fits** hides what is too big for your graphics card to hold whole. Turn it off to see all: those work too, but slower.
+- When a workflow has a quick way (a “4 steps” or “Lightning” LoRA), the Hub turns it on.
+- The files come from Hugging Face. When the makers want an account, the window says so: [sign in](#loras) once.
+- The list is that of your ComfyUI: update ComfyUI and there are more.
+
+**A workflow you found or made** is set up the same way: **Add a file** under **Image workflows** or **Video workflows**, or **Get what is missing** beside one you saved in ComfyUI. The Hub finds the files
+whose addresses are written in it. A picture (`.png`) that ComfyUI saved holds its workflow and works too. If it needs nodes you do not have, the Hub names them and shows their
+page; it does not install them, because they are programs of other people. Get them in ComfyUI, under **Manager**.
+
 ## LoRAs
 
 **Providers › ComfyUI › LoRAs** lists the small files that teach a model a style, a character or a thing. The Hub reads from each file
@@ -37,8 +54,8 @@ Some makers on Hugging Face give a model only to people who signed in and agreed
 **Providers › LoRAs** (or paste a key that may only read), open the page of the model, agree there, and download it again. The same
 sign-in is used when you give the chat the address of such a model. The Hub may only read public models with it, nothing private.
 
-**For one picture:** in the Playground, under **Pictures** or in a chat, press the name of a LoRA and the next picture is made with it.
-The Hub adds the words it listens to. **How strong** sets it finer. It holds until you press **Back to the usual** or close the Hub, and what is on under Providers stays as it is. Programs do the same with
+**For one picture:** in the Playground the settings on the right have your LoRAs. Turn one on and the next picture is made with it.
+A switch, how strong it is, and its trigger words as little buttons are beside each. Only those that fit the model are shown, and what you choose is remembered. What is on under Providers stays as it is. Programs do the same with
 [`loras` in their request](connect.md#10-pictures).
 
 ## When it runs
@@ -55,8 +72,13 @@ downloaded by hand: its licence has to be accepted on Hugging Face.
 
 ## From the Playground
 
-**Pictures** makes a new picture, or changes one. Under **Works on** is everything you made or uploaded: press **New** for a new one, or choose a picture
+**Pictures** makes a new picture, or changes one. On the left is everything you made or uploaded: press **New** for a new one, or choose a picture
 and say what should change. The little **+** on others takes several at once. What was just made is chosen by itself.
+When you make several at once, they are shown side by side: press the one you want to go on with.
+
+**Settings**, on the right, holds the model, the shape and size, how many, your LoRAs, steps, CFG, the seed and what should not be in the picture. Only what the chosen model
+takes is there, and it is remembered. Press the seed under a picture to use it again. The bar folds away with the button at its top. In a chat the same bar
+sets what the chat makes; what is on **Auto** the chat chooses itself.
 
 **Write my prompt better first** lets the chat model in use correct your words and put them in the English that picture models understand. Under the
 picture you can read what it wrote. **Video** works the same way: it starts from the chosen picture, or goes on from the end of the chosen video.
@@ -76,10 +98,10 @@ The pictures are kept in a folder for each chat: **Open Generated Images**. [Vid
 ## Your own workflow
 
 **UI workflows** lists what you have saved in ComfyUI, with the files that are missing on this computer. **Open ComfyUI** opens it
-in your browser. **Use in the Hub** makes a model of a workflow for pictures or videos: `comfyui/workflow/<name>`, under **Image
+in your browser. **Use in the Hub**, or **Get what is missing**, makes a model of a workflow for pictures or videos: `comfyui/workflow/<name>`, under **Image
 workflows** or **Video workflows**. When you change it in ComfyUI later, delete it in the Hub and take it again.
 
-A file works too: **Add a file** takes a workflow saved from ComfyUI in either form (**Save** or **Export (API)**).
+A file works too: **Add a file** takes a workflow saved from ComfyUI in either form (**Save** or **Export (API)**), and a picture ComfyUI made.
 
 The Hub finds where the prompt, the size, the seed and the pictures go. To say it yourself write `%prompt%`, `%negative%`,
 `%width%`, `%height%` or `%seed%` in the workflow.

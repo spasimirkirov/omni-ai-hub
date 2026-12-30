@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, ReadyFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -40,13 +40,21 @@ export const status = () => invoke<Status>('status');
 export const unload = (engine: string, id: string) => invoke<void>('unload', { engine, id });
 export const comfySearch = () => invoke<number>('comfy_search');
 export const comfyOpen = () => invoke<void>('comfy_open');
-export const comfyTakeWorkflow = (name: string) => invoke<void>('comfy_take_workflow', { name });
+export const readyList = () => invoke<ReadyFlow[]>('ready_list');
+export const readyPicture = (id: string) => invoke<string | null>('ready_picture', { id });
+export const workflowPlan = (source: FlowSource) => invoke<FlowPlan>('workflow_plan', { source });
+/** Ends when everything is there. Gives the full name of the model. */
+export const workflowSetUp = (source: FlowSource) => invoke<string>('workflow_set_up', { source });
 export const comfyRest = () => invoke<void>('comfy_rest');
 /** Ends when the files are there: `comfyView` tells how far it is. Gives the name of the new model. */
 export const comfyGet = (id: string) => invoke<string>('comfy_get', { id });
 export const comfyCancel = (id: string) => invoke<void>('comfy_cancel', { id });
 export const comfySaveWorkflow = (name: string, text: string) => invoke<void>('comfy_save_workflow', { name, text });
 export const lorasView = () => invoke<LorasView>('loras_view');
+export const modelOptions = (model: string) => invoke<Takes>('model_options', { model });
+/** As base64; null when it has none. */
+export const loraPicture = (id: string) => invoke<string | null>('lora_picture', { id });
+export const loraPictureSet = (id: string, base64: string) => invoke<void>('lora_picture_set', { id, base64 });
 export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base: string; adult: boolean }) => invoke<void>('lora_set', { id, chosen });
 export const lorasAdults = (on: boolean) => invoke<void>('loras_adults', { on });
 export const civitaiView = () => invoke<CivitaiView>('civitai_view');

@@ -28,6 +28,8 @@ Your program needs no keys of providers and no list of models.
 | to make and change pictures | `POST /v1/images/generations`, `/v1/images/edits` | [10](#10-pictures) |
 | to correct what the user wrote | `POST /v1/hub/improve`, `"improve": true` | [10](#10-pictures) |
 | to make videos | `POST /v1/videos` | [11](#11-videos) |
+| the sizes, steps and limits of a picture or video model, for your own settings page | `GET /v1/hub/models/options` | [10](#what-can-be-set-for-a-model) |
+| ready workflows of ComfyUI, with all their files | `GET /v1/hub/workflows`, `POST /v1/hub/requests` | [6](#whole-workflows-of-comfyui) |
 | quick decisions, search by meaning | `POST /v1/decisions`, `/v1/embeddings`, `/v1/rerank` | [12](#12-decisions-embeddings-reranking) |
 | what an error means | | [13](#13-errors-and-limits) |
 | code to copy | | [14](#14-a-whole-example) |
@@ -178,7 +180,7 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 | `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
 | `compact` | `keep_tokens`, `compact_threshold`, `target_tokens`, `language`, `instructions` |
 | `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
-| `video` | `size`, `seconds`, `improve` |
+| `video` | `size`, `seconds`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
 
 `400 invalid_setting` says what is wrong. A voice is kept for the provider that was in use when you set it: with another one the Hub
@@ -261,6 +263,24 @@ without a question, until the user turns it off in Connections. A model that is 
 Errors: `400 unknown_model`, `too_big`, `unknown_language` or `invalid_voice`; `503 engine_not_running` (Ollama or LM Studio does not answer).
 Your program cannot delete models: the user does that.
 
+### Whole workflows of ComfyUI
+
+ComfyUI brings many ready workflows: upscale a picture, change its background, turn it into a video, and so on. The Hub sets one up with everything
+it needs, and then it is a model like any other. `GET /v1/hub/workflows?service=video&search=wan` lists those that can be had
+(`service` is `images` or `video`, both filters may be left out):
+
+```json
+{ "object": "list", "data": [{ "id": "comfyui/ready/video_wan2_2_14B_i2v", "name": "Wan 2.2 14B Image to Video", "about": "…", "service": "video", "tags": ["Image to Video", "Wan2.2"],
+  "pictures": 1, "size": 38010460570, "missing": 9500000000, "fit": "slower", "have": false, "model": null }] }
+```
+
+- `pictures` is how many it cannot do without. `size` is all of its files, `missing` about how much of that is not on this computer yet (0: only to be turned on).
+  `model` is what you send in a request; null until it is set up.
+- `GET /v1/hub/workflows/picture?id=comfyui/ready/video_wan2_2_14B_i2v` gives a small picture (WebP) for your list. It asks for your key, as every request does.
+- To have one: `POST /v1/hub/requests` with `{ "model": "comfyui/ready/video_wan2_2_14B_i2v" }`, exactly as for a [download](#download). The user is asked; the answer, the progress and
+  `DELETE` are the same. At the end `model` is its name, such as `comfyui/workflow/Wan 2.2 14B Image to Video`.
+- An empty list means that the user has no ComfyUI on this computer yet, or one that brings no workflows. Only workflows that take words and pictures are in it, and none that need nodes of others.
+
 ### Load, unload, what is loaded
 
 ```http
@@ -304,8 +324,7 @@ with an `id` from `GET /v1/hub`. The window of the Hub asks the user, and after 
 tool, gives it to your program. A provider that needs a key opens its page: the user types the key there, never in your program.
 **Always allow** covers providers that run on this computer, never a tool or one that is online.
 
-The answers are the same as for a model:
-Then `GET /v1/hub/requests/123` every second or two:
+The answers are the same as for a model. Ask `GET /v1/hub/requests/123` every second or two:
 
 | `status` | |
 |---|---|
@@ -474,14 +493,17 @@ POST /v1/images/generations
 { "model": "image", "prompt": "A lighthouse in the fog, oil painting", "size": "1024x1024", "n": 1 }
 ```
 
-The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, never a link, whatever the provider sends.
+The answer is always `{ "created": …, "data": [{ "b64_json": "…", "id": "pic_…", "seed": 42 }] }`, never a link, whatever the provider sends. `seed` is there for ComfyUI: send the same
+one with the same words and settings and the same picture comes back. Show it, so that the user can go on from a picture they like.
 
 - `n` is 1 to 10. For ComfyUI also `negative_prompt`, `seed`, `steps`, `cfg`; for providers that speak OpenAI's words `quality`,
   `style`, `background`, `output_format`. What does not fit the model in use is left out.
 - **LoRAs** (ComfyUI): small files that teach a model a style or a character. Without a word from you those the user turned on for the
   model are used. To choose: `"loras": ["ink-style", { "id": "my-hero", "strength": 0.8 }]`; `[]` means none. `GET /v1/hub/loras`
-  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `adult`. One for another kind of model is an error `400`.
+  lists them, so your program can let the user pick for each picture: `id`, `for` (the kind of model), `on`, `strength`, `words`, `triggers`, `picture`, `adult`. One for another kind of model is an error `400`.
   Those for adults are in the list only when the user has said they are 18 and wants them; they are never used for changing a picture.
+  **Trigger words** wake a LoRA. The Hub puts its usual ones (`words`) before the prompt. `triggers` are all that it knows: show them as little buttons and send
+  what was chosen, `{ "id": "my-hero", "words": ["red cloak"] }`; `[]` adds none. When `picture` is true, `GET /v1/hub/loras/picture?id=my-hero` gives a small one.
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
   `"images": ["data:image/png;base64,…"]` (or `[{ "image_url": "data:…" }]`). No links and no `mask`: say in words what to change. It needs a model that can do it.
@@ -498,6 +520,25 @@ The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, neve
   `video_from_picture`, or `message` for a chat message, which stays in its language.
 - On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
 
+### What can be set for a model
+
+Each model takes other things. Ask before you build your settings, and again when the user chooses another model:
+
+```http
+GET /v1/hub/models/options?model=comfyui/z_image_turbo_bf16        `image` or `video` for the one in use
+```
+
+```json
+{ "model": "comfyui/z_image_turbo_bf16", "service": "images", "sizes": { "normal": { "square": "1024x1024", "wide": "1216x832", "tall": "832x1216" }, "large": { "square": "1536x1536" } },
+  "n": 10, "seed": true, "steps": { "min": 1, "max": 30, "usual": 8 }, "cfg": { "min": 1, "max": 15, "usual": 1 }, "negative_prompt": true, "loras": "z-image",
+  "makes_new": true, "from_picture": false, "pictures": 0 }
+```
+
+- **What is missing, or is false, cannot be set: do not show it.** `sizes` are ready values for `size`; empty means the size is that of the picture you give. `seconds` is there for videos.
+- `loras` is the kind of model: show those of `GET /v1/hub/loras` with the same `for`. Without it the model takes none.
+- `pictures` is how many it cannot do without, `makes_new` whether words alone are enough, `from_picture` whether it takes a picture at all.
+- `404 model_not_found` when nothing is chosen, or the `model` is not known.
+
 ## 11. Videos
 
 They take minutes, so you start one and ask for it:
@@ -510,8 +551,9 @@ POST /v1/videos/vid_…/cancel    only one that is made on this computer
 ```
 
 `status` is `queued`, `pending` or `in_progress`, then `completed`, `failed` (see `error`) or `expired`. Treat a word you do not know as
-"not ready yet". To begin from a picture send it as `image` (`data:image/png;base64,…`); this works with the models on this computer. To go on from an
-earlier video, send its last frame. A video cannot be changed. `"improve": true` corrects the prompt first, as for [pictures](#10-pictures). What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
+"not ready yet". To begin from a picture send it as `image` (`data:image/png;base64,…`); this works with the models on this computer. A workflow that needs several, such as
+a first and a last one, takes them in this order as `images`. To go on from an
+earlier video, send its last frame. A video cannot be changed. `"improve": true` corrects the prompt first, as for [pictures](#10-pictures). What can be set for the model: [the same request as for pictures](#what-can-be-set-for-a-model). What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
 
 ## 12. Decisions, embeddings, reranking
 
@@ -679,6 +721,7 @@ with hub.audio.speech.with_streaming_response.create(model="tts", voice="auto", 
 - [ ] The port is read from `hub.json` at every start.
 - [ ] You ask for `chat`, `tts`, `stt`… and not for a model by name, unless the user picked one in your program.
 - [ ] `error.message` is shown to the user.
+- [ ] The settings for pictures and videos show only what `GET /v1/hub/models/options` says the model takes.
 - [ ] Models, voices and languages can be chosen in your own settings, from `GET /v1/hub/models`, and a missing one is downloaded with its progress shown.
 
 ## Rules

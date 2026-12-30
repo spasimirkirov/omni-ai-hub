@@ -1,23 +1,20 @@
-import { FolderOpen, Square } from 'lucide-react';
+import { FolderOpen, Repeat, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { isFilm, isPicture, lastFrame, readFile, sizeOf, urlOf } from './files.ts';
 import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from './logic.ts';
 import { makeFilm, makePictures, newJob, STOPPED } from './making.ts';
-import LoraPick, { pickedLoras } from './LoraPick.tsx';
-import { filmSize } from './pictures.ts';
+import SettingsBar, { asked, modelsFor, remember, useTakes, useWishes } from './SettingsBar.tsx';
 import { asCurl } from './snippets.ts';
 import { Step, useDoings } from './Doings.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
 import { useHub } from './state.tsx';
 import type { Everything } from './types.ts';
-import { Button, Card, Copy, cx, Field, ModelSelect, Note, Select, TextArea, Toggle } from './ui.tsx';
-import { useWork, Works } from './Works.tsx';
-
-const SIZES = [['1024x1024', 'Square'], ['1216x832', 'Wide'], ['832x1216', 'Tall'], ['1344x768', 'Very wide'], ['768x1344', 'Very tall']];
+import { Button, Copy, cx, Note } from './ui.tsx';
+import { Tile, useWork, Works } from './Works.tsx';
 
 /** Who writes the prompts better: the chat model in use, as for every program. */
-function chatModel(all: Everything): string {
+export function chatModel(all: Everything): string {
   const options = choices(all.providers, all.aliases, 'chat');
   const chosen = inUse(all.uses, 'chat')[0];
   return options.find((o) => o.id === chosen)?.id ?? '';
@@ -27,47 +24,66 @@ function Shown({ path }: { path: string }) {
   const src = useWork(path);
   if (src === null) return <p className="m-auto text-muted">This file is not there any more.</p>;
   if (!src) return null;
-  return isFilm(path) ? <video key={path} controls autoPlay loop src={src} className="m-auto max-h-[calc(100vh-270px)] max-w-full rounded-lg" /> : <img src={src} alt="What is chosen" className="m-auto max-h-[calc(100vh-270px)] max-w-full rounded-lg object-contain" />;
+  // In a box of its own, so that a picture of any size fits what room there is.
+  return isFilm(path) ? <video key={path} controls autoPlay loop src={src} className="absolute inset-0 m-auto max-h-full max-w-full rounded-lg" /> : <img src={src} alt="What is chosen" className="absolute inset-0 m-auto max-h-full max-w-full rounded-lg object-contain" />;
 }
 
-interface Made { path: string; facts: string; asked: string }
+interface Made { path: string; facts: string; asked: string; seed?: number }
+
+function Thumb({ path }: { path: string }) {
+  const src = useWork(path);
+  return !src ? null : isFilm(path) ? <video src={src} muted preload="metadata" className="size-8 rounded object-cover" /> : <img src={src} alt="" className="size-8 rounded object-cover" />;
+}
 
 /** Pictures, or videos: say what you want, for something new or for what is chosen. What was made is chosen next. */
 export default function Studio({ film, visible, paths, look }: { film: boolean; visible: boolean; paths: string[]; look: () => Promise<void> }) {
   const { all, base, go } = useHub();
   const kind = film ? 'video' : 'images';
   const Icon = ABILITY_ICONS[kind];
-  const [picked, setPicked] = useState('');
+  const wishes = useWishes(kind);
   const [prompt, setPrompt] = useState('');
-  const [size, setSize] = useState(SIZES[0]![0]!);
   const [chosen, setChosen] = useState<string[]>([]);
   const [shown, setShown] = useState('');
+  /** Several made at once, to choose from. */
+  const [batch, setBatch] = useState<string[]>([]);
   const [made, setMade] = useState<Made[]>([]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [better, setBetter] = useState(() => localStorage.getItem('improve') !== 'no');
   const [session] = useState(() => moment(new Date()));
+  const [code, setCode] = useState<Record<string, unknown>>({});
   const job = useRef(newJob());
   const [before, setBefore] = useState(0);
   const steps = useDoings(400, !!note).filter((d) => d.id > before && (d.app === '' || d.app === 'playground'));
   useEffect(() => { if (visible) setBetter(localStorage.getItem('improve') !== 'no'); }, [visible]);
 
-  const first = inUse(all.uses, kind)[0];
-  const options = choices(all.providers, all.aliases, kind).sort((a, b) => Number(b.id === first) - Number(a.id === first));
-  const model = options.some((o) => o.id === picked) ? picked : options[0]?.id ?? '';
+  const options = modelsFor(all, kind);
+  const model = options[0]?.id ?? '';
+  const { takes } = useTakes(model, visible);
   const writer = chatModel(all);
   const local = !!all.providers.find((p) => model.startsWith(`${p.id}/`))?.local;
   // A provider makes videos only from words here.
   const from = film && !local ? [] : chosen;
   const change = !film && from.length > 0;
-  const choose = (next: string[]) => { setChosen(next); setShown(next.at(-1) ?? ''); setError(''); };
+  const given = from.length > 0;
+  /** How many pictures the model cannot do without. */
+  const needs = takes?.model === model ? takes.pictures : 0;
+  const lacking = Math.max(0, needs - from.length);
+  const several = !film || needs > 1;
+  // What the bar adds, for "Copy as code".
+  useEffect(() => {
+    if (!visible || !model) return;
+    const timer = setTimeout(() => void asked(kind, model, given).then(setCode, () => {}), 300);
+    return () => clearTimeout(timer);
+  }, [visible, kind, model, given, wishes]);
+  const choose = (next: string[]) => { setChosen(next); setShown(next.at(-1) ?? ''); setBatch([]); setError(''); };
   const upload = async (files: File[]) => {
     try {
-      const given: string[] = [];
-      for (const f of files.filter(isPicture)) given.push(await api.keepMade('uploads', session, (await readFile(f)).split(',')[1] ?? ''));
-      if (!given.length) return;
+      const paths_: string[] = [];
+      for (const f of files.filter(isPicture)) paths_.push(await api.keepMade('uploads', session, (await readFile(f)).split(',')[1] ?? ''));
+      if (!paths_.length) return;
       await look();
-      choose(film ? given.slice(-1) : given.slice(0, 10));
+      choose(several ? [...(needs > 1 ? chosen : []), ...paths_].slice(-10) : paths_.slice(-1));
     } catch (e) { setError(api.errorText(e)); }
   };
   const run = async () => {
@@ -83,67 +99,75 @@ export default function Studio({ film, visible, paths, look }: { film: boolean; 
       const sources: string[] = [];
       for (const path of from) { const url = urlOf(path, await api.readMade(path)); sources.push(isFilm(path) ? await lastFrame(url) : url); }
       if (now.stopped) throw new Error(STOPPED);
-      let done: { paths: string[]; facts: string; asked: string };
+      let done: Omit<Made, 'path' | 'seed'> & { paths: string[]; seeds: number[] };
       if (film) {
-        const start = sources.at(-1);
-        const { width, height } = start ? await sizeOf(start) : { width: 0, height: 0 };
+        const start = sources[0];
+        const like = start ? await sizeOf(start) : null;
+        const more = await asked(kind, model, given, like ? { size: `${like.width}x${like.height}` } : {});
         setNote('Beginning the video…');
-        const { paths: files, cost, asked } = await makeFilm(session, { model, prompt: words, improve, ...(start && { image: start, size: filmSize(model, width, height) }) }, now, (t) => setNote(`The video ${t}`));
-        done = { paths: files, facts: [model, cost !== undefined && `cost $${cost}`].filter(Boolean).join(' · '), asked };
+        const { cost, ...rest } = await makeFilm(session, { model, prompt: words, improve, ...more, ...(sources.length > 1 ? { images: sources } : start && { image: start }) }, now, (t) => setNote(`The video ${t}`));
+        done = { ...rest, facts: [model, cost !== undefined && `cost $${cost}`].filter(Boolean).join(' · ') };
       } else {
-        setNote(change ? 'Changing the picture…' : 'Making the picture…');
-        const { paths: files, row, asked } = await makePictures(session, { model, prompt: words, improve, ...(await pickedLoras(model, change)), ...(change ? { images: sources.map((image_url) => ({ image_url })) } : { size }) }, change, now);
-        done = { paths: files, facts: row ? [`${row.provider}/${row.model}`, seconds(row.total_ms), row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`].filter(Boolean).join(' · ') : '', asked };
+        const more = await asked(kind, model, given);
+        setNote(change ? 'Changing the picture…' : Number(more.n) > 1 ? `Making ${String(more.n)} pictures…` : 'Making the picture…');
+        const { row, ...rest } = await makePictures(session, { model, prompt: words, improve, ...more, ...(change && { images: sources.map((image_url) => ({ image_url })) }) }, change, now);
+        done = { ...rest, facts: row ? [`${row.provider}/${row.model}`, seconds(row.total_ms), row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`].filter(Boolean).join(' · ') : '' };
       }
-      setMade((before) => [...done.paths.map((path) => ({ path, facts: done.facts, asked: done.asked })), ...before]);
+      remember(kind, done.seeds);
+      setMade((before) => [...done.paths.map((path, i) => ({ path, facts: done.facts, asked: done.asked, seed: done.seeds[i] })), ...before]);
       setPrompt('');
       await look();
       const last = done.paths.at(-1)!;
-      // The next words change this picture. A video starts from words again, unless one is chosen.
-      if (film) setShown(last); else choose([last]);
+      // The next words change this picture; of several the user chooses one. A video starts from words again, unless one is chosen.
+      if (film) setShown(last); else if (done.paths.length > 1) { choose([]); setBatch(done.paths); } else choose([last]);
     } catch (e) { if (!now.stopped) setError(api.errorText(e)); } finally { setNote(''); }
   };
   if (!options.length) return <div className="p-5"><Note side={<Button look="main" onClick={() => go('providers', kind)}>Add a provider</Button>}>No model for {SERVICE_LABELS[kind]} is on yet.</Note></div>;
   const about = made.find((m) => m.path === shown);
   const many = from.length > 1;
-  const does = film ? (from.length ? (isFilm(from[0]!) ? 'The new video goes on from the end of this one.' : 'The video starts from the chosen picture.') : 'A new video, from your words.')
-    : many ? `A picture out of the ${from.length} chosen ones.` : change ? 'Changes the chosen picture. For another one press New.' : 'A new picture, from your words.';
+  const does = lacking ? (needs === 1 ? 'This model needs a picture: choose one on the left, or upload it' : `This model needs ${needs} pictures, ${from.length} chosen: press + on the others, in their order`)
+    : film && many ? `A video from these ${from.length} pictures, in this order` : film ? (!local ? '! An online model makes videos only from words here, and one can cost a few dollars.' : from.length ? (isFilm(from[0]!) ? 'Goes on from the end of this video' : 'Starts from this picture') : 'A new video, from your words')
+    : many ? `A picture out of these ${from.length}` : change ? 'Changes this picture' : 'A new picture, from your words';
+  const setSeed = (seed: number) => { remember(kind, [seed]); void navigator.clipboard.writeText(String(seed)); };
   return (
-    <div className="grid h-full gap-4 overflow-auto p-5 min-[1000px]:grid-cols-[400px_minmax(0,1fr)]" onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) void upload(f); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload([...e.dataTransfer.files]); }}>
-      <Card className="flex min-h-0 flex-col">
-        <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void run(); }}>
-          <Field label="Model">{(id) => <ModelSelect id={id} label="Model" value={model} onChange={setPicked} options={options} />}</Field>
-          <TextArea label="Prompt" placeholder={film ? 'What should happen in the video?' : change ? 'What should change in the picture?' : 'What should be in the picture?'} value={prompt} onChange={setPrompt} onEnter={() => void run()} />
-          {!film && <LoraPick model={model} change={change} visible={visible} disabled={!!note} />}
-          <div className="flex items-center gap-2" title={writer ? `${writer} corrects your words and writes them the way the model likes them.` : 'Choose a chat model first, under Models in use.'}>
-            <Toggle label="Write my prompt better first" disabled={!writer} on={better && !!writer} onChange={(on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); }} />
-            <span className="min-w-0 truncate">Write my prompt better first <span className="text-[13px] text-muted">{writer ? `with ${writer.slice(writer.lastIndexOf('/') + 1)}` : 'needs a chat model'}</span></span>
-          </div>
-          {!film && <Select aria-label="Size" disabled={change} value={change ? '' : size} onChange={(e) => setSize(e.target.value)}>{change && <option value="">As the chosen picture</option>}{SIZES.map(([id, name]) => <option key={id} value={id}>{name}, {id!.replace('x', ' × ')}</option>)}</Select>}
-          <div className="flex gap-2">
-            {note ? <Button className="flex-1" onClick={() => { job.current.stopped = true; job.current.stop(); setNote('Stopping…'); }}><Square size={13} fill="currentColor" aria-hidden />Stop</Button>
-              : <Button look="main" type="submit" className="flex-1" disabled={!prompt.trim()}>{change ? (many ? 'Make it' : 'Change it') : 'Make it'}</Button>}
-            <Copy label="Copy as code" text={asCurl(base, film ? '/videos' : change ? '/images/edits' : '/images/generations', { model, prompt: prompt || 'A fox in the snow', ...(better && !!writer && { improve: true }), ...(change ? { images: from.map(() => ({ image_url: 'data:image/png;base64,…' })) } : film ? from.length > 0 && { image: 'data:image/png;base64,…' } : { size }) })} />
-          </div>
-          <div className="border-t border-line pt-3"><b>Works on</b><p className={cx('text-[13px]', film && !local ? 'text-warn' : 'text-muted')}>{film && !local ? '! An online model makes videos only from words here, and one can cost a few dollars.' : does}</p></div>
-          <Works className={cx('max-h-[420px] min-h-32 flex-1 grid-cols-4 pr-1', film && !local && 'pointer-events-none opacity-40')} paths={film ? paths : paths.filter((p) => !isFilm(p))} chosen={from} onChoose={choose} onFiles={(f) => void upload(f)} several={!film} />
-        </form>
-      </Card>
-      <Card className="flex min-h-[420px] flex-col">
-        <div className="flex min-h-0 flex-1 flex-col" aria-live="polite">
-          {error && <div className="mb-3"><Note tone="bad">{error}</Note></div>}
+    <div className="grid h-full grid-cols-[92px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[176px_minmax(0,1fr)_auto]" onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) void upload(f); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload([...e.dataTransfer.files]); }}>
+      <Works className={cx('thin min-h-0 border-r border-line p-2 min-[1300px]:grid-cols-2', film && !local && 'pointer-events-none opacity-40')} paths={film ? paths : paths.filter((p) => !isFilm(p))} chosen={from} onChoose={choose} onFiles={(f) => void upload(f)} several={several} />
+      <div className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
+        <div className="relative flex min-h-0 flex-1 flex-col" aria-live="polite">
+          {error && <div className="absolute inset-x-0 top-0 z-10"><Note tone="bad" side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setError('')}>✕</Button>}>{error}</Note></div>}
           {note ? <div className="m-auto flex flex-col items-center gap-3 text-muted"><span className="size-7 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden /><p role="status">{note}</p>{steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-4).map((s) => <Step key={s.id} step={s} />)}</ul>}</div>
             : shown ? <Shown path={shown} />
-            : <div className="m-auto flex flex-col items-center gap-3 text-muted"><Icon size={34} strokeWidth={1.4} aria-hidden /><p>{film ? 'Your video comes here.' : 'Your picture comes here.'}</p></div>}
+            : batch.length ? <div role="group" aria-label="What was made now" className="m-auto grid max-h-full w-full max-w-[720px] grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2 overflow-y-auto">{batch.map((p) => <Tile key={p} path={p} on={false} onPick={() => { setChosen([p]); setShown(p); }} />)}</div>
+            : <div className="m-auto flex flex-col items-center gap-3 text-muted"><Icon size={40} strokeWidth={1.2} aria-hidden /><p>{film ? 'Your video comes here.' : 'Your picture comes here.'}</p></div>}
         </div>
-        <div className="mt-3 flex min-h-9 items-end gap-3">
-          <div className="min-w-0 flex-1 text-[13px] text-muted select-text">
-            {!note && about?.asked && <details><summary className="cursor-pointer">The prompt it got</summary><p className="mt-1 text-ink">{about.asked}</p></details>}
-            {!note && about && <p className="truncate">{about.facts}</p>}
+        <div className="flex min-h-8 items-center gap-3 text-[13px] text-muted">
+          <div className="min-w-0 flex-1 select-text">
+            {!note && about?.asked && <details className="relative"><summary className="cursor-pointer">The prompt it got</summary><p className="absolute bottom-full left-0 z-20 mb-1 max-h-60 max-w-xl overflow-y-auto rounded-xl border border-line bg-panel p-3 text-ink shadow-2xl">{about.asked}</p></details>}
+            {!note && about && <p className="truncate" title={about.facts}>{about.facts}</p>}
+            {!note && !shown && batch.length > 0 && <p>Press one to go on with it.</p>}
           </div>
-          <Button title="Open the folder with everything made here" onClick={() => void api.openMade(film ? 'videos' : 'images', null).catch((e) => setError(api.errorText(e)))}><FolderOpen size={15} aria-hidden />Folder</Button>
+          {!note && batch.length > 0 && shown && <Button look="quiet" className="!px-2 !py-1" onClick={() => { setChosen([]); setShown(''); }}>All {batch.length}</Button>}
+          {!note && about?.seed !== undefined && <button type="button" title="Copies the seed. Last one, in the settings, now means this seed" onClick={() => setSeed(about.seed!)} className="inline-flex items-center gap-1 hover:text-ink"><Repeat size={13} aria-hidden />Seed {about.seed}</button>}
+          <Button look="quiet" className="!px-2 !py-1 !text-muted hover:!text-ink" title="Open the folder with everything made here" onClick={() => void api.openMade(film ? 'videos' : 'images', null).catch((e) => setError(api.errorText(e)))}><FolderOpen size={15} aria-hidden />Folder</Button>
         </div>
-      </Card>
+        <form className="rounded-2xl border border-line bg-panel p-3 shadow-lg transition focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void run(); }}>
+          <div className="mb-1 flex h-8 items-center gap-2 px-1 text-[13px]">
+            {from.slice(0, 5).map((p) => <Thumb key={p} path={p} />)}
+            <span className={cx('min-w-0 truncate', lacking || film && !local ? 'text-warn' : 'text-muted')} title={does}>{does}</span>
+            {from.length > 0 && <button type="button" title="Begin something new instead" onClick={() => choose([])} className="rounded p-1 text-muted hover:text-ink"><X size={14} aria-hidden /><span className="sr-only">Begin something new instead</span></button>}
+          </div>
+          <textarea aria-label="Prompt" rows={2} placeholder={film ? 'What should happen in the video?' : change ? 'What should change in the picture?' : 'What should be in the picture?'} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void run(); } }}
+            className="block max-h-48 min-h-14 w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed [field-sizing:content] placeholder:text-muted/70 focus:outline-none" />
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <Copy look="quiet" label="Copy as code" text={asCurl(base, film ? '/videos' : change ? '/images/edits' : '/images/generations', { model, prompt: prompt || 'A fox in the snow', ...(better && !!writer && { improve: true }), ...code, ...(change ? { images: from.map(() => ({ image_url: 'data:image/png;base64,…' })) } : film && given && { image: 'data:image/png;base64,…' }) })} />
+            {note ? <Button className="w-32" onClick={() => { job.current.stopped = true; job.current.stop(); setNote('Stopping…'); }}><Square size={13} fill="currentColor" aria-hidden />Stop</Button>
+              : <Button look="main" type="submit" className="w-32" disabled={!prompt.trim() || lacking > 0}>{change && !many ? 'Change it' : wishes.n > 1 && !film ? `Make ${wishes.n}` : 'Make it'}</Button>}
+          </div>
+        </form>
+      </div>
+      <SettingsBar kind={kind} place="studio" visible={visible} given={given} like={film ? (given ? 'As what it starts from' : 'Wide') : 'Square'}
+        better={{ on: better, writer, set: (on) => { setBetter(on); localStorage.setItem('improve', on ? 'yes' : 'no'); } }} />
     </div>
   );
 }

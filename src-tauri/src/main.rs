@@ -12,6 +12,7 @@ mod comfy_flows;
 mod comfy_get;
 mod comfy_loras;
 mod comfy_lora_shop;
+mod comfy_ready;
 mod comfy_recipes;
 mod config;
 mod connect;
@@ -52,6 +53,7 @@ mod store;
 mod tiktok;
 mod tool_door;
 mod tool_specs;
+mod takes;
 mod tools;
 #[cfg(test)]
 mod tools_tests;

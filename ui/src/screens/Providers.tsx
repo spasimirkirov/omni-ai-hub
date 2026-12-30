@@ -4,6 +4,7 @@ import * as api from '../api.ts';
 import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
+import { GetWorkflows } from '../GetWorkflows.tsx';
 import GetLoras from '../GetLoras.tsx';
 import GetModels from '../GetModels.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
@@ -386,6 +387,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
             {tab === 'models' && list}
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
+            {tab === 'ready' && <GetWorkflows folder={!!mine.view!.folder} onDone={() => void mine.run('', async () => {})} />}
             {tab === 'loras' && <Loras using={inUse(all.uses, 'images')[0] ?? ''} />}
             {tab === 'getloras' && <GetLoras using={inUse(all.uses, 'images')[0] ?? ''} onMine={() => setTab('loras')} />}
             {tab === 'get' && (gets ? <GetModels engine={preset.id} name={preset.id === 'ollama-local' ? 'Ollama' : 'LM Studio'} here={[...(offered ?? []), ...models].map((m) => m.id)} onDone={async () => { await reload(); setOffered(null); first.current(); }} /> : <ComfyGet comfy={mine} />)}

@@ -104,9 +104,10 @@ The Hub takes a finished recording. Live transcription while you speak is not su
 |---|---|---|
 | Quick drafts, many pictures | FLUX Klein | OpenRouter, DeepInfra |
 | Better quality | FLUX, Seedream, GPT Image, Gemini image models | OpenRouter; GPT Image also from OpenAI |
+| On your computer | FLUX Klein (also changes a picture), Z-Image Turbo, Qwen Image Edit (keeps the same person) | [ComfyUI](comfyui.md), **Get models** |
+| Upscaling, another background or light, many styles | the workflows that come with ComfyUI | ComfyUI, [**Get workflows**](comfyui.md#get-workflows) |
 
-The Hub makes pictures from text. It **cannot send a reference picture yet**, so the same character
-will not look the same every time.
+To keep a character the same, give its picture with your words and use a model that can change pictures.
 
 ### Memory and search
 

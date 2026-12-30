@@ -74,13 +74,15 @@ leaves it running in the tray.
 - **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the
   Playground; programs ask with [`POST /v1/hub/compact`](docs/connect.md#make-a-long-conversation-shorter).
 - **Pictures and short videos with your own ComfyUI**, installed or portable, also with your LoRAs and a search for new ones in Civitai and Hugging Face: [how it works](docs/comfyui.md).
+- **Whole ComfyUI workflows with one press:** choose what you want to do from the pictures, and the Hub downloads every file the workflow needs and makes a model of it.
+  [How it works](docs/comfyui.md#get-workflows)
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
 - **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:
-  something new, or anything you made or uploaded. Your chat model corrects the prompt first. Programs can ask for the same. [How it works](docs/comfyui.md#from-the-playground)
+  something new, or anything you made or uploaded. A bar on the right has the size, the LoRAs with their trigger words, the seed and all else that the chosen model takes. Your chat model corrects the prompt first. Programs can ask for the same. [How it works](docs/comfyui.md#from-the-playground)
 
 The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).
@@ -93,6 +95,8 @@ The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs
 |---|---|
 | `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added |
 | `GET /v1/hub/loras` | [the LoRAs for pictures](docs/connect.md#10-pictures): which model each is for and which are on |
+| `GET /v1/hub/models/options` | [what can be set](docs/connect.md#what-can-be-set-for-a-model) for a picture or video model: sizes, steps, seconds… |
+| `GET /v1/hub/workflows` | [ready workflows of ComfyUI](docs/connect.md#whole-workflows-of-comfyui) and what each still needs |
 | `GET /v1/hub/models` | [every model for this computer](docs/connect.md#6-get-and-control-models): what is here and what can be downloaded |
 | `POST /v1/hub/requests`, `GET` and `DELETE /v1/hub/requests/{id}` | download a model, or add a tool or a provider: ask, follow, stop |
 | `POST /v1/hub/load`, `/v1/hub/unload`, `GET /v1/hub/loaded` | what is in memory |

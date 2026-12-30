@@ -370,11 +370,82 @@ impl Comfy {
         self.workflows().into_iter().map(|name| Flow { kind: comfy_flows::kind(&self.read_workflow(&name).unwrap_or_default()), name }).collect()
     }
 
-    /// One that is saved in ComfyUI becomes a model. Gives its name.
-    pub async fn take_workflow(&self, provider: &Provider, name: &str) -> Result<String, String> {
+    fn packages(copy: &Copy) -> Vec<PathBuf> {
+        let mut all = crate::comfy_ready::packages(&copy.python);
+        // A copy of Comfy Desktop may have them only in the Python its own one was made from.
+        all.extend(python_in(&copy.folder.join("standalone-env")).iter().flat_map(|p| crate::comfy_ready::packages(p)));
+        all
+    }
+
+    /// The workflows that come with ComfyUI and can be set up here.
+    pub async fn ready_ones(&self) -> Vec<crate::comfy_ready::Ready> {
+        let Some(copy) = self.chosen().await else { return vec![] };
+        let have = self.workflows();
+        tokio::task::spawn_blocking(move || {
+            let there = crate::comfy_disk::names(&copy.model_folders(), &copy.settings());
+            crate::comfy_ready::offers(&Comfy::packages(&copy), &there, &have, &machine::look())
+        }).await.unwrap_or_default()
+    }
+
+    pub async fn ready_picture(&self, id: String) -> Option<Vec<u8>> {
+        let copy = self.chosen().await?;
+        tokio::task::spawn_blocking(move || crate::comfy_ready::picture(&Comfy::packages(&copy), &id)).await.ok()?
+    }
+
+    async fn info(&self, provider: &Provider) -> Result<Value, String> {
+        self.ready(provider).await.map_err(|e| e.message)?;
+        get(&self.client, format!("{}/object_info", base(provider))).await.ok_or("ComfyUI stopped answering.".into())
+    }
+
+    /// What it takes to use this workflow. ComfyUI is started for it, as only it knows its nodes.
+    async fn planned(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<(crate::comfy_ready::Plan, Value), String> {
+        use crate::comfy_ready::Source::*;
         let copy = self.chosen().await.ok_or("Choose your ComfyUI first")?;
-        let flow = comfy_flows::open(&copy.flows(), name).ok_or("This workflow is not there any more")?;
-        self.add_workflow(provider, name, &flow.to_string()).await
+        let gone = "This workflow is not there any more";
+        let (name, flow) = match source {
+            Ready { id } => {
+                let (packages, id) = (Comfy::packages(&copy), id.clone());
+                tokio::task::spawn_blocking(move || {
+                    let name = crate::comfy_ready::list(&packages).iter().find(|r| r.id == id)?.name.clone();
+                    Some((name, crate::comfy_ready::open(&packages, &id)?))
+                }).await.ok().flatten().ok_or(gone)?
+            }
+            Saved { name } => (name.clone(), comfy_flows::open(&copy.flows(), name).ok_or(gone)?),
+            File { name, text } => (name.clone(), serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?),
+        };
+        if !comfy_flows::is_from_the_window(&flow) {
+            return Err("This one is made for programs already and does not say what it needs.".into());
+        }
+        let info = self.info(provider).await?;
+        let folders = crate::comfy_ready::needs(&flow).into_iter().map(|n| n.folder).collect();
+        let there = tokio::task::spawn_blocking(move || crate::comfy_disk::by_folder(&folders, &copy.model_folders(), &copy.settings())).await.unwrap_or_default();
+        let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
+        Ok((crate::comfy_ready::plan(&crate::engine::client(), &name, &flow, &info, &there, &machine, key).await, flow))
+    }
+
+    pub async fn plan(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<crate::comfy_ready::Plan, String> {
+        Ok(self.planned(provider, source, key).await?.0)
+    }
+
+    /// Downloads what is missing and makes a model of the workflow. Looked at again: what was shown is not believed.
+    pub async fn set_up(&self, provider: &Provider, source: &crate::comfy_ready::Source, key: Option<&str>) -> Result<String, String> {
+        let (plan, flow) = self.planned(provider, source, key).await?;
+        let pack = plan.pack.filter(|_| plan.problem.is_empty()).ok_or(plan.problem)?;
+        if !pack.files.is_empty() {
+            let models = self.models_folder().ok_or("Choose the folder of your ComfyUI first, so the Hub knows where the files go.")?;
+            self.downloads.get(&pack, None, &models).await?;
+        }
+        // It may have gone to rest meanwhile, and it has new files now.
+        let info = self.info(provider).await?;
+        let mut graph = comfy_flows::for_programs(&flow, &info)?;
+        let lacks = crate::comfy_ready::settle(&mut graph, &info);
+        if !lacks.is_empty() {
+            return Err(format!("ComfyUI does not see {} yet. Start it again and press Set up once more: nothing is downloaded twice.", lacks.join(", ")));
+        }
+        if matches!(source, crate::comfy_ready::Source::Ready { .. }) {
+            crate::comfy_ready::hurry(&mut graph);
+        }
+        self.keep_workflow(&plan.name, &graph)
     }
 
     /// One from its window is rewritten for programs first; only ComfyUI itself knows the fields of its nodes, so it is started.
@@ -383,19 +454,23 @@ impl Comfy {
         if !comfy_flows::is_from_the_window(&flow) {
             return self.save_workflow(name, text);
         }
-        self.ready(provider).await.map_err(|e| e.message)?;
-        let info = get(&self.client, format!("{}/object_info", base(provider))).await.ok_or("ComfyUI stopped answering.")?;
-        self.save_workflow(name, &comfy_flows::for_programs(&flow, &info)?.to_string())
+        let info = self.info(provider).await?;
+        let mut graph = comfy_flows::for_programs(&flow, &info)?;
+        crate::comfy_ready::settle(&mut graph, &info);
+        self.keep_workflow(name, &graph)
     }
 
     pub fn save_workflow(&self, name: &str, text: &str) -> Result<String, String> {
-        let workflow: Value = serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?;
-        if matches!(comfy_flows::kind(&workflow), "audio" | "3d") {
+        self.keep_workflow(name, &serde_json::from_str(text).map_err(|_| "This file is not valid JSON")?)
+    }
+
+    fn keep_workflow(&self, name: &str, workflow: &Value) -> Result<String, String> {
+        if matches!(comfy_flows::kind(workflow), "audio" | "3d") {
             return Err("The Hub runs workflows that make pictures or videos. This one makes something else.".into());
         }
-        recipes::fill_in(&workflow, &Wish { prompt: "test".into(), width: 1024, height: 1024, ..Default::default() })?;
-        let name: String = name.trim().trim_end_matches(".json").chars().map(|c| if c.is_alphanumeric() || "-_ ".contains(c) { c } else { '-' }).take(60).collect();
-        let name = name.trim().to_string();
+        recipes::fill_in(workflow, &Wish { prompt: "test".into(), width: 1024, height: 1024, pictures: vec!["a.png".into(); 10], ..Default::default() })?;
+        let name: String = name.trim().trim_end_matches(".json").chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '-' }).take(60).collect();
+        let name = name.trim_matches([' ', '.']).to_string();
         if name.is_empty() {
             return Err("Give it a name".into());
         }
@@ -486,7 +561,7 @@ impl Comfy {
 
     /// The LoRAs it has, with what the user said about each.
     pub async fn loras(&self, provider: &Provider) -> Vec<crate::comfy_loras::Lora> {
-        let chosen = self.store.config().loras.clone();
+        let (chosen, kept) = (self.store.config().loras.clone(), self.lora_pictures());
         let copy = if self.is_mine(provider) { self.chosen().await } else { None };
         let names = if copy.is_none() { self.seen(provider).await.map(|f| f.loras).unwrap_or_default() } else { vec![] };
         tokio::task::spawn_blocking(move || {
@@ -494,8 +569,37 @@ impl Comfy {
                 Some(copy) => crate::comfy_disk::loras(&copy.model_folders(), &copy.settings()),
                 None => names.into_iter().map(|n| (n, None)).collect(),
             };
-            crate::comfy_loras::all(&files, &chosen)
+            crate::comfy_loras::all(&files, &chosen, &kept)
         }).await.unwrap_or_default()
+    }
+
+    /// The pictures of LoRAs the Hub keeps itself.
+    fn lora_pictures(&self) -> PathBuf {
+        self.dir.join("lora-pictures")
+    }
+
+    pub async fn lora_picture(&self, provider: &Provider, id: &str, adults: bool) -> Option<Vec<u8>> {
+        let lora = self.loras(provider).await.into_iter().find(|l| l.id == id && (adults || !l.adult))?;
+        let kept = self.lora_pictures();
+        tokio::task::spawn_blocking(move || crate::comfy_loras::picture(&kept, &lora)).await.ok()?
+    }
+
+    pub fn keep_lora_picture(&self, id: &str, raw: &[u8]) -> Result<(), String> {
+        if !crate::comfy_loras::is_picture(raw) || raw.len() > 4 * 1024 * 1024 {
+            return Err("This is not a small picture.".into());
+        }
+        let kept = self.lora_pictures();
+        std::fs::create_dir_all(&kept).and_then(|()| std::fs::write(crate::comfy_loras::own_picture(&kept, id), raw)).map_err(|e| format!("The picture could not be kept: {e}"))
+    }
+
+    /// What can be set for this model. None: ComfyUI does not have it, or cannot be asked now.
+    pub async fn takes(&self, provider: &Provider, model: &str, film: bool) -> Option<crate::takes::Takes> {
+        if let Some(name) = model.strip_prefix(OWN) {
+            let flow = self.read_workflow(self.workflows().iter().find(|w| *w == name)?).ok()?;
+            return crate::takes::of_workflow(model, film, |wish| recipes::fill_in(&flow, wish));
+        }
+        let files = self.seen(provider).await?;
+        crate::takes::of_workflow(model, film, |wish| recipes::workflow(model, &files, wish))
     }
 
     /// Where the user puts new ones.

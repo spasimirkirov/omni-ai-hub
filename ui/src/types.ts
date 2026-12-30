@@ -86,6 +86,14 @@ export interface ToolDraft { name: string; runs: string; secrets: string[] }
 export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
+/** A workflow that comes with ComfyUI. */
+export interface ReadyFlow { id: string; name: string; about: string; video: boolean; tags: string[]; pictures: number; size: number; missing: number; fit: Fit; have: boolean }
+export type FlowSource = { from: 'ready'; id: string } | { from: 'saved'; name: string } | { from: 'file'; name: string; text: string };
+/** What a workflow needs, before anything is downloaded. `problem`: why it cannot be used. */
+export interface FlowPlan {
+  name: string; video: boolean; pictures: number; files: { folder: string; name: string; size: number; here: boolean; page: string }[]; missing: number; fit: Fit;
+  unknown: string[]; nodes: { node: string; pack: string; page: string }[]; problem: string;
+}
 export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 export interface ComfyView {
@@ -95,7 +103,13 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
-export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; adult: boolean; helper: boolean }
+export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; triggers: string[]; picture: boolean; adult: boolean; helper: boolean }
+export interface Range { min: number; max: number; usual: number }
+/** What can be set for a picture or a video with one model; what is missing cannot. */
+export interface Takes {
+  model: string; service: 'images' | 'video'; sizes: Record<string, Record<string, string>>; n: number; seed: boolean; steps?: Range; cfg?: Range; negative_prompt: boolean; seconds?: Range;
+  loras?: string; makes_new: boolean; from_picture: boolean; pictures: number;
+}
 export interface CivitaiView { address: string; own_address: string; key_hint: string; who: string | null; ended: boolean }
 export interface HuggingFaceView { key_hint: string; who: string | null; ended: boolean }
 export interface FoundLora {

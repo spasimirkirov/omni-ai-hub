@@ -32,7 +32,7 @@ export function Step({ step, side }: { step: Pick<Doing, 'text' | 'state' | 'too
 }
 
 /** One line of the menu that is always there, so that nothing moves when it fills. */
-export function DoingNow() {
+export function DoingNow({ narrow }: { narrow?: boolean }) {
   const now = useDoings(1000).findLast((d) => d.state === 'now');
-  return <p role="status" className="h-5 truncate px-2 text-[12px] text-accent" title={now?.text}>{now && `${now.text}…`}</p>;
+  return <p role="status" className="h-5 truncate px-2 text-[12px] text-accent" title={now?.text}>{now && (narrow ? <><span className="mx-auto mt-1 block size-2.5 animate-pulse rounded-full bg-accent" aria-hidden /><span className="sr-only">{now.text}</span></> : `${now.text}…`)}</p>;
 }

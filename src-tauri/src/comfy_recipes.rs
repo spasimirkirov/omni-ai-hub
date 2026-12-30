@@ -468,6 +468,88 @@ pub fn workflow(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
     Ok(Value::Object(g.0))
 }
 
+/// Back from a link to the node where its number is written.
+fn number_at(nodes: &Map<String, Value>, link: &Value) -> Option<(String, f64)> {
+    let mut link = link;
+    for _ in 0..6 {
+        let id = link[0].as_str()?;
+        let inputs = &nodes.get(id)?["inputs"];
+        if let Some(number) = inputs["value"].as_f64() {
+            return Some((id.into(), number));
+        }
+        link = ["value", "values.a"].iter().map(|k| &inputs[*k]).find(|v| v.is_array())?;
+    }
+    None
+}
+
+/// How many pictures a second a workflow shows, and how many it needs for the length that is asked: always 8n + 1, which all of them take.
+fn frames_in(nodes: &Map<String, Value>, wish: &Wish) -> (Option<String>, u32) {
+    let fps = nodes.values().map(|n| &n["inputs"]["fps"]).find(|v| !v.is_null());
+    let (from, fps) = match fps {
+        Some(v) if v.is_number() => (None, v.as_f64()),
+        Some(link) => number_at(nodes, link).map_or((None, None), |(id, n)| (Some(id), Some(n))),
+        None => (None, None),
+    };
+    let fps = fps.filter(|f| (1.0..=120.0).contains(f) && wish.frames > 0);
+    (from, fps.map_or(wish.frames, |fps| (f64::from(wish.frames - 1) / f64::from(FPS) * fps / 8.0).round().max(1.0) as u32 * 8 + 1))
+}
+
+/// Everybody who reads this gets the number instead.
+fn put_for(nodes: &mut Map<String, Value>, link: &Value, want: u32) {
+    for value in nodes.values_mut().filter_map(|n| n["inputs"].as_object_mut()).flat_map(|i| i.values_mut()) {
+        if value == link {
+            *value = json!(want);
+        }
+    }
+}
+
+/// The size and the length, where they are made: in the empty picture itself, or in the number it reads.
+fn set_size(nodes: &mut Map<String, Value>, wish: &Wish) {
+    let makers: Vec<String> = nodes.iter().filter(|(_, n)| {
+        let (class, inputs) = (n["class_type"].as_str().unwrap_or_default(), &n["inputs"]);
+        inputs["width"].is_array() && inputs["height"].is_array() && (class.starts_with("Empty") && class.contains("Latent") || !inputs["length"].is_null())
+            || wish.frames > 0 && inputs["length"].is_array() && !inputs["width"].is_null()
+    }).map(|(id, _)| id.clone()).collect();
+    let (speed, frames) = frames_in(nodes, wish);
+    for id in makers {
+        for (key, want) in [("width", wish.width), ("height", wish.height), ("length", frames)] {
+            let mut link = nodes[&id]["inputs"][key].clone();
+            for _ in 0..6 {
+                let Some((from, slot)) = link[0].as_str().map(String::from).zip(link[1].as_u64()) else { break };
+                let Some(node) = nodes.get_mut(&from).filter(|_| want > 0) else { break };
+                match node["class_type"].as_str() {
+                    Some("PrimitiveInt") if node["inputs"]["value"].is_number() => {
+                        node["inputs"]["value"] = json!(want);
+                        break;
+                    }
+                    Some("PrimitiveInt") => link = node["inputs"]["value"].clone(),
+                    Some("ResolutionSelector") => {
+                        put_for(nodes, &json!([from, slot]), want);
+                        break;
+                    }
+                    // Seconds by pictures a second: the seconds are set, as the sound may read them too.
+                    Some("ComfyMathExpression") if key == "length" => {
+                        let inputs = node["inputs"].clone();
+                        let parts: Vec<String> = ["values.a", "values.b"].iter().filter_map(|k| number_at(nodes, &inputs[*k])).map(|(id, _)| id).collect();
+                        let long = parts.iter().find(|p| parts.len() == 2 && speed.as_ref().is_some_and(|s| parts.contains(s) && s != *p));
+                        match long.and_then(|id| nodes.get_mut(id)) {
+                            Some(long) => {
+                                let seconds = f64::from(wish.frames - 1) / f64::from(FPS);
+                                long["inputs"]["value"] = if long["class_type"] == "PrimitiveInt" { json!(seconds.round().max(1.0) as u32) } else { json!(seconds) };
+                            }
+                            None => put_for(nodes, &json!([from, slot]), want),
+                        }
+                        break;
+                    }
+                    // Half of a side, or a side made round: the whole one is before it.
+                    Some("ComfyMathExpression") if node["inputs"]["values.b"].is_null() && node["inputs"]["values.a"].is_array() => link = node["inputs"]["values.a"].clone(),
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
 /// A workflow the user exported from ComfyUI ("Export (API)"): the prompt, the size, the seed and the
 /// pictures are put in. `%prompt%` and the like win; without them the places are found.
 pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
@@ -478,24 +560,43 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
     let marked = workflow.to_string().contains("%prompt%");
     let mut text_nodes = (Vec::new(), Vec::new());
     for node in nodes.values() {
-        for (input, into) in [("positive", &mut text_nodes.0), ("negative", &mut text_nodes.1)] {
+        let guides = node["class_type"].as_str().is_some_and(|c| c.contains("Guider"));
+        for input in ["positive", "conditioning", "cond1", "negative"].into_iter().filter(|i| guides || !i.starts_with("cond")) {
+            let into = if input == "negative" { &mut text_nodes.1 } else { &mut text_nodes.0 };
             // Back from the sampler to the node where the words are written.
             let mut link = node["inputs"][input].clone();
-            for _ in 0..12 {
+            // The node that reads words another one makes: they are put there when no place before it is plain.
+            let mut reader = None;
+            for _ in 0..24 {
                 let Some(id) = link.get(0).and_then(Value::as_str) else { break };
                 let Some(from) = nodes.get(id) else { break };
-                if let Some(key) = ["text", "prompt", "value", "string", "clip_l", "t5xxl"].into_iter().find(|k| from["inputs"][*k].is_string()) {
+                // A chat model that writes the words anew has orders of its own in its fields.
+                let writes = from["class_type"].as_str().is_some_and(|c| c.contains("TextGenerate"));
+                let no = if input == "negative" { "negative_prompt" } else { "" };
+                if let Some(key) = [no, "text", "prompt", "value", "string", "clip_l", "t5xxl"].into_iter().find(|k| !writes && from["inputs"][*k].is_string()) {
                     into.push((id.to_string(), key));
+                    reader = None;
                     break;
                 }
-                let next = ["text", "prompt", "conditioning", input, "conditioning_1", "source", "value"].into_iter().find(|k| from["inputs"][*k].is_array());
+                if let Some(key) = ["text", "prompt"].into_iter().find(|k| reader.is_none() && from["inputs"][*k].is_array() && from["class_type"].as_str().is_some_and(|c| c.contains("TextEncode"))) {
+                    reader = Some((id.to_string(), key));
+                }
+                let next = ["text", "prompt", "conditioning", input, "positive", "conditioning_1", "source", "value"].into_iter().find(|k| !writes && from["inputs"][*k].is_array());
                 let Some(next) = next else { break };
                 link = from["inputs"][next].clone();
             }
+            into.extend(reader);
         }
     }
+    if !marked {
+        set_size(&mut nodes, wish);
+    }
     let mut placed = marked;
-    let mut pictures = wish.pictures.iter();
+    let frames = if marked { wish.frames } else { frames_in(&nodes, wish).1 };
+    // In the order they were put in the workflow: a first picture comes before a last one.
+    let mut places: Vec<(Vec<u64>, String)> = nodes.iter().filter(|(_, n)| n["class_type"] == "LoadImage").map(|(id, _)| (id.split(':').map(|n| n.parse().unwrap_or(u64::MAX)).collect(), id.clone())).collect();
+    places.sort();
+    let pictures: std::collections::BTreeMap<String, &String> = places.into_iter().map(|(_, id)| id).zip(&wish.pictures).collect();
     for (id, node) in nodes.iter_mut() {
         let class = node["class_type"].as_str().unwrap_or("").to_string();
         let Some(inputs) = node["inputs"].as_object_mut() else { continue };
@@ -515,7 +616,7 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
             }
         }
         if class == "LoadImage" {
-            if let Some(name) = pictures.next() {
+            if let Some(name) = pictures.get(id) {
                 inputs.insert("image".into(), json!(name));
             }
         }
@@ -523,18 +624,30 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
             inputs.insert("width".into(), json!(wish.width));
             inputs.insert("height".into(), json!(wish.height));
         }
+        // The node that makes room for a video.
+        if wish.frames > 0 && inputs.get("length").is_some_and(|l| l.is_number() || l.is_array()) && inputs.get("width").is_some_and(Value::is_number) && inputs.get("height").is_some_and(Value::is_number) {
+            inputs.insert("width".into(), json!(wish.width));
+            inputs.insert("height".into(), json!(wish.height));
+        }
         // How long a video is: "length" beside its size, or in the node that makes room for it.
         if wish.frames > 0 && inputs.get("length").is_some_and(Value::is_number) && inputs.contains_key("width") {
-            inputs.insert("length".into(), json!(wish.frames));
+            inputs.insert("length".into(), json!(frames));
         }
         if !marked {
-            if let Some((_, key)) = text_nodes.0.iter().find(|(n, _)| n == id) {
+            let yes = text_nodes.0.iter().find(|(n, _)| n == id);
+            if let Some((_, key)) = yes {
                 inputs.insert((*key).into(), json!(wish.prompt));
                 placed = true;
-            } else if let (Some((_, key)), Some(negative)) = (text_nodes.1.iter().find(|(n, _)| n == id), &wish.negative) {
+            }
+            if let (Some((_, key)), Some(negative)) = (text_nodes.1.iter().find(|n| n.0 == *id && yes.is_none_or(|y| y.1 != n.1)), &wish.negative) {
                 inputs.insert((*key).into(), json!(negative));
             }
         }
+    }
+    let left = nodes.values().filter(|n| n["inputs"]["image"] == crate::comfy_ready::PICTURE).count();
+    if left > 0 {
+        let all = left + wish.pictures.len();
+        return Err(format!("This workflow needs {}. Give {} with the request.", if all == 1 { "a picture".into() } else { format!("{all} pictures") }, if all == 1 { "it" } else { "them" }));
     }
     if !placed {
         return Err("The Hub did not find where the words go in this workflow. Write %prompt% there in ComfyUI and export it again.".into());

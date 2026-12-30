@@ -33,11 +33,11 @@ fn subgraphs(flow: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Every node, those inside of others too.
-fn nodes(flow: &Value) -> Vec<&Value> {
+pub fn nodes(flow: &Value) -> Vec<&Value> {
     std::iter::once(flow).chain(subgraphs(flow)).flat_map(|f| f["nodes"].as_array().into_iter().flatten()).collect()
 }
 
-fn on(node: &Value) -> bool {
+pub fn on(node: &Value) -> bool {
     // 2 = muted, 4 = passed by.
     !matches!(node["mode"].as_i64(), Some(2 | 4))
 }
@@ -57,6 +57,11 @@ pub fn kind(flow: &Value) -> &'static str {
         _ if has(&["SaveImage", "PreviewImage"]) => "image",
         _ => "other",
     }
+}
+
+/// Has it a place for words? Without the nodes of ComfyUI at hand this is told by their names.
+pub fn takes_words(flow: &Value) -> bool {
+    nodes(flow).into_iter().filter(|n| on(n)).filter_map(|n| n["type"].as_str()).any(|t| t.contains("TextEncode"))
 }
 
 fn file_name(path: &str) -> &str {
