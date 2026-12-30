@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { about, seconds, steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { about, begun, seconds, steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
@@ -13,6 +13,10 @@ test('times are read as people say them', () => {
 });
 
 test('a session is named by its start', () => assert.equal(moment(new Date(2026, 0, 2, 3, 4, 5)), '2026-01-02_03-04-05'));
+test('a chat and a session begun in one second do not share their files', () => {
+  const now = new Date(2030, 0, 2, 3, 4, 5, 600).getTime();
+  assert.deepEqual([begun(now), begun(now), begun(now + 5000)], ['2030-01-02_03-04-05', '2030-01-02_03-04-06', '2030-01-02_03-04-10']);
+});
 
 test('seeing and thinking come and go with chat', () => {
   assert.deepEqual(toggleService([], 'vision'), ['chat', 'vision']);

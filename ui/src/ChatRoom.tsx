@@ -10,7 +10,7 @@ import { summaryRequest, tokens } from './context.ts';
 import type { Message } from './context.ts';
 import { dataUrl, isFilm, lastFrame, readFile, urlOf } from './files.ts';
 import { gigabytes } from './live.ts';
-import { choices, count, inUse, moment, money, seconds } from './logic.ts';
+import { begun, choices, count, inUse, money, seconds } from './logic.ts';
 import SettingsBar, { asked, modelsFor, remember } from './SettingsBar.tsx';
 import type { Making } from './SettingsBar.tsx';
 import { improve, makeFilm, makePictures, newJob } from './making.ts';
@@ -40,7 +40,7 @@ const toolName = (call: string) => LABELS[call] ?? call.replace('__', ': ').repl
 let calls = 0;
 /** What a model that does not say is taken to read. */
 const UNKNOWN_SIZE = 16_384;
-const fresh = (): Chat => ({ id: moment(new Date()), name: '', changed: 0, model: '', items: [], summary: { count: 0, text: '' } });
+const fresh = (): Chat => ({ id: begun(), name: '', changed: 0, model: '', items: [], summary: { count: 0, text: '' } });
 
 /** Without the pictures of tools as text: they are kept as files. */
 const light = (item: Item): Item => (item.role === 'assistant' && item.calls?.some((c) => c.result?.look) ? { ...item, calls: item.calls.map((c) => (c.result ? { ...c, result: { ...c.result, look: undefined } } : c)) } : item);
@@ -129,6 +129,15 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const [images, setImages] = useState<string[]>([]);
   /** What a picture tool works on: the newest of the chat, nothing, or a file that was chosen. */
   const [aim, setAim] = useState<'newest' | 'new' | string[]>('newest');
+  const newest = pictureOf(chat.items, 'newest');
+  const [deleted, setDeleted] = useState<string[]>([]);
+  useDeleted((path) => {
+    setDeleted((all) => [...all, path]);
+    setAim((now) => { if (typeof now === 'string') return now; const left = now.filter((p) => p !== path); return left.length ? left : 'newest'; });
+  });
+  const file_ = newest && 'path' in newest ? newest.path : '';
+  /** The newest picture of the chat is not there any more: there is nothing to go on with. */
+  const lost = useWork(file_) === null || deleted.includes(file_);
   /** What was written before it was improved. */
   const [rough, setRough] = useState<{ was: string; now: string } | null>(null);
   const [improving, setImproving] = useState(false);
@@ -273,7 +282,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     const started: Chat = { ...chat, model, name: chat.name || nameOf(words), items: [...chat.items, { role: 'user', text: words, ...(images.length > 0 && { [can('vision') ? 'images' : 'unseen']: images }) }] };
     // A model that cannot see still may change the picture with a tool.
     const attached = images;
-    let target = attached.length ? 'newest' : aim;
+    let target = attached.length ? 'newest' : aim === 'newest' && lost ? 'new' : aim;
     let now = started;
     const put = (c: Chat) => { now = { ...c, changed: Date.now() }; setChat(now); };
     work.current = newJob();
@@ -435,10 +444,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   useEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight, 260)}px`; } }, [text, visible]);
   const begin = () => { setChat(fresh()); setText(''); setImages([]); setAim('newest'); setRough(null); setError(''); box.current?.focus(); };
   const full = size.chat === chat.id && size.limit > 0 ? Math.min(100, Math.round((size.used / size.limit) * 100)) : null;
-  const newest = pictureOf(chat.items, 'newest');
   const chosen = typeof aim === 'string' ? '' : aim[0] ?? '';
   const aimed = images.at(-1) ?? (newest && 'urls' in newest ? newest.urls.at(-1) : '') ?? '';
-  const fresh_ = !images.length && (aim === 'new' || (aim === 'newest' && !newest));
+  const fresh_ = !images.length && (aim === 'new' || (aim === 'newest' && (!newest || lost)));
   const ideas = ['Explain something to me in simple words', ...(preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (
@@ -447,7 +455,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       <SessionList label="Chats" add="New chat" one="chat" foot="Your chats are kept on this computer." list={list} here={chat.id} busy={busy} onNew={begin} onOpen={(id) => void open(id)}
         gone="The chat is deleted from this computer. The pictures made in it stay in their folder."
         onRename={(id, name) => { if (id === chat.id) setChat({ ...chat, name }); void api.readChat<Chat>(id).then((c) => keep({ ...c, name }), (e) => setError(api.errorText(e))); }}
-        onDelete={async (id) => { await api.deleteChat(id); if (id === chat.id) setChat(fresh()); await refresh(); }} />
+        onDelete={async (id) => { await api.deleteChat(id); if (id === chat.id) begin(); await refresh(); }} />
       <div className="relative flex min-h-0 min-w-0 flex-col">
         {big && <Viewer key={big} path={big} onClose={() => setBig('')} />}
         <div className="flex items-center gap-2 px-5 py-2.5">

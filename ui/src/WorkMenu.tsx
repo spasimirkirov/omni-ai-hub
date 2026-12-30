@@ -6,6 +6,7 @@ import { Confirm, Toast } from './ui.tsx';
 
 /** Told to every list and picture that shows it. */
 const DELETED = 'work-deleted';
+export const tellDeleted = (path: string) => window.dispatchEvent(new CustomEvent(DELETED, { detail: path }));
 export function useDeleted(then: (path: string) => void) {
   const now = useRef(then);
   now.current = then;
@@ -65,7 +66,7 @@ export function WorkMenu() {
         </div>
       )}
       {asked && <Confirm title={`Delete this ${what}?`} text="Its file is deleted from this computer. This cannot be undone." action="Delete" onClose={() => setAsked('')}
-        onConfirm={async () => { await api.deleteMade(asked); window.dispatchEvent(new CustomEvent(DELETED, { detail: asked })); }} />}
+        onConfirm={async () => { await api.deleteMade(asked); tellDeleted(asked); }} />}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     </>
   );

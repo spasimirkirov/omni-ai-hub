@@ -1,4 +1,4 @@
-//! What is made in the Playground is kept as files: generated/images/<start of the session>/001.png.
+//! What is made in the Playground is kept as files: generated/images/<start of the session>/001-3fa2b1.png.
 
 use std::path::{Path, PathBuf};
 
@@ -35,8 +35,11 @@ pub fn keep(dir: &Path, kind: &str, session: &str, raw: &[u8]) -> Result<PathBuf
     let place = folder(dir, kind)?.join(session);
     let failed = |e: std::io::Error| format!("The file could not be saved: {e}");
     std::fs::create_dir_all(&place).map_err(failed)?;
-    for n in 1..10_000 {
-        let path = place.join(format!("{n:03}.{}", ending(raw)));
+    let numbers = inside(place.clone()).filter_map(|p| p.file_name()?.to_str()?.get(..3)?.parse::<u32>().ok());
+    let n = numbers.max().unwrap_or(0) + 1;
+    for _ in 0..100 {
+        // Never the name of one that was deleted: a chat or the window may still mean that one by it.
+        let path = place.join(format!("{n:03}-{:06x}.{}", rand::random::<u32>() >> 8, ending(raw)));
         match std::fs::File::create_new(&path) {
             Ok(mut file) => {
                 std::io::Write::write_all(&mut file, raw).map_err(failed)?;
@@ -46,7 +49,7 @@ pub fn keep(dir: &Path, kind: &str, session: &str, raw: &[u8]) -> Result<PathBuf
             Err(e) => return Err(failed(e)),
         }
     }
-    Err("This folder is full".into())
+    Err("The file could not be saved".into())
 }
 
 /// The folder to open: of one session when it has one, else of all.
@@ -114,9 +117,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("omni-made-{}", rand::random::<u64>()));
         let moment = "2026-12-30_14-05-12";
         let first = keep(&dir, "images", moment, b"\x89PNG").unwrap();
-        assert_eq!(first, dir.join("generated/images").join(moment).join("001.png"));
-        assert!(keep(&dir, "images", moment, b"\x89PNG").unwrap().ends_with("002.png"));
-        assert!(keep(&dir, "videos", moment, b"\0\0\0\x20ftypisom").unwrap().ends_with("001.mp4"));
+        let is = |path: &Path, begin: &str, end: &str| path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(begin) && n.ends_with(end));
+        assert!(first.starts_with(dir.join("generated/images").join(moment)) && is(&first, "001-", ".png"));
+        let second = keep(&dir, "images", moment, b"\x89PNG").unwrap();
+        assert!(is(&second, "002-", ".png"));
+        assert!(is(&keep(&dir, "videos", moment, b"\0\0\0\x20ftypisom").unwrap(), "001-", ".mp4"));
         assert_eq!(read(&dir, first.to_str().unwrap()).unwrap(), b"\x89PNG");
         std::fs::write(dir.join("secret.txt"), "x").unwrap();
         assert!(read(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err());
@@ -135,9 +140,10 @@ mod tests {
         assert!(delete(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err() && delete(&dir, dir.join("generated/images").to_str().unwrap()).is_err());
         assert!(dir.join("secret.txt").is_file());
         delete(&dir, first.to_str().unwrap()).unwrap();
-        assert!(!first.exists() && first.with_file_name("002.png").is_file(), "only this one");
-        delete(&dir, first.with_file_name("002.png").to_str().unwrap()).unwrap();
+        assert!(!first.exists() && second.is_file(), "only this one");
+        delete(&dir, second.to_str().unwrap()).unwrap();
         assert!(!first.parent().unwrap().exists() && given.is_file());
+        assert_ne!(keep(&dir, "images", moment, b"\x89PNG").unwrap(), first, "the name of a deleted one is not given again");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

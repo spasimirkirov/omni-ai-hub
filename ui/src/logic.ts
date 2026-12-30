@@ -97,6 +97,13 @@ export function troublesHere(providers: Provider[], presets: Preset[], offers: O
 
 /** A recording as a .wav file, which every hearing model reads. */
 /** The start of a session as the name of a folder: 2026-12-30_14-05-12, by the clock of this computer. */
+let last = 0;
+/** The start of a new chat or session, which is its name. Two of one second would share their files, so the second gets the next one. */
+export function begun(now = Date.now()): string {
+  last = Math.max(Math.floor(now / 1000), last + 1);
+  return moment(new Date(last * 1000));
+}
+
 export function moment(date: Date): string {
   const two = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}_${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nameOf } from './agent.ts';
 import * as api from './api.ts';
-import { moment } from './logic.ts';
+import { begun } from './logic.ts';
 import type { ChatEntry } from './types.ts';
-import { useDeleted } from './WorkMenu.tsx';
+import { tellDeleted, useDeleted } from './WorkMenu.tsx';
 
 /** How one picture or video was made. */
 export interface Made { path: string; facts: string; asked: string; seed?: number }
@@ -12,7 +12,7 @@ interface Kept { name: string; changed: number; items: Made[] }
 /** The session that Pictures and Videos work in: a video can start from a picture of the same one. */
 export function useStudio(visible: boolean) {
   const [list, setList] = useState<ChatEntry[]>([]);
-  const [id, setId] = useState(() => moment(new Date()));
+  const [id, setId] = useState(() => begun());
   const [paths, setPaths] = useState<string[]>([]);
   const [items, setItems] = useState<Made[]>([]);
   /** Those with something nobody has looked at yet. */
@@ -48,10 +48,16 @@ export function useStudio(visible: boolean) {
     list, id, paths, items, look, news,
     isNew: (of: string) => setNews((all) => new Set([...all, of])),
     open: go,
-    begin: () => go(moment(new Date())),
+    begin: () => go(begun()),
     add: (of: string, prompt: string, made: Made[]) => change(of, (k) => ({ name: k.name || nameOf(prompt), changed: Date.now(), items: [...made, ...k.items] })),
     rename: (of: string, name: string) => change(of, (k) => ({ ...k, name, changed: k.changed || Date.now() })),
-    remove: async (of: string) => { await api.deleteSession(of); await (of === now.current ? go(moment(new Date())) : look()); },
+    remove: async (of: string) => {
+      const { paths: gone } = await api.readSession<Kept>(of);
+      await api.deleteSession(of);
+      await (of === now.current ? go(begun()) : look());
+      // The chat shows them too.
+      gone.forEach(tellDeleted);
+    },
   };
 }
 export type StudioSession = ReturnType<typeof useStudio>;
