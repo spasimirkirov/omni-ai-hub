@@ -76,7 +76,9 @@ your program may use:
 ```
 
 - `services` are `chat`, `vision`, `reasoning`, `tts`, `images`, `stt`, `embeddings`, `rerank`, `decision`
-  and `video`. Leave out the ones you do not know. An `id` without `/` is a name the user made up.
+  and `video`. Leave out the ones you do not know. An `id` without `/` is a name the user made up,
+  or one of these words: `chat` is whatever model the user has in use for chat, now and after they change it.
+- Show `name`, send `id`. `chat` has the name "Omni AI Hub Default". In 0.9.1 and before these had no `name`: show that text yourself.
 - An empty list means no model is on yet: say so and offer to open Omni AI Hub.
 - `401`: the user disconnected your program. Forget the key and show Connect again. `403`
   `app_disabled`: turned off for now, keep the key. `402` `monthly_limit`: the limit was reached. Show

@@ -318,13 +318,14 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
             }
             let services = allowed(&services);
             if !services.is_empty() {
-                data.push(json!({"id": alias.name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": services}));
+                data.push(json!({"id": alias.name, "name": alias.name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": services}));
             }
         }
         // "chat" and the like: whatever is in use for it.
         for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
             if caller.allows_service(ability) && caller.chosen(&config, ability).iter().any(|m| caller.allows_model(m)) {
-                data.push(json!({"id": name, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
+                let title = if ability == "chat" { "Omni AI Hub Default".into() } else { format!("Omni AI Hub Default ({name})") };
+                data.push(json!({"id": name, "name": title, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
             }
         }
     }

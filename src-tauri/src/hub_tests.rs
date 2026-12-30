@@ -663,6 +663,10 @@ async fn providers_and_their_models_are_found_by_name() {
     let models = get(KEY, "/v1/providers/home/models").await;
     let model = &models["data"][0];
     assert_eq!((&model["id"], &model["name"], &model["in_use"]), (&json!("home/Qwen4-35B"), &json!("Qwen4-35B"), &json!(["chat", "vision", "decision"])));
+    // What is chosen in the Hub has a name for people beside its short id.
+    let offered = get(KEY, "/v1/models").await;
+    let named = |id: &str| offered["data"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap()["name"].clone();
+    assert_eq!((named("chat"), named("vision")), (json!("Omni AI Hub Default"), json!("Omni AI Hub Default (vision)")));
     assert_eq!(get(KEY, "/v1/providers/a/models?service=image").await["data"].as_array().unwrap().len(), 4);
     assert_eq!(get(KEY, "/v1/providers/a/models?service=chat&search=EYE").await["data"][0]["id"], "a/eye");
     assert_eq!(get(KEY, "/v1/providers/none/models").await["error"]["code"], "provider_not_found");
