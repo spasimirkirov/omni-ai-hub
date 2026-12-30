@@ -369,7 +369,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     // What is set in the bar comes before what the chat model asks for.
     const extra = async (kind: Making, body: Record<string, unknown>, given: boolean) => ({ ...(await asked(kind, String(body.model), given, body)), ...(localStorage.getItem('improve-chat') === 'yes' && { improve: true }) });
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
-      view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: async (body, change) => {
+      view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), makesNew: (id) => api.modelOptions(id).then((t) => t.makes_new, () => true), make: async (body, change) => {
         setNote('is being made…');
         try { const { paths: made, seeds } = await makePictures(now.id, { ...body, ...(await extra('images', body, change)) }, change, work.current); remember('images', seeds); target = 'newest'; return made; } finally { setNote(''); }
       },

@@ -89,6 +89,8 @@ export async function turn(o: Turn): Promise<Item[]> {
   let limit = o.sizes.limit;
   let again = 0;
   let empty = 0;
+  /** Calls that failed in this turn: small models ask for the very same again and again. */
+  const failed = new Set<string>();
   const show = () => o.onChange(items, summary);
   const change = (f: (a: Answer) => Answer) => { items = [...items.slice(0, -1), f(items.at(-1) as Answer)]; show(); };
   for (let round = 0; round < ROUNDS && !o.stopped(); round++) {
@@ -160,7 +162,13 @@ export async function turn(o: Turn): Promise<Item[]> {
       let result: Result;
       if (!known) result = { failed: true, text: `There is no tool "${call.name}".` };
       else if (!read) result = { failed: true, text: 'The input is not a valid JSON object. Try again.' };
-      else result = await o.use(call, read).catch((e: unknown) => ({ failed: true, text: e instanceof Error ? e.message : String(e) }));
+      else if (failed.has(call.name + call.args)) {
+        // It is made to answer in words.
+        noTools = true;
+        result = { failed: true, text: 'This very call has just failed, so it was not done again. Tell the user what is wrong and what they can do.' };
+      } else result = await o.use(call, read).catch((e: unknown) => ({ failed: true, text: e instanceof Error ? e.message : String(e) }));
+      // After something that worked, such as a download, it may work too.
+      if (result.failed) failed.add(call.name + call.args); else failed.clear();
       change((a) => ({ ...a, calls: a.calls!.map((c, n) => (n === i ? { ...c, result } : c)) }));
     }
     if (round === ROUNDS - 1) { items = [...items, { role: 'assistant', text: '', error: 'It used its tools too many times without an answer, so it was stopped.' }]; show(); }

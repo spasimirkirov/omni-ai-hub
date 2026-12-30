@@ -77,6 +77,8 @@ export interface World {
   get: (id: string) => Promise<string>;
   look: (address: string) => Promise<AtAddress>;
   getAddress: (address: string) => Promise<string>;
+  /** false for one that only changes pictures. */
+  makesNew: (model: string) => Promise<boolean>;
   make: (body: Record<string, unknown>, change: boolean) => Promise<string[]>;
   film: (body: Record<string, unknown>) => Promise<string[]>;
   /** The pictures that are meant, as data: addresses. */
@@ -144,9 +146,12 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     const made = await world.film({ model, prompt: wish, ...(known.local && { ...(quick ? { quick } : { ...((text('shape') || !sources.length) && { size: shapes[text('shape')] ?? shapes.wide }), ...seconds }), ...(sources.length && { image: sources.at(-1) }) }) });
     return { made, text: 'Done. The user sees the video now.' };
   }
-  const made = await world.make(changes
+  // Models often ask for a new picture where the user works on one that is there. One that only changes pictures gets it.
+  const base = !changes && known.local && !(await world.makesNew(model)) ? await world.picture('newest') : [];
+  const made = await world.make(base.length
+    ? { model, prompt: wish, images: base.map((image_url) => ({ image_url })) } : changes
     ? { model, prompt: `${/[.!?]$/.test(wish) ? wish : `${wish}.`} Keep everything else exactly as it is in the picture.`, images: sources.map((image_url) => ({ image_url })) }
-    : { model, prompt: wish, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes);
+    : { model, prompt: wish, size: SHAPES[text('shape')] ?? SHAPES.square, ...(text('negative_prompt') && known.local && { negative_prompt: text('negative_prompt') }) }, changes || base.length > 0);
   const look = await world.see(made);
   const done = 'Done. The user sees the picture now.';
   if (!look.length) return { made, text: `${done} You cannot see it, so do not describe how it looks.` };

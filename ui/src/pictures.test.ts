@@ -12,7 +12,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
-    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
+    makesNew: async () => true, make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
   };
   return { w, done };
 }
@@ -140,4 +140,14 @@ test('a model by its address is always asked for, and said to be unchecked', asy
   const no = world({ allow: async () => false });
   assert.equal((await usePictures('download_from_address', { address: 'https://a' }, no.w)).failed, true);
   assert.deepEqual(no.done, []);
+});
+
+test('a model that only changes pictures gets the one the user works on, also when a new one was asked for', async () => {
+  const { w, done } = world({ makesNew: async () => false });
+  await usePictures('make_picture', { prompt: 'a fox in the snow' }, w);
+  assert.deepEqual(done.at(-1), [{ model: 'comfyui/here-file', prompt: 'a fox in the snow', images: [{ image_url: 'data:last' }] }, true]);
+  // Without one it is asked for as it is, and ComfyUI's side says what is missing.
+  const none = world({ makesNew: async () => false, picture: async () => [] });
+  await usePictures('make_picture', { prompt: 'a fox' }, none.w);
+  assert.equal((none.done.at(-1) as unknown[])[1], false);
 });

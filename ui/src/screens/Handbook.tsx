@@ -398,7 +398,7 @@ const HELP: [string, ReactNode][] = [
   ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Status shows when it is ready.'],
   ['Every answer is slow', 'The model is probably too big for the card and a part of it works in the memory of the computer. Take a smaller one, or a smaller context.'],
   ['It forgets the beginning of a long chat', 'The chat is longer than the model can keep in mind. Type /compact in the Playground: the older part is summed up.'],
-  ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New.'],
+  ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New. A model that only changes pictures, such as Qwen Image Edit, always gets the one that stands there.'],
   ['A picture is not what I asked for', 'Under Playground, Pictures open “The prompt it got”. If your chat model changed your wish, turn off “Write my prompt better first”, or say it in shorter sentences.'],
   ['A workflow says it needs a picture', 'It works on one. In the Playground choose a picture under the big one, or press Upload. When it needs two, press + on the second.'],
   ['A picture or a video was not made', 'The reason stands in red under the call, whatever the model says of it. When it is not clear, the model can search the web for it, if Web search is on under Tools, and tells you what to do.'],

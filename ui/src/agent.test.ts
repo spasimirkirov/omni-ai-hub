@@ -40,6 +40,18 @@ test('a wrong name, a broken input and a failing tool are told to the model, not
   assert.equal(results[2], 'no paper');
 });
 
+test('the very same call that failed is not done again, and the model has to answer in words', async () => {
+  let used = 0;
+  const { o, asked } = setup([wants('draw', '{}'), wants('draw', '{}'), says('It does not work.')], { use: async () => { used++; throw new Error('no paper'); } });
+  const items = await turn(o);
+  assert.deepEqual([used, asked.at(-1)!.tools.length, (items.at(-1) as Answer).text], [1, 0, 'It does not work.']);
+  // Something that worked in between may have helped.
+  used = 0;
+  const again = setup([wants('draw', '{}'), wants('draw', '{"get":1}'), wants('draw', '{}'), says('Done')], { use: async (_, input) => { used++; if (used === 1) throw new Error('no paper'); return { text: JSON.stringify(input) }; } });
+  await turn(again.o);
+  assert.equal(used, 3);
+});
+
 test('a model that cannot use tools is asked again without them', async () => {
   const { o, asked } = setup([{ status: 400, raw: 'This model does not support tools' }, says('Hello')]);
   const items = await turn(o);
