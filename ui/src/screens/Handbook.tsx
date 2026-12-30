@@ -71,6 +71,7 @@ const CHAPTERS: Chapter[] = [
     ],
     tips: [
       'Pictures and videos are kept in sessions, on the left. New session begins an empty one; a video can start from any picture of the same session. The right button on a picture or a video opens it, shows its folder or deletes it, also from ComfyUI. Deleting a session or a chat deletes all that was made in it.',
+      'All you have made is in the Library: Folders shows it by chat and session, Gallery as one wall. Press a picture to enlarge it, and go through them with the arrow keys.',
       'Playground, Pictures: press New for a new picture, or choose one you made or uploaded and say what should change. What was just made is chosen by itself, so you go on from it.',
       'Write as you talk, in your own language and with typos: “Write my prompt better first” lets your chat model correct it before the picture is made. Under the picture you can read what it wrote.',
       'A LoRA teaches a model a style or a character. New ones are under Providers, ComfyUI, Get LoRAs. Many need a sign-in to Civitai: Providers, LoRAs. Press a card there to read what its maker allows.',

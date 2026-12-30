@@ -26,7 +26,7 @@ import { Words } from './Words.tsx';
 import { trouble } from './trouble.ts';
 import { useWork, Works } from './Works.tsx';
 import { tellDeleted, useDeleted } from './WorkMenu.tsx';
-import SessionList from './Sessions.tsx';
+import SessionList, { useSession } from './Sessions.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolOffer, ToolServer } from './types.ts';
 import { Button, cx, Linked, IconButton, ModelSelect, Note, Popover, Tabs } from './ui.tsx';
@@ -209,7 +209,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   };
   const can = (s: Service) => !!options.find((o) => o.id === model)?.services.includes(s);
 
-  const keep = async (c: Chat) => { try { await api.saveChat(c.id, { ...c, items: c.items.map(light) }); await refresh(); } catch (e) { setError(api.errorText(e)); } };
+  /** Those deleted while an answer was being written: they do not come back with it. */
+  const ended = useRef(new Set<string>());
+  const keep = async (c: Chat) => { if (ended.current.has(c.id)) return; try { await api.saveChat(c.id, { ...c, items: c.items.map(light) }); await refresh(); } catch (e) { setError(api.errorText(e)); } };
   const open = async (id: string) => {
     setError('');
     setAim('newest');
@@ -473,6 +475,12 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const chosen = typeof aim === 'string' ? '' : aim[0] ?? '';
   const aimed = images.at(-1) ?? (newest && 'urls' in newest ? newest.urls.at(-1) : '') ?? '';
   const fresh_ = !images.length && (aim === 'new' || (aim === 'newest' && (!newest || lost)));
+  useSession(true, (what, id) => {
+    if (what === 'open') { if (!busy && id !== chat.id) void open(id); return; }
+    ended.current.add(id);
+    if (id === chat.id) { if (busy) stop(); begin(); }
+    void refresh();
+  });
   const ideas = ['Explain something to me in simple words', ...(preferred('images') ? ['Make a picture of a fox in the snow'] : []), 'Help me write a message to a friend', 'Plan my day with me'];
   if (two) return <div className="flex h-full flex-col gap-4 overflow-auto p-5"><div><Button onClick={() => setTwo(false)}>Back to the chats</Button></div>{compare}</div>;
   return (

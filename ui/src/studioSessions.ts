@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { nameOf } from './agent.ts';
 import * as api from './api.ts';
 import { begun } from './logic.ts';
+import { useSession } from './Sessions.tsx';
 import type { ChatEntry } from './types.ts';
 import { tellDeleted, useDeleted } from './WorkMenu.tsx';
 
@@ -31,6 +32,8 @@ export function useStudio(visible: boolean) {
   const go = (next: string) => { now.current = next; setId(next); setPaths([]); setItems([]); return look(); };
   useEffect(() => { if (visible) void look().catch(() => {}); }, [visible, look]);
   useDeleted((path) => { setPaths((all) => all.filter((p) => p !== path)); void look().catch(() => {}); });
+
+  useSession(false, (what, of) => void (what === 'open' ? go(of) : of === now.current ? go(begun()) : look()).catch(() => {}));
 
   // On the screen it is seen.
   useEffect(() => { if (visible && news.has(id)) setNews((all) => new Set([...all].filter((n) => n !== id))); }, [visible, id, news]);

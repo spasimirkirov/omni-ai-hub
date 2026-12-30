@@ -1354,6 +1354,11 @@ fn made_list(hub: State<'_, Hub>) -> Vec<String> {
 }
 
 #[tauri::command(async)]
+fn library(hub: State<'_, Hub>) -> Vec<crate::sessions::Shelf> {
+    crate::sessions::library(&hub.made)
+}
+
+#[tauri::command(async)]
 fn read_made(hub: State<'_, Hub>, path: String) -> Answer<String> {
     crate::made::read(&hub.made, &path).map(|raw| base64::engine::general_purpose::STANDARD.encode(raw))
 }
@@ -2081,7 +2086,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, switch_models,
             context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, lora_picture, lora_picture_set,
             address_look, address_get,
-            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, models_find, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

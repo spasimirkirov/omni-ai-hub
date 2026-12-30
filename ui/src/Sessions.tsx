@@ -1,7 +1,20 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatEntry } from './types.ts';
 import { Button, Confirm, cx, Field, Input, Modal } from './ui.tsx';
+
+/** Said by the Library to the chats and to the studio, which stay alive behind it. */
+type Said = { what: 'open' | 'deleted'; id: string; chat: boolean };
+export const tellSession = (what: Said['what'], { id, chat }: { id: string; chat: boolean }) => window.dispatchEvent(new CustomEvent<Said>('session', { detail: { what, id, chat } }));
+export function useSession(chat: boolean, then: (what: Said['what'], id: string) => void) {
+  const now = useRef(then);
+  now.current = then;
+  useEffect(() => {
+    const hear = (e: Event) => { const said = (e as CustomEvent<Said>).detail; if (said.chat === chat) now.current(said.what, said.id); };
+    window.addEventListener('session', hear);
+    return () => window.removeEventListener('session', hear);
+  }, [chat]);
+}
 
 /** One without a name is called by its start. */
 export function titleOf({ id, name }: Pick<ChatEntry, 'id' | 'name'>): string {

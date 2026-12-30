@@ -1,4 +1,4 @@
-import { ListTodo, Blocks, BookOpen, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, PanelLeftClose, PanelLeftOpen, Power, Settings, Wrench } from 'lucide-react';
+import { ListTodo, Blocks, BookOpen, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Images, Link2, PanelLeftClose, PanelLeftOpen, Power, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { Component, createContext, useCallback, useContext, useEffect, useState } from 'react';
@@ -11,6 +11,7 @@ import Tasks from './screens/Tasks.tsx';
 import { useDownloads } from './working.ts';
 import Handbook from './screens/Handbook.tsx';
 import Home from './screens/Home.tsx';
+import Library from './screens/Library.tsx';
 import Ability from './screens/Ability.tsx';
 import type { Wanted } from './screens/Playground.tsx';
 import Playground from './screens/Playground.tsx';
@@ -32,7 +33,7 @@ import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
-const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['handbook', 'Handbook', BookOpen]];
+const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['library', 'Library', Images], ['handbook', 'Handbook', BookOpen]];
 const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 /** The menu is folded to its pictures. */
@@ -154,10 +155,11 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {narrow ? <div className="mt-1"><Item here={false} icon={Power} name="Close Omni AI Hub" onClick={() => void api.quit()} /></div> : <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>}
       </nav>
-      <main className={cx('min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && '[scrollbar-gutter:stable]')}>
+      <main className={cx('min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && place !== 'library' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
           {place === 'handbook' && <Handbook />}
+          {place === 'library' && <Library />}
           {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}

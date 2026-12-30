@@ -68,6 +68,31 @@ pub fn list(dir: &Path, most: usize) -> Vec<String> {
     newest(KINDS.iter().filter_map(|kind| folder(dir, kind).ok()).flat_map(inside)).take(most).collect()
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct Work {
+    pub path: String,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    /// The user put it there.
+    pub given: bool,
+    /// 0 where it is not known.
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Of one session with their sizes, the newest first. Only the beginning of each file is read.
+pub fn works(dir: &Path, session: &str) -> Vec<Work> {
+    of(dir, session).into_iter().map(|path| {
+        let file = Path::new(&path);
+        let at = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        let mut head = [0; 24];
+        let read = std::fs::File::open(file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok();
+        let side = |from: usize| u32::from_be_bytes([head[from], head[from + 1], head[from + 2], head[from + 3]]);
+        let (width, height) = if read && head.starts_with(b"\x89PNG") { (side(16), side(20)) } else { (0, 0) };
+        Work { given: file.ancestors().nth(2).is_some_and(|p| p.ends_with("uploads")), at, width, height, path }
+    }).collect()
+}
+
 /// The same, of one session.
 pub fn of(dir: &Path, session: &str) -> Vec<String> {
     newest(KINDS.iter().filter(|_| is_moment(session)).filter_map(|kind| Some(folder(dir, kind).ok()?.join(session)))).collect()

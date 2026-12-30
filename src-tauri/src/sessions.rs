@@ -36,6 +36,24 @@ pub fn list(dir: &Path) -> Vec<Entry> {
     all
 }
 
+#[derive(Debug, Serialize)]
+pub struct Shelf {
+    #[serde(flatten)]
+    pub entry: Entry,
+    /// Of a chat, not of the studio.
+    pub chat: bool,
+    pub works: Vec<made::Work>,
+}
+
+/// Every chat and session in which something was made or given, the newest file first.
+pub fn library(dir: &Path) -> Vec<Shelf> {
+    let chats = chats::list(dir).into_iter().map(|e| (e, true));
+    let mut all: Vec<Shelf> = chats.chain(list(dir).into_iter().map(|e| (e, false)))
+        .map(|(entry, chat)| Shelf { works: made::works(dir, &entry.id), entry, chat }).filter(|s| !s.works.is_empty()).collect();
+    all.sort_by_key(|s| std::cmp::Reverse(s.works[0].at));
+    all
+}
+
 fn is_of_a_chat(dir: &Path, id: &str) -> bool {
     dir.join("chats").join(format!("{id}.json")).exists()
 }
@@ -98,6 +116,9 @@ mod tests {
         let one = read(&dir, named).unwrap();
         assert_eq!((one.paths.len(), one.kept["name"].as_str()), (2, Some("A fox")));
         assert!(read(&dir, old).unwrap().kept.is_null() && read(&dir, "../x").is_err());
+        let shelves = library(&dir);
+        let of = |id: &str| shelves.iter().find(|s| s.entry.id == id).map(|s| (s.chat, s.works.len(), s.works[0].given));
+        assert_eq!((shelves.len(), of(named), of(old), of(chat)), (3, Some((false, 2, false)), Some((false, 1, true)), Some((true, 1, false))));
         let none = Copies::default();
         assert!(delete(&dir, chat, &none).is_err() && delete(&dir, "..", &none).is_err());
         delete(&dir, named, &none).unwrap();

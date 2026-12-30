@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -126,6 +126,7 @@ export const toolCallStop = (call: number) => invoke<void>('tool_call_stop', { c
 /** A picture kept by the Hub, as base64. */
 /** Paths of the pictures and videos made in the Playground or given to it, the newest first. */
 export const madeList = () => invoke<string[]>('made_list');
+export const library = () => invoke<Shelf[]>('library');
 export const readMade = (path: string) => invoke<string>('read_made', { path });
 export const deleteMade = (path: string) => invoke<void>('delete_made', { path });
 /** Opens it in the user's own program for such files, or shows it in its folder. */

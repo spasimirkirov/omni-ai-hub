@@ -7,7 +7,7 @@ import { watchDownloads } from './working.ts';
 import type { Everything, Preset, Service } from './types.ts';
 
 /** The ability menus are named by their ability. */
-export type Place = 'home' | 'handbook' | 'providers' | 'connections' | 'tools' | 'tasks' | 'downloads' | 'play' | 'usage' | 'status' | 'settings' | Service;
+export type Place = 'home' | 'handbook' | 'providers' | 'connections' | 'tools' | 'tasks' | 'downloads' | 'play' | 'library' | 'usage' | 'status' | 'settings' | Service;
 interface Hub {
   all: Everything;
   presets: Preset[];

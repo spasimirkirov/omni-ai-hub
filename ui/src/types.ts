@@ -90,6 +90,10 @@ export interface ToolDraft { name: string; runs: string; secrets: string[] }
 export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
+/** A file made in the Playground; `given`: the user put it there. 0 x 0: its size is not known. */
+export interface Work { path: string; at: number; given: boolean; width: number; height: number }
+/** A chat or a session of the studio with its files, the newest first. */
+export interface Shelf extends ChatEntry { chat: boolean; works: Work[] }
 /** A workflow that comes with ComfyUI. */
 export type Runs = 'native' | 'offload' | 'unknown' | 'incompatible' | 'cloud';
 /** One of the catalogue of workflows (src-tauri/src/comfy_market.rs). `paid` null: nobody says. `missing` null: known when it is opened. */
