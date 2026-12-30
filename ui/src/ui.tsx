@@ -80,7 +80,7 @@ export function Screen({ title, about, side, two, children }: { title: string; a
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold">{title}</h1>
-          {about && <p className="max-w-[70ch] text-muted">{about}</p>}
+          {about && <p className="max-w-[120ch] text-muted">{about}</p>}
         </div>
         <div className="flex items-center gap-2">{side}</div>
       </header>

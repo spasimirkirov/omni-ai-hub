@@ -72,7 +72,7 @@ export default function SettingsScreen() {
       </Card>
       <Names />
       <Card title="Your data">
-        <p className="text-muted">Keys are in the key store of your system. Your conversations, pictures and recordings are never saved. The rest of the setup is in</p>
+        <p className="text-muted">Keys are in the key store of your system. What your programs send and get is never saved. The chats of the Playground, and the pictures and videos you make there, stay on this computer. The rest of the setup is in</p>
         <code className="mt-1 block font-mono text-[13px] break-all select-text">{all.config_path}</code>
       </Card>
       <p className="self-end text-[13px] text-muted">

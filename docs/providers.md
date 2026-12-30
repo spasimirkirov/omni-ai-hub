@@ -44,7 +44,7 @@ open TikTok-TTS project), and it can stop at any time. Do not send anything priv
 
 ## Connect with OpenRouter
 
-**Connect with OpenRouter**, on the first screen and in **Add a provider**, opens OpenRouter in your own
+**Connect with OpenRouter**, on the first screen and under **Providers**, opens OpenRouter in your own
 browser. Sign in and allow Omni AI Hub: OpenRouter makes a key named "Omni AI Hub" and the app stores it like
 any other key. Nothing is copied. The app never sees your password, and you can delete the key on
 [OpenRouter's key page](https://openrouter.ai/keys) at any time. A new connection also turns on
@@ -58,7 +58,7 @@ chat on this PC and vision on the laptop:
 - **LM Studio** on the other computer: Developer › Server, turn on **Serve on Local Network**.
 - **Ollama** on the other computer: set the environment variable `OLLAMA_HOST=0.0.0.0` and restart Ollama.
 - Allow the port (1234 or 11434) in that computer's firewall for private networks.
-- Here: **Providers › Add a provider › LM Studio** (or **Ollama (Local)**), open **Address**
+- Here: **Providers › LM Studio** (or **Ollama (Local)**), open **Address**
   and type the other computer's address and port (`192.168.1.20`, `1234`), **Test and load
   models**, turn on the models. (Connections saved by 0.3.x as "on another computer" keep working.)
 

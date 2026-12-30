@@ -1,6 +1,6 @@
 # Pictures with ComfyUI
 
-**Providers › Add a provider › ComfyUI.** The Hub makes pictures with your own [ComfyUI](https://www.comfy.org/), for every
+**Providers › ComfyUI.** The Hub makes pictures with your own [ComfyUI](https://www.comfy.org/), for every
 program that asks for one.
 
 1. The Hub looks for the copies on this computer: **Comfy Desktop** (new and old), the **portable** one, or one installed by hand (with a

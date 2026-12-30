@@ -111,7 +111,7 @@ export default function Ability({ ability }: { ability: Service }) {
       <Card title="Models that can do it" side={<span className="text-[13px] text-muted" role="status">{busy ? 'Asking your providers…' : ''}</span>}>
         {lines.length > 5 && <Input aria-label="Search models" placeholder="Search by name or provider" className="mb-2" value={search} onChange={(e) => setSearch(e.target.value)} />}
         {offers.filter((o) => o.problem).map((o) => <p key={o.provider} className="mb-1 text-[13px] text-warn">! {all.providers.find((p) => p.id === o.provider)?.name}: {o.problem}</p>)}
-        {!lines.length && !busy && <Note side={<Button look="main" onClick={() => go('providers')}>Add a provider</Button>}>None of your providers has a model for this.</Note>}
+        {!lines.length && !busy && <Note side={<Button look="main" onClick={() => go('providers', ability)}>Add a provider</Button>}>None of your providers has a model for this.</Note>}
         <ul>
           {shown.slice(0, SHOWN).map((l) => {
             // A chat model that decides is switched in Chat.

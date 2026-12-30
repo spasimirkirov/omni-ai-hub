@@ -2,7 +2,7 @@
 import type { Alias, Fit, ModelEntry, OfferedModel, Offers, Preset, Provider, Service, Uses } from './types.ts';
 
 export const SERVICE_LABELS: Record<Service, string> = {
-  chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice', images: 'Pictures', stt: 'Hearing',
+  chat: 'Chat', vision: 'Vision', reasoning: 'Reasoning', tts: 'Voice (TTS)', images: 'Pictures', stt: 'Hearing (STT)',
   embeddings: 'Embeddings', rerank: 'Reranking', decision: 'Decisions', video: 'Video',
 };
 const ORDER = Object.keys(SERVICE_LABELS) as Service[];

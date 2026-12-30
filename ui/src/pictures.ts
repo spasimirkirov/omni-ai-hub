@@ -54,7 +54,7 @@ export interface World {
   last: () => Promise<string[]>;
 }
 
-const NO_COMFY: Result = { failed: true, text: 'Ask the user to choose their ComfyUI first: in Omni AI Hub under Providers, Add a provider, ComfyUI.' };
+const NO_COMFY: Result = { failed: true, text: 'Ask the user to choose their ComfyUI first: in Omni AI Hub under Providers, ComfyUI.' };
 const NO: Result = { failed: true, text: 'The user said no. Do not try again unless they ask for it.' };
 
 export async function usePictures(name: string, input: Record<string, unknown>, world: World): Promise<Result> {

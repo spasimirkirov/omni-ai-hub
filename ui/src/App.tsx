@@ -91,7 +91,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
       <main className="min-h-0 overflow-auto">
         <Safe key={place}>
           {place === 'home' && <Home />}
-          {place === 'providers' && <Providers />}
+          {place === 'providers' && <Providers wanted={wanted?.kind ?? null} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections />}
           {place === 'tools' && <Tools />}
@@ -109,7 +109,7 @@ export default function App() {
   const [place, setPlace] = useState<Place>('home');
   const [wanted, setWanted] = useState<Wanted>(null);
   const go = useCallback((to: Place, kind?: Service) => {
-    if (kind) setWanted({ kind });
+    setWanted(kind ? { kind } : null);
     setPlace(to);
   }, []);
   return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} /><Asking /></HubProvider>;

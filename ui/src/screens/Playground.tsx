@@ -163,7 +163,7 @@ function Pick({ label, accept, onFile }: { label: string; accept: string; onFile
 
 function None({ kind }: { kind: Service }) {
   const { go } = useHub();
-  return <Note side={<Button look="main" onClick={() => go('providers')}>Providers</Button>}>No model for {SERVICE_LABELS[kind].toLowerCase()} is on yet.</Note>;
+  return <Note side={<Button look="main" onClick={() => go('providers', kind)}>Add a provider</Button>}>No model for {SERVICE_LABELS[kind]} is on yet.</Note>;
 }
 
 /** One question, one answer: every kind but chat. */

@@ -348,7 +348,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
               </span>
             )}
             <span className="text-[13px] text-muted" title="The model may make pictures and videos, and ask you to download models for them">Pictures and videos</span><Toggle label="Pictures" on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></>}>
-          <div className="flex h-[calc(100vh-470px)] min-h-40 flex-col gap-3 overflow-auto" aria-live="polite">
+          <div className="flex h-[calc(100vh-515px)] min-h-40 flex-col gap-3 overflow-auto" aria-live="polite">
             {!chat.items.length && <p className="m-auto max-w-md text-center text-muted">Ask something, or say what you want to see. Pictures and videos are made with your ComfyUI. When a model is missing, the chat finds one and asks before it downloads.</p>}
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
