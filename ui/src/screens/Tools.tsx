@@ -2,9 +2,9 @@ import { PackagePlus, Plus, Search, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
-import { Sections } from '../Sections.tsx';
+import { Tabs } from '../Sections.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
-import { Button, Card, Confirm, Field, Input, Link, Mark, Modal, Note, Screen, TextArea, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Field, Input, Link, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
 
 const runs = (o: ToolOffer) => o.url || [o.program, ...o.args].join(' ');
 
@@ -17,43 +17,73 @@ function State({ server }: { server: ToolServer }) {
   if (state === 'set_up') return <span className="text-warn">Needs its settings</span>;
   if (state === 'sign_in') return <span className="text-warn">Sign in first</span>;
   if (state === 'failed') return <span className="text-bad">Did not start</span>;
-  return <span className="text-muted">Starts when it is used</span>;
+  return <span className="text-muted">✓ Installed. Starts when it is used</span>;
 }
 
-function Server({ server, act, signing, onSignIn, onStart, onRemove, onSettings }:
-  { server: ToolServer; act: (job: () => Promise<unknown>) => void; signing: boolean; onSignIn: () => void; onStart: () => void; onRemove: () => void; onSettings: () => void }) {
+interface Doing {
+  act: (job: () => Promise<unknown>) => void; installing: string[]; signing: string;
+  signIn: (id: string) => void; start: (id: string) => void; remove: (s: ToolServer) => void; settings: (s: ToolServer) => void; more: (s: ToolServer) => void;
+}
+
+/** An installed tool. Its line keeps its height: only the words and the buttons change. */
+function Line({ server, doing }: { server: ToolServer; doing: Doing }) {
   const { state, problem } = server.status;
   const busy = state === 'downloading' || state === 'starting';
+  const slot = 'w-24 !px-2';
   return (
-    <li className="border-t border-line py-3 first:border-0">
-      <div className="flex items-center gap-3">
-        <Mark name={server.name} />
-        <span className="min-w-0 flex-1" title={server.runs}><b>{server.name}</b><span className="block text-[13px]"><State server={server} /></span></span>
-        {signing ? <Button onClick={() => void api.cancelSignIn()}>Cancel the sign-in</Button>
-          : server.on && state !== 'set_up' && (state === 'sign_in' ? <Button look="main" onClick={onSignIn}>Sign in</Button>
-            : state === 'ready' ? <Button onClick={() => act(() => api.toolsStop(server.id))}>Stop</Button>
-              : <Button busy={busy} onClick={onStart}>{state === 'failed' ? 'Try again' : 'Start'}</Button>)}
-        {server.fields.length > 0 && <Button look={state === 'set_up' ? 'main' : 'plain'} aria-label={`Settings of ${server.name}`} onClick={onSettings}>Settings</Button>}
-        <Button look="quiet" aria-label={`Remove ${server.name}`} onClick={onRemove}>Remove</Button>
-        <Toggle label={server.name} on={server.on} onChange={(on) => act(() => api.toolsSwitch(server.id, on))} />
-      </div>
-      {problem && <div className="mt-2"><Note tone="bad"><span className="whitespace-pre-wrap select-text">{problem}</span></Note></div>}
-      {server.tools.length > 0 && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[13px] text-muted">What it can do ({server.tools.length})</summary>
-          <ul className="mt-1 max-h-80 overflow-auto">
-            {server.tools.map((t) => (
-              <li key={t.name} className="flex items-center gap-3 border-t border-line py-1.5 text-[13px]">
-                <span className="min-w-0 flex-1"><b>{t.title || t.name}</b><span className="line-clamp-2 text-muted" title={t.about}>{t.about}</span></span>
-                {t.changed && <span className="text-warn">Changed: asks again</span>}
-                <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={t.allowed} disabled={!t.on} onChange={(e) => act(() => api.toolsSet(server.id, t.name, true, e.target.checked))} />Without asking</label>
-                <Toggle label={`${server.name}: ${t.name}`} on={t.on} onChange={(on) => act(() => api.toolsSet(server.id, t.name, on, on && t.allowed))} />
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+    <li className="flex h-[72px] items-center gap-3 border-t border-line first:border-0">
+      <Mark name={server.name} />
+      <span className="min-w-0 flex-1" title={server.runs}>
+        <b className="block truncate">{server.name}</b>
+        <span className="flex h-5 items-center gap-2 text-[13px]"><State server={server} />
+          {problem ? <Button look="quiet" className="!px-1 !py-0" onClick={() => doing.more(server)}>Why?</Button>
+            : server.tools.length > 0 && <Button look="quiet" className="!px-1 !py-0" onClick={() => doing.more(server)}>What it can do ({server.tools.length})</Button>}
+        </span>
+      </span>
+      {doing.signing === server.id ? <Button className={slot} onClick={() => void api.cancelSignIn()}>Cancel</Button>
+        : busy ? <Button className={slot} aria-label={`Cancel ${server.name}`} onClick={() => doing.act(() => api.toolsStop(server.id))}>Cancel</Button>
+          : server.on && state !== 'set_up' && (state === 'sign_in' ? <Button look="main" className={slot} onClick={() => doing.signIn(server.id)}>Sign in</Button>
+            : state === 'ready' ? <Button className={slot} onClick={() => doing.act(() => api.toolsStop(server.id))}>Stop</Button>
+              : <Button className={slot} onClick={() => doing.start(server.id)}>{state === 'failed' ? 'Try again' : 'Start'}</Button>)}
+      {server.fields.length > 0 && <Button className={slot} look={state === 'set_up' ? 'main' : 'plain'} aria-label={`Settings of ${server.name}`} onClick={() => doing.settings(server)}>Settings</Button>}
+      <Button look="danger" className={slot} aria-label={`Remove ${server.name}`} onClick={() => doing.remove(server)}>Remove</Button>
+      <Toggle label={server.name} on={server.on} onChange={(on) => doing.act(() => api.toolsSwitch(server.id, on))} />
     </li>
+  );
+}
+
+/** What can be installed. It never leaves the list: its button says how far it is. */
+function Offered({ offer, server, doing, onInstall }: { offer: ToolOffer; server: ToolServer | undefined; doing: Doing; onInstall: () => void }) {
+  const installing = !!server && doing.installing.includes(server.id);
+  return (
+    <li className="flex h-[104px] items-center gap-4 rounded-2xl border border-line bg-panel px-5">
+      <Mark name={offer.name} />
+      <span className="min-w-0 flex-1"><b className="block truncate">{offer.name}</b>
+        <span className="line-clamp-2 text-[13px] text-muted" title={offer.about}>{installing ? <State server={server} /> : offer.about}</span></span>
+      <span className="flex w-32 shrink-0 flex-col items-stretch gap-1">
+        {!server ? <Button look="main" aria-label={`Install ${offer.name}`} onClick={onInstall}>Install</Button>
+          : installing ? <><Button look="main" busy>Installing…</Button><Button look="quiet" className="!py-0 text-[13px]" aria-label={`Cancel ${offer.name}`} onClick={() => doing.act(() => api.toolsRemove(server.id))}>Cancel</Button></>
+            : <Button disabled>✓ Installed</Button>}
+      </span>
+    </li>
+  );
+}
+
+/** What it can do, and why it did not start. */
+function More({ server, act, onClose }: { server: ToolServer; act: Doing['act']; onClose: () => void }) {
+  return (
+    <Modal title={server.name} onClose={onClose}>
+      {server.status.problem && <Note tone="bad"><span className="whitespace-pre-wrap select-text">{server.status.problem}</span></Note>}
+      <ul className="max-h-[60vh] overflow-auto">
+        {server.tools.map((t) => (
+          <li key={t.name} className="flex items-center gap-3 border-t border-line py-1.5 text-[13px] first:border-0">
+            <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-2 text-muted" title={t.about}>{t.about}</span></span>
+            <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={t.allowed} disabled={!t.on} onChange={(e) => act(() => api.toolsSet(server.id, t.name, true, e.target.checked))} />Without asking</label>
+            <Toggle label={`${server.name}: ${t.name}`} on={t.on} onChange={(on) => act(() => api.toolsSet(server.id, t.name, on, on && t.allowed))} />
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }
 
@@ -143,6 +173,9 @@ function Settings({ server, onClose, onDone }: { server: ToolServer; onClose: ()
   );
 }
 
+type Tab = 'yours' | 'ready' | 'search' | 'own';
+const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3';
+
 /** Tools a model may use in the chat. Nothing is built in: each one is added by the user here. */
 export default function Tools() {
   const [view, setView] = useState<ToolsView | null>(null);
@@ -151,6 +184,9 @@ export default function Tools() {
   const [removing, setRemoving] = useState<ToolServer | null>(null);
   const [setting, setSetting] = useState<ToolServer | null>(null);
   const [signing, setSigning] = useState('');
+  const [installing, setInstalling] = useState<string[]>([]);
+  const [more, setMore] = useState('');
+  const [opened, setOpened] = useState<Tab | null>(null);
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<ToolDraft[] | null>(null);
   const [words, setWords] = useState('');
@@ -165,72 +201,68 @@ export default function Tools() {
   }, [look]);
   const act = (job: () => Promise<unknown>) => { setError(''); void job().catch((e) => setError(api.errorText(e))).finally(() => void look()); };
   // Starting shows its own problem beside the server.
-  const start = (ids: string[]) => { for (const id of ids) void api.toolsStart(id).catch(() => {}).finally(() => void look()); setTimeout(() => void look(), 200); };
+  const start = (ids: string[], first = false) => {
+    if (first) setInstalling((all) => [...all, ...ids]);
+    for (const id of ids) void api.toolsStart(id).catch(() => {}).finally(() => { setInstalling((all) => all.filter((x) => x !== id)); void look(); });
+    setTimeout(() => void look(), 200);
+  };
   // One that cannot start without its settings shows them at once.
   const installed = async (id: string) => {
     const next = await api.toolsView();
     setView(next);
+    // The page stays the one it was opened on.
+    setOpened((t) => t ?? 'ready');
     const made = next.servers.find((s) => s.id === id);
-    if (made?.status.state === 'set_up') setSetting(made); else start([id]);
+    if (made?.status.state === 'set_up') setSetting(made); else start([id], true);
   };
   if (!view) return <p role="status" className="p-6 text-muted">{error || 'Reading…'}</p>;
-  const has = (id: string) => view.servers.some((s) => s.ready === id);
+  const of = (o: ToolOffer) => view.servers.find((s) => s.ready === o.id);
+  const tab = opened ?? (view.servers.length ? 'yours' : 'ready');
+  const seen = view.servers.find((s) => s.id === more);
+  const doing: Doing = {
+    act, installing, signing, start: (id) => start([id]), remove: setRemoving, settings: setSetting, more: (s) => setMore(s.id),
+    signIn: (id) => { setSigning(id); act(() => api.toolsSignIn(id).finally(() => setSigning(''))); },
+  };
   return (
     <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it.">
-      {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
-      <Sections label="Jump to" parts={[
-        ...(view.servers.length > 0 ? [{ id: 'yours', title: 'Yours', icon: Wrench, about: 'They start by themselves when a chat uses them.', body: (
-        <Card>
-          <ul>{view.servers.map((s) => <Server key={s.id} server={s} signing={signing === s.id} onRemove={() => setRemoving(s)} onSettings={() => setSetting(s)}
-            act={act} onStart={() => start([s.id])} onSignIn={() => { setSigning(s.id); act(() => api.toolsSignIn(s.id).finally(() => setSigning(''))); }} />)}</ul>
-        </Card>
-        ) }] : []),
-        ...(view.ready.some((o) => !has(o.id)) ? [{ id: 'ready', title: 'Ready to install', icon: PackagePlus, about: 'Checked by us. Installed once, with one click.', body: (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
-          {view.ready.filter((o) => !has(o.id)).map((o) => (
-            <li key={o.id} className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-4">
-              <Mark name={o.name} />
-              <span className="min-w-0 flex-1"><b>{o.name}</b><span className="block text-[13px] text-muted">{o.about}</span></span>
-              <Button look="main" aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: true })}>Install</Button>
-            </li>
-          ))}
-        </ul>
-        ) }] : []),
-        { id: 'search', title: 'Search for more', icon: Search, about: 'The official list of the MCP project. Anyone can publish there, and nobody checks it.', body: (
-      <Card>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!words.trim()) return; setSearching(true); act(() => api.toolsSearch(words).then(setFound).finally(() => setSearching(false))); }}>
-          <Input aria-label="Search for tools" placeholder="github, calendar, notes…" value={words} onChange={(e) => setWords(e.target.value)} />
-          <Button type="submit" busy={searching} disabled={!words.trim()}>Search</Button>
-        </form>
-        {found && !found.length && <p className="mt-2">Nothing was found.</p>}
-        <ul className="max-h-96 overflow-auto">{found?.map((o, i) => (
-          <li key={i} className="flex items-center gap-3 border-t border-line py-2">
-            <span className="min-w-0 flex-1"><b>{o.name}</b><span className="block text-[13px] text-muted">{o.about}</span></span>
-            {has(o.id) ? <span className="text-good">✓ Installed</span> : <Button aria-label={`Install ${o.name}`} onClick={() => setOffer({ offer: o, checked: false })}>Install</Button>}
-          </li>
-        ))}</ul>
-      </Card>
-        ) },
-        { id: 'own', title: 'Add your own', icon: Plus, about: 'An address, a command, or the settings another program uses.', body: (
-      <Card>
-        <input ref={file} type="file" accept=".mcpb,.dxt,.zip" hidden onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) act(async () => setOffer({ offer: await api.toolsBundle(await api.base64Of(f)), checked: false }));
-        }} />
-        <TextArea label="Address, command or settings" placeholder={'https://example.com/mcp, or npx -y a-server, or {"mcpServers": …} from another program'} value={text} onChange={setText} />
-        <div className="mt-3 flex gap-2"><Button look="main" disabled={!text.trim()} onClick={() => act(async () => setDrafts(await api.toolsRead(text)))}>Add…</Button><Button onClick={() => file.current?.click()}>Add a file (.mcpb)</Button></div>
-      </Card>
-        ) },
-      ]} />
-      {offer && <Install key={offer.offer.id} {...offer} onClose={() => setOffer(null)} onDone={(id) => { setOffer(null); void installed(id); }} />}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
+      <Tabs<Tab> label="Tools" open={tab} onOpen={setOpened} tabs={[
+        { id: 'yours', title: 'Yours', icon: Wrench, count: view.servers.length }, { id: 'ready', title: 'Ready to install', icon: PackagePlus },
+        { id: 'search', title: 'Search for more', icon: Search }, { id: 'own', title: 'Add your own', icon: Plus },
+      ]}>
+        {tab === 'yours' && (view.servers.length > 0
+          ? <Card className="!py-1"><ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
+          : <div className="grid place-items-center gap-3 py-16 text-muted"><Wrench size={28} aria-hidden /><p>Nothing is installed yet.</p><Button look="main" onClick={() => setOpened('ready')}>See what is ready to install</Button></div>)}
+        {tab === 'ready' && <ul className={GRID}>{view.ready.map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
+        {tab === 'search' && <div className="flex flex-col gap-4">
+          <p className="text-muted">The official list of the MCP project. Anyone can publish there, and nobody checks it.</p>
+          <form className="flex max-w-3xl gap-2" onSubmit={(e) => { e.preventDefault(); if (!words.trim()) return; setSearching(true); act(() => api.toolsSearch(words).then(setFound).finally(() => setSearching(false))); }}>
+            <Input aria-label="Search for tools" placeholder="github, calendar, notes…" value={words} onChange={(e) => setWords(e.target.value)} />
+            <Button look="main" type="submit" busy={searching} disabled={!words.trim()}>Search</Button>
+          </form>
+          {found && !found.length && <p>Nothing was found.</p>}
+          <ul className={GRID}>{found?.map((o, i) => <Offered key={i} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: false })} />)}</ul>
+        </div>}
+        {tab === 'own' && <Card className="max-w-3xl">
+          <p className="mb-3 text-muted">An address, a command, or the settings another program uses.</p>
+          <input ref={file} type="file" accept=".mcpb,.dxt,.zip" hidden onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) act(async () => setOffer({ offer: await api.toolsBundle(await api.base64Of(f)), checked: false }));
+          }} />
+          <TextArea label="Address, command or settings" rows={5} placeholder={'https://example.com/mcp, or npx -y a-server, or {"mcpServers": …} from another program'} value={text} onChange={setText} />
+          <div className="mt-3 flex gap-2"><Button look="main" disabled={!text.trim()} onClick={() => act(async () => setDrafts(await api.toolsRead(text)))}>Add…</Button><Button onClick={() => file.current?.click()}>Add a file (.mcpb)</Button></div>
+        </Card>}
+      </Tabs>
+      {offer && <Install key={offer.offer.id} {...offer} onClose={() => setOffer(null)} onDone={(id) => { setOffer(null); if (tab === 'own') setOpened('yours'); void installed(id); }} />}
       {setting && <Settings key={setting.id} server={setting} onClose={() => setSetting(null)} onDone={() => { const { id } = setting; setSetting(null); start([id]); }} />}
       {drafts && (
         <Confirm title={drafts.length > 1 ? `Add ${drafts.length} tools?` : `Add ${drafts[0]?.name}?`} action="Add" onClose={() => setDrafts(null)}
-          onConfirm={async () => { const ids = await api.toolsAdd(text); setText(''); start(ids); }}
+          onConfirm={async () => { const ids = await api.toolsAdd(text); setText(''); setOpened('yours'); start(ids); }}
           text={<>This will run or be asked on your behalf. Add it only if you trust it.
             {drafts.map((d) => <span key={d.name} className="mt-2 block"><b>{d.name}</b><code className="block rounded-lg bg-raised p-2 text-[12px] break-all">{d.runs}</code>{d.secrets.length > 0 && `Kept in the key store: ${d.secrets.join(', ')}`}</span>)}</>} />
       )}
+      {seen && <More server={seen} act={act} onClose={() => setMore('')} />}
       {removing && <Confirm title={`Remove ${removing.name}?`} text="Its keys and its sign-in are deleted too." action="Remove" onClose={() => setRemoving(null)} onConfirm={async () => { await api.toolsRemove(removing.id); await look(); }} />}
     </Screen>
   );

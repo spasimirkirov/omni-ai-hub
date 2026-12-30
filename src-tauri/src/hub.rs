@@ -1288,15 +1288,19 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // A trial copy with a home of its own runs beside the user's own Hub, and must not bring its window up.
+    if !(cfg!(debug_assertions) && std::env::var_os("OMNI_HUB_HOME").is_some()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             if !has(&args, "--settings") {
                 app.state::<Hub>().stays.store(app.tray_by_id("main").is_some(), Ordering::Relaxed);
             }
             if !has(&args, "--hidden") {
                 show(app);
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))

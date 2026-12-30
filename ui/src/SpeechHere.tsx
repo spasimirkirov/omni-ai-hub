@@ -61,7 +61,7 @@ export function SpeechHere({ engine, name, onAdd }: { engine: string; name: stri
           )}</Field>
         </div>
       )}
-      <div className="mt-3 flex items-center gap-3">
+      <div className="mt-3 flex min-h-9 items-center gap-3">
         {(onAdd || device !== view.runs_on) && <Button look="main" busy={state.busy} onClick={() => void go()}>{onAdd ? `Download and add ${name}` : 'Use this'}</Button>}
         {state.busy && <span role="status" className="text-[13px] text-muted">{note || 'One moment'}{size ? `: ${gigabytes(done)} of ${gigabytes(size)}` : '…'}</span>}
       </div>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { steady, troublesHere, abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
@@ -19,8 +19,8 @@ test('seeing and thinking come and go with chat', () => {
 
 test('what is saved stays in the table, also when the provider no longer lists it', () => {
   const lines = modelLines([{ id: 'gone', services: ['tts'] }, { id: 'b', services: ['chat', 'vision'] }], [offered('a', { free: true }), offered('b')], ['chat']);
-  assert.deepEqual(lines.map((l) => [l.id, l.on, l.listed]), [['b', true, true], ['gone', true, false], ['a', false, true]]);
-  assert.deepEqual(lines[0]?.services, ['chat', 'vision']);
+  assert.deepEqual(lines.map((l) => [l.id, l.on, l.listed]), [['a', false, true], ['b', true, true], ['gone', true, false]]);
+  assert.deepEqual(lines[1]?.services, ['chat', 'vision']);
   assert.equal(modelLines([], null, ['chat']).length, 0);
 });
 
@@ -105,13 +105,19 @@ test('an ability shows the one in use first, then what is on, then the rest', ()
     ({ id, name: id, local, models: models.map(([m, services]) => ({ id: m, services })) }) as unknown as Provider;
   const providers = [p('far', false, [['a', ['chat']], ['b', ['chat', 'vision']]]), p('near', true, [['c', ['chat']], ['say', ['tts']]])];
   const offers = [{ provider: 'far', problem: null, models: ['a', 'new'].map((id) => offered(id, { services: ['chat', 'vision'] })) }];
-  const ids = (uses: Uses, ability: Service) => abilityLines(providers, offers, uses, ability).map((l) => l.id + (l.on ? '' : ' off'));
-  assert.deepEqual(ids({ chat: ['far/b'] }, 'chat'), ['far/b', 'near/c', 'far/a', 'far/new off']);
-  assert.deepEqual(ids({ chat: ['far/b'] }, 'vision'), ['far/b', 'far/a off', 'far/new off']);
-  assert.deepEqual(ids({}, 'decision'), ['near/c', 'far/a', 'far/b'], 'a chat model decides too');
+  const ids = (ability: Service) => abilityLines(providers, offers, ability).map((l) => l.id + (l.on ? '' : ' off'));
+  assert.deepEqual(ids('chat'), ['near/c', 'far/a', 'far/b', 'far/new off']);
+  assert.deepEqual(ids('vision'), ['far/a off', 'far/b', 'far/new off']);
+  assert.deepEqual(ids('decision'), ['near/c', 'far/a', 'far/b'], 'a chat model decides too');
   const judge = [{ provider: 'near', problem: null, models: [offered('tev1', { services: ['decision'] })] }];
-  assert.equal(abilityLines(providers, judge, {}, 'decision')[0]?.id, 'near/tev1', 'one made for it comes before the chat models');
+  assert.equal(abilityLines(providers, judge, 'decision')[0]?.id, 'near/tev1', 'one made for it comes before the chat models');
   assert.deepEqual([inUse({ chat: ['x'] }, 'vision'), inUse({ chat: ['x'], vision: ['y'] }, 'vision'), inUse({ chat: ['x'] }, 'tts')], [['x'], ['y'], []]);
+});
+
+test('a list does not jump when something in it is switched', () => {
+  const line = (id: string, on: boolean) => ({ id, on });
+  const before = [line('a', true), line('b', false), line('c', true)];
+  assert.deepEqual(steady([line('b', true), line('a', true), line('new', true)], before), [line('a', true), line('b', true), line('c', false), line('new', true)]);
 });
 
 test('a recording becomes a wav file', () => {

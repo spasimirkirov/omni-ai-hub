@@ -1,60 +1,44 @@
-// A long page: its parts one under another, and a row of pills that stays on top and jumps to them.
-import { useEffect, useRef, useState } from 'react';
+// A screen of several parts: tabs on top, and one part at a time.
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cx } from './ui.tsx';
 
-export interface Part { id: string; title: string; about?: ReactNode; icon: LucideIcon; body: ReactNode; /** Under the title, on its left. */ side?: ReactNode; wide?: boolean }
+export interface Part { id: string; title: string; about?: ReactNode; icon: LucideIcon; body: ReactNode; side?: ReactNode }
 
+/** Where each screen was left: one comes back to it from what was opened there. */
+const left = new Map<string, string>();
+
+/** The parts of a screen, one behind each tab. */
 export function Sections({ parts, label }: { parts: Part[]; label: string }) {
-  const root = useRef<HTMLDivElement>(null);
-  const [here, setHere] = useState(parts[0]?.id ?? '');
-  // A click says where one is, until one scrolls by hand: the last parts may never reach the top.
-  const chosen = useRef(0);
-  useEffect(() => {
-    const page = root.current?.closest('main');
-    if (!page) return;
-    const look = () => {
-      if (Date.now() < chosen.current) return;
-      const top = page.getBoundingClientRect().top + 120;
-      const all = [...(root.current?.querySelectorAll<HTMLElement>('[data-part]') ?? [])];
-      const now = all.filter((e) => e.getBoundingClientRect().top <= top).at(-1) ?? all[0];
-      if (now) setHere(now.dataset.part!);
-    };
-    page.addEventListener('scroll', look, { passive: true });
-    return () => page.removeEventListener('scroll', look);
-  }, []);
-  const jump = (id: string) => {
-    setHere(id);
-    chosen.current = Date.now() + 800;
-    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    root.current?.querySelector(`[data-part="${id}"]`)?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
-  };
+  const [open, setOpen] = useState(left.get(label) ?? parts[0]?.id ?? '');
+  const choose = (id: string) => { left.set(label, id); setOpen(id); };
+  const part = parts.find((p) => p.id === open) ?? parts[0];
+  if (!part) return null;
   return (
-    <div ref={root}>
-      <nav aria-label={label} className="sticky top-0 z-10 -mx-8 flex flex-wrap gap-2 border-b border-line bg-bg px-8 py-3">
-        {parts.map(({ id, title, icon: Icon }) => (
-          <button key={id} type="button" aria-current={here === id ? 'location' : undefined} onClick={() => jump(id)}
-            className={cx('inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] transition',
-              here === id ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line bg-panel text-muted hover:border-muted hover:text-ink')}>
-            <Icon size={15} aria-hidden />{title}
+    <Tabs label={label} tabs={parts} open={part.id} onOpen={choose}>
+      {(part.about || part.side) && <div className="mb-4 flex items-center justify-between gap-4"><div className="text-muted">{part.about}</div>{part.side}</div>}
+      {part.body}
+    </Tabs>
+  );
+}
+
+/** Pages of one screen: only the chosen one is there. */
+export function Tabs<T extends string>({ label, tabs, open, onOpen, children }:
+  { label: string; tabs: { id: T; title: string; icon: LucideIcon; count?: number }[]; open: T; onOpen: (id: T) => void; children: ReactNode }) {
+  return (
+    <>
+      <div role="tablist" aria-label={label} className="sticky top-0 z-10 -mx-8 flex flex-wrap border-b border-line bg-bg px-8">
+        {tabs.map(({ id, title, icon: Icon, count }) => (
+          <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={open === id} aria-controls="tab-page" onClick={() => onOpen(id)}
+            className={cx('-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-3 transition', open === id ? 'border-accent font-semibold text-ink' : 'border-transparent text-muted hover:text-ink')}>
+            <Icon size={16} aria-hidden />{title}
+            {count !== undefined && <span className="min-w-6 rounded-full bg-raised px-1.5 text-center text-[12px] font-normal text-muted tabular-nums">{count}</span>}
           </button>
         ))}
-      </nav>
-      {parts.map(({ id, title, about, body, side, wide }) => (
-        <section key={id} data-part={id} aria-label={title}
-          className={cx('scroll-mt-16 border-b border-line py-8 last:border-0', !wide && 'grid gap-x-10 gap-y-4 min-[1100px]:grid-cols-[280px_minmax(0,1fr)]')}>
-          <div className={wide ? 'mb-4 flex items-end justify-between gap-4' : ''}>
-            <div>
-              <h2 className="text-[16px] font-semibold">{title}</h2>
-              {about && <p className="mt-1 text-[13px] leading-relaxed text-muted">{about}</p>}
-            </div>
-            {side && <div className={wide ? '' : 'mt-3'}>{side}</div>}
-          </div>
-          <div className="min-w-0">{body}</div>
-        </section>
-      ))}
-    </div>
+      </div>
+      <div id="tab-page" className="pt-1" role="tabpanel" aria-labelledby={`tab-${open}`}>{children}</div>
+    </>
   );
 }
 

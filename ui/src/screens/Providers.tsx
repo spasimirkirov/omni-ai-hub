@@ -1,3 +1,4 @@
+import { Blocks } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import Comfy from '../Comfy.tsx';
@@ -5,11 +6,12 @@ import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
+import { Tabs } from '../Sections.tsx';
 import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
-import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toggle } from '../ui.tsx';
+import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Mark, Modal, Note, Screen, Select, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const GROUPS: [Preset['category'], string][] = [
   ['local', 'On your own computers'], ['own', 'Voices and hearing on this computer'], ['cloud', 'Online accounts'], ['custom', 'Anything else'],
@@ -40,7 +42,7 @@ function ByKey({ onAdded }: { onAdded: (p: Provider) => void }) {
     <div className="rounded-2xl border border-line bg-panel p-5">
       <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <div className="flex-1">
-          <Field label="Paste an API key" hint={found ? `Recognised: ${found.name}` : key.trim() ? 'Not recognised by its beginning. Choose the provider below.' : 'or choose a provider below'}>
+          <Field label="Paste an API key" hint={found ? `Recognised: ${found.name}` : key.trim() ? 'Not recognised by its beginning. Look for the provider under what it does.' : 'The Hub recognises whose it is'}>
             {(id) => <Input id={id} type="password" value={key} onChange={(e) => setKey(e.target.value)} />}
           </Field>
         </div>
@@ -51,35 +53,55 @@ function ByKey({ onAdded }: { onAdded: (p: Provider) => void }) {
   );
 }
 
-const Kind = ({ of }: { of: Service }) => { const Icon = ABILITY_ICONS[of]; return <Icon size={15} aria-hidden />; };
-
 const CARDS = 'grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3';
 
-/** All that can be added. Asked for one ability, the ones made for it come first. */
-function Offered({ able, onChoose, onAdded }: { able: Service | null; onChoose: (p: Preset) => void; onAdded: (p: Provider) => void }) {
-  const { all, presets } = useHub();
-  const shown = presets.filter((p) => !able || p.services.includes(able));
-  if (able) shown.sort((a, b) => a.services.length - b.services.length);
+const CARD = 'flex h-full w-full items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left transition hover:border-accent';
+
+/** One that was added. */
+function Added({ provider, onOpen, side }: { provider: Provider; onOpen: () => void; side?: boolean }) {
+  const { all } = useHub();
+  const trouble = all.troubles.find((t) => t.model.startsWith(`${provider.id}/`));
+  const kinds = allowedServices([...new Set(provider.models.flatMap((m) => m.services))]).filter((s) => provider.models.some((m) => m.services.includes(s)));
   return (
-    <section>
-      <h2 className="mb-2 text-[17px] font-semibold">Add a provider{able && ` for ${SERVICE_LABELS[able]}`}</h2>
-      {!able && <div className="mb-4 grid gap-3 min-[1200px]:grid-cols-2"><ByKey onAdded={onAdded} /><NoKeyYet onAdded={onAdded} /></div>}
-      {GROUPS.filter(([category]) => shown.some((p) => p.category === category)).map(([category, title]) => (
-        <div key={category} className="mb-4">
-          <h3 className="mb-2 font-semibold text-muted">{title}</h3>
-          <div className={CARDS}>
-            {shown.filter((p) => p.category === category).map((p) => (
-              <button key={p.id} type="button" onClick={() => onChoose(p)} className="flex items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left hover:border-accent">
-                <Mark name={p.name} />
-                <span className="min-w-0 flex-1"><b>{p.name}</b>{all.providers.some((have) => have.preset === p.id) && <span className="ml-2 text-[13px] text-good">✓ Added</span>}
-                  <span className="block text-[13px] text-muted">{p.description}</span><span className="mt-1 block"><Chips services={p.services} /></span></span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </section>
+    <button type="button" onClick={onOpen} className={CARD}>
+      <Mark name={provider.name} />
+      <span className="min-w-0 flex-1">
+        <b>{provider.name}</b> <span className="text-muted">· {provider.models.length} on · {provider.local ? 'local' : 'online'}</span>
+        <span className="block truncate text-[13px] text-muted">{provider.base_url}{provider.key_hint && ` · ${provider.key_hint}`}</span>
+        <span className="mt-1 block"><Chips services={kinds} /></span>
+        {provider.key_missing && <span className="mt-1 block text-[13px] text-warn">! Paste its key again</span>}
+        {trouble && <span className="mt-1 block text-[13px] text-warn">! {trouble.message}</span>}
+      </span>
+      {side && <span className="shrink-0 text-[13px] font-semibold text-good">✓ Added</span>}
+    </button>
   );
+}
+
+/** All that can do one thing, added or not, each in its place. */
+function Offered({ able, presetOf, onOpen, onChoose }: { able: Service; presetOf: (id: string) => Preset; onOpen: (p: Provider) => void; onChoose: (p: Preset) => void }) {
+  const { all, presets } = useHub();
+  const shown = presets.filter((p) => p.services.includes(able)).sort((a, b) => a.services.length - b.services.length);
+  const cards = (preset: Preset) => {
+    const added = all.providers.filter((p) => presetOf(p.preset).id === preset.id);
+    // There can be many servers of one's own: another one can always be added.
+    const more = !added.length || preset.category === 'custom';
+    return [
+      ...added.map((p) => <li key={p.id}><Added provider={p} onOpen={() => onOpen(p)} side /></li>),
+      ...(more ? [<li key={preset.id}>
+        <button type="button" onClick={() => onChoose(preset)} className={CARD}>
+          <Mark name={preset.name} />
+          <span className="min-w-0 flex-1"><b>{preset.name}</b><span className="block text-[13px] text-muted">{preset.description}</span><span className="mt-1 block"><Chips services={preset.services} /></span></span>
+          <span className="shrink-0 rounded-lg bg-accent px-3 py-1 text-[13px] font-semibold text-on-accent">Add</span>
+        </button>
+      </li>] : []),
+    ];
+  };
+  return GROUPS.filter(([category]) => shown.some((p) => p.category === category)).map(([category, title]) => (
+    <section key={category}>
+      <h2 className="mb-2 font-semibold text-muted">{title}</h2>
+      <ul className={CARDS}>{shown.filter((p) => p.category === category).flatMap(cards)}</ul>
+    </section>
+  ));
 }
 
 function Manual({ allowed, onAdd, onClose }: { allowed: Service[]; onAdd: (m: ModelEntry) => void; onClose: () => void }) {
@@ -120,8 +142,8 @@ function Abilities({ allowed, services, onChange }: { allowed: Service[]; servic
 
 const SHOWN = 100;
 
-function Editor({ provider, preset, onAdded, onDone }:
-  { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onDone: () => void }) {
+function Editor({ provider, preset, onAdded, onAnother, onDone }:
+  { provider: Provider | null; preset: Preset; onAdded: (p: Provider) => void; onAnother: () => void; onDone: () => void }) {
   const { all, reload } = useHub();
   const live = useCallback((after: number | null) => api.engineLive(provider?.id ?? '', after), [provider?.id]);
   const [name, setName] = useState(provider?.name ?? preset.name.replace(' (OpenAI-compatible)', ''));
@@ -142,8 +164,8 @@ function Editor({ provider, preset, onAdded, onDone }:
   // ComfyUI gets models while this page is open: they are saved already.
   const comfy = preset.id === 'comfyui' ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
-  const lines = useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]);
-  const shown = lines.filter((l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
+  const { all: lines, shown, tabs } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
+    (list) => (list.some((l) => l.on) ? 'on' : 'all'), (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
   const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
@@ -187,7 +209,7 @@ function Editor({ provider, preset, onAdded, onDone }:
       {preset.id === 'comfyui' && <Comfy onUsed={(p) => (p && !provider ? onAdded(p) : void reload())} />}
       {own && <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => onAdded(await api.quickAdd(preset.id, '')) })} />}
       {provider?.preset === 'basalt' && <EngineLive name={provider.name} look={live} />}
-      {state.text && <Note tone={state.tone}>{state.text}</Note>}
+      {state.text && <Toast tone={state.tone} onClose={() => setState({ ...state, text: '' })}>{state.text}</Toast>}
       {preset.warning && <Note tone="warn">{preset.warning}</Note>}
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       {(!own || provider) && <>
@@ -225,6 +247,7 @@ function Editor({ provider, preset, onAdded, onDone }:
       </>}>
         {lines.length > 0 && (
           <div className="mb-2 flex gap-2">
+            {tabs}
             <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
             <Select aria-label="Kind" className="!w-44" value={kind} onChange={(e) => setKind(e.target.value as Service | '')}>
               <option value="">Every kind</option>{allowed.map((s) => <option key={s} value={s}>{SERVICE_LABELS[s]}</option>)}
@@ -234,7 +257,7 @@ function Editor({ provider, preset, onAdded, onDone }:
         {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those your programs may use.</p>}
         <ul>
           {shown.slice(0, SHOWN).map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
+            <li key={l.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5">
               <Toggle label={l.id} on={l.on} onChange={(on) => (on ? put(entry(l)) : setModels((all) => all.filter((m) => m.id !== l.id)))} />
               <span className="min-w-[200px] flex-1 truncate" title={l.id}>{l.id}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}
                 {l.manual && <span className="ml-2 text-[12px] text-muted">by hand</span>}
@@ -242,16 +265,18 @@ function Editor({ provider, preset, onAdded, onDone }:
               {changing === l.id && l.on
                 ? <Abilities allowed={allowed} services={l.services} onChange={(services) => services.length && put({ ...entry(l), services })} />
                 : <Chips services={l.services} />}
-              {l.on && allowed.length > 1 && <Button look="quiet" className="!px-1.5 !py-0 text-[13px]" aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
+              {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
               <span className="w-28 text-right text-[12px] text-muted tabular-nums">{(l.price ?? l.catalogPrice) ? `${perMillion((l.price ?? l.catalogPrice)!.in)} / ${perMillion((l.price ?? l.catalogPrice)!.out)}` : ''}</span>
             </li>
           ))}
         </ul>
+        {lines.length > 0 && !shown.length && <p className="py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
         {shown.length > SHOWN && <p className="border-t border-line pt-2 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
         {lines.length > 0 && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
       </>}
-      {provider && <div><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button></div>}
+      {provider && <div className="flex gap-2"><Button look="danger" onClick={() => setDialog('delete')}>Delete {provider.name}</Button>
+        {(preset.category === 'cloud' || preset.id.endsWith('-local')) && <Button look="quiet" onClick={onAnother}>Add another {preset.name}, with its own key or address</Button>}</div>}
       {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
       {dialog === 'delete' && provider && (
         <Confirm title={`Delete ${provider.name}?`} text="Its key and its model choices are deleted here. Your account with the provider stays." action="Delete"
@@ -264,43 +289,27 @@ function Editor({ provider, preset, onAdded, onDone }:
 /** `wanted`: the page that sent the user here needs this. */
 export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
-  const [able, setAble] = useState(wanted);
+  const [able, setAble] = useState<Service | null>(wanted ?? (all.providers.length ? null : 'chat'));
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
-  const added = (provider: Provider) => { void reload(); setOpen({ provider, preset: presetOf(provider.preset) }); };
-  if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
-  const yours = all.providers.filter((p) => !able || p.models.some((m) => m.services.includes(able)));
+  const look = (provider: Provider) => setOpen({ provider, preset: presetOf(provider.preset) });
+  const added = (provider: Provider) => { void reload(); look(provider); };
+  if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onAnother={() => setOpen({ provider: null, preset: open.preset })} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
-      <div role="group" aria-label="What do you need?" className="sticky top-0 z-10 -mx-8 flex flex-wrap items-center gap-2 border-b border-line bg-bg px-8 py-3">
-        {[null, ...KINDS].map((s) => (
-          <button key={s ?? 'all'} type="button" aria-pressed={able === s} onClick={() => setAble(s)}
-            className={cx('inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] transition', able === s ? 'border-accent bg-accent-soft font-semibold text-accent' : 'border-line bg-panel text-muted hover:border-muted hover:text-ink')}>{s && <Kind of={s} />}{s ? SERVICE_LABELS[s] : 'Everything'}</button>
-        ))}
-      </div>
-      <section>
-        <h2 className="mb-2 text-[17px] font-semibold">Yours</h2>
-        {!yours.length && <p className="text-muted">{able ? `None of yours does ${SERVICE_LABELS[able]} yet.` : 'None yet.'} Choose one below.</p>}
-        <div className={CARDS}>
-          {yours.map((p) => {
-            const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
-            const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
-            return (
-              <button key={p.id} type="button" onClick={() => setOpen({ provider: p, preset: presetOf(p.preset) })} className="flex items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left hover:border-accent">
-                <Mark name={p.name} />
-                <span className="min-w-0 flex-1">
-                  <b>{p.name}</b> <span className="text-muted">· {p.models.length} on · {p.local ? 'local' : 'online'}</span>
-                  <span className="block truncate text-[13px] text-muted">{p.base_url}{p.key_hint && ` · ${p.key_hint}`}</span>
-                  <span className="mt-1 block"><Chips services={kinds} /></span>
-                  {p.key_missing && <span className="mt-1 block text-[13px] text-warn">! Paste its key again</span>}
-                  {trouble && <span className="mt-1 block text-[13px] text-warn">! {trouble.message}</span>}
-                </span>
-              </button>
-            );
-          })}
+      <Tabs<Service | 'yours'> label="What do you need?" open={able ?? 'yours'} onOpen={(id) => setAble(id === 'yours' ? null : id)}
+        tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] }))]}>
+        <div className="flex flex-col gap-6">
+          {able ? <Offered able={able} presetOf={presetOf} onOpen={look} onChoose={(preset) => setOpen({ provider: null, preset })} /> : <>
+            {all.providers.length > 0 ? <ul className={CARDS}>{all.providers.map((p) => <li key={p.id}><Added provider={p} onOpen={() => look(p)} /></li>)}</ul>
+              : <p className="text-muted">None yet. Look under what you need above, or paste a key.</p>}
+            <section>
+              <h2 className="mb-2 font-semibold text-muted">Add one with a key</h2>
+              <div className="grid gap-3 min-[1200px]:grid-cols-2"><ByKey onAdded={added} /><NoKeyYet onAdded={added} /></div>
+            </section>
+          </>}
         </div>
-      </section>
-      <Offered able={able} onAdded={added} onChoose={(preset) => setOpen({ provider: null, preset })} />
+      </Tabs>
     </Screen>
   );
 }

@@ -98,6 +98,8 @@ pub struct Status {
 #[derive(Default)]
 struct One {
     live: tokio::sync::Mutex<Option<Live>>,
+    /// Counts how often it was told to stop: a start that is going on, or waits its turn, gives up.
+    stops: tokio::sync::watch::Sender<u64>,
     status: Mutex<Status>,
     /// As it listed them last.
     tools: Mutex<Vec<Tool>>,
@@ -454,6 +456,7 @@ impl Tools {
     /// Starts a server if it does not run, and reads what it can do.
     pub async fn start(&self, id: &str) -> Result<(), String> {
         let one = self.one(id);
+        let mut stops = one.stops.subscribe();
         let mut live = one.live.lock().await;
         if live.as_ref().is_some_and(|l| !l.client.is_closed()) {
             return Ok(());
@@ -473,8 +476,15 @@ impl Tools {
             let listed = tokio::time::timeout(START, started.client.list_all_tools_with_max_pages(20)).await;
             let listed = listed.map_err(|_| "It did not say what it can do".to_string())?.map_err(|e| format!("It did not say what it can do: {e}"))?;
             Ok::<_, String>((started, listed.items))
-        }
-        .await;
+        };
+        let started = tokio::select! {
+            // What was started so far ends with the dropped future.
+            _ = stops.changed() => {
+                self.say(&one, "", "");
+                return Err(format!("{} was stopped", server.name));
+            }
+            started = started => started,
+        };
         match started {
             Ok((started, tools)) => {
                 info!("Tools of {id}: {}", tools.len());
@@ -497,6 +507,7 @@ impl Tools {
 
     pub async fn stop(&self, id: &str) {
         let one = self.one(id);
+        one.stops.send_modify(|n| *n += 1);
         if let Some(live) = one.live.lock().await.take() {
             let _ = tokio::time::timeout(Duration::from_secs(3), live.client.cancel()).await;
         }
@@ -636,6 +647,8 @@ impl Tools {
         match tokio::time::timeout(START, who().serve_with_lifecycle((output, input), lifecycle())).await {
             Ok(Ok(client)) => Ok(Live { client, _process: Some(process) }),
             Ok(Err(error)) => Err(format!("It ended or answered with something else.\n{}", [tail(&log), short(&error.to_string())].iter().find(|t| !t.is_empty()).unwrap())),
+            // It connects to whatever listens there, and waits for an answer the other add-on never gives.
+            Err(_) if server.ready == "blender" => Err("Blender did not answer it. This tool needs the add-on “MCP for Blender”; the official add-on of Blender Lab uses the same port and does not understand it. Turn on the right add-on in Blender, or remove this tool and add the official one with “Add your own”.".into()),
             Err(_) => Err(format!("It did not answer in {} seconds.\n{}", START.as_secs(), tail(&log))),
         }
     }
