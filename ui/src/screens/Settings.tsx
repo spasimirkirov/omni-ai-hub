@@ -1,11 +1,11 @@
-import { Database, Network, Palette, RefreshCw, Tag } from 'lucide-react';
+import { Database, Network, Power, RefreshCw, Tag } from 'lucide-react';
 import { useState } from 'react';
 import * as api from '../api.ts';
 import { pricesFrom } from '../logic.ts';
 import Names from './Names.tsx';
 import { Row, Rows, Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
-import { Button, Copy, Input, Link, Note, Screen, Select, Toggle } from '../ui.tsx';
+import { Button, Copy, Input, Link, Note, Screen, Toggle } from '../ui.tsx';
 
 export default function SettingsScreen() {
   const { all, defaultPort, reload } = useHub();
@@ -28,13 +28,8 @@ export default function SettingsScreen() {
       {message && <div className="fixed right-8 bottom-8 z-20 max-w-md shadow-2xl"><Note tone={message.tone} side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setMessage(null)}>✕</Button>}>{message.text}</Note></div>}
       <Sections label="Jump to" parts={[
         {
-          id: 'app', title: 'General', icon: Palette, about: 'How the app looks and when it runs.', body: (
+          id: 'app', title: 'General', icon: Power, about: 'When the Hub runs.', body: (
             <Rows>
-              <Row title="Theme" labelFor="theme">
-                <Select id="theme" className="!w-48" value={all.theme} onChange={(e) => void run(api.saveSettings({ theme: e.target.value }))}>
-                  <option value="system">As the system</option><option value="light">Light</option><option value="dark">Dark</option>
-                </Select>
-              </Row>
               <Row title="Start with the computer" about="It starts hidden, in the tray."><Toggle label="Start with the computer" on={all.autostart} onChange={(on) => void run(api.setAutostart(on))} /></Row>
               <Row title="When you close the window" about={all.stays ? 'Your programs keep their models: the Hub goes on in the tray. The button at the bottom left ends it.' : 'Another program opened this window: closing it ends the Hub.'} />
             </Rows>

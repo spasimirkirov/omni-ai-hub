@@ -113,7 +113,6 @@ struct Everything {
     uses: std::collections::BTreeMap<String, Vec<String>>,
     apps: Vec<AppEntry>,
     port: u16,
-    theme: String,
     welcomed: bool,
     running: bool,
     gateway_problem: Option<String>,
@@ -375,7 +374,6 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         uses: config.uses.clone(),
         apps: config.apps.clone(),
         port: if gateway.stop.is_some() { gateway.port } else { config.settings.port },
-        theme: config.settings.theme.clone(),
         welcomed: config.settings.welcomed,
         running: gateway.stop.is_some(),
         gateway_problem: gateway.problem.clone(),
@@ -961,15 +959,11 @@ async fn free_port(hub: State<'_, Hub>) -> Answer<u16> {
 #[tauri::command(async)]
 fn save_settings(
     hub: State<'_, Hub>,
-    theme: Option<String>,
     welcomed: Option<bool>,
     update_prices: Option<bool>,
     look_for_updates: Option<bool>,
 ) -> Answer<()> {
     hub.store.update(|config| {
-        if let Some(theme) = theme.filter(|t| ["system", "light", "dark"].contains(&t.as_str())) {
-            config.settings.theme = theme;
-        }
         config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
         config.settings.update_prices = update_prices.unwrap_or(config.settings.update_prices);
         config.settings.look_for_updates = look_for_updates.unwrap_or(config.settings.look_for_updates);

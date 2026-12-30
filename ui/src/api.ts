@@ -87,7 +87,7 @@ export const programs = () => invoke<Program[]>('programs');
 export const openProgram = (id: string) => invoke<void>('open_program', { id });
 export const setPort = (port: number) => invoke<void>('set_port', { port });
 export const freePort = () => invoke<number>('free_port');
-export const saveSettings = (change: { theme?: string; welcomed?: boolean; updatePrices?: boolean; lookForUpdates?: boolean }) => invoke<void>('save_settings', change);
+export const saveSettings = (change: { welcomed?: boolean; updatePrices?: boolean; lookForUpdates?: boolean }) => invoke<void>('save_settings', change);
 export const updatePrices = () => invoke<void>('update_prices');
 /** True when there is a newer version of the app. */
 export const lookForUpdate = () => invoke<boolean>('look_for_update');

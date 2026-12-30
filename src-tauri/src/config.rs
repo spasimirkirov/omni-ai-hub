@@ -408,8 +408,6 @@ pub struct Settings {
     #[serde(default = "default_port")]
     pub port: u16,
     /// "system", "light" or "dark"
-    #[serde(default = "default_theme")]
-    pub theme: String,
     /// The first-run screens were finished or skipped.
     #[serde(default)]
     pub welcomed: bool,
@@ -427,13 +425,9 @@ fn default_port() -> u16 {
     DEFAULT_PORT
 }
 
-fn default_theme() -> String {
-    "system".into()
-}
-
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: DEFAULT_PORT, theme: default_theme(), welcomed: false, update_prices: true, look_for_updates: true, extra: Map::new() }
+        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, extra: Map::new() }
     }
 }
 

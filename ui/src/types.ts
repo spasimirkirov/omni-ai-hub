@@ -36,7 +36,7 @@ export interface AppEntry {
 export interface Program { id: string; name: string; about: string; url: string; place: string; installed: boolean }
 export interface Everything {
   version: string; services: Service[]; providers: Provider[]; aliases: Alias[]; uses: Uses; apps: AppEntry[]; port: number;
-  theme: 'system' | 'light' | 'dark'; welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
+  welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
   config_path: string; unknown: { model: string; app: string }[]; asking: { id: number; program: string; name: string }[];
   troubles: { model: string; message: string; code: string; seconds_ago: number }[]; autostart: boolean; stays: boolean;
   update_prices: boolean; look_for_updates: boolean; update: { version: string; page: string; installs: boolean } | null; prices_checked: number | null;

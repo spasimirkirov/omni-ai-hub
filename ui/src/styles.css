@@ -1,24 +1,6 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
-
 :root {
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --raised: #f0f1f5;
-  --line: #dcdfe7;
-  --ink: #171a22;
-  --muted: #596074;
-  --accent: #5b46e0;
-  --accent-soft: #ebe8fd;
-  --on-accent: #ffffff;
-  --good: #0b7a4b;
-  --warn: #8a5300;
-  --bad: #c02a2a;
-  --bar: #6d5ae6;
-  color-scheme: light;
-}
-[data-theme='dark'] {
   --bg: #0d0f15;
   --panel: #14171f;
   --raised: #1d212c;

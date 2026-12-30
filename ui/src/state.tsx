@@ -45,16 +45,6 @@ export function HubProvider({ go, children }: { go: Hub['go']; children: ReactNo
     const heard = [listen('asking', again), listen('update', again)];
     return () => { window.removeEventListener('focus', again); heard.forEach((h) => void h.then((stop) => stop())); };
   }, [reload]);
-  useEffect(() => {
-    const dark = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      const theme = all?.theme ?? 'system';
-      document.documentElement.dataset.theme = theme === 'system' ? (dark.matches ? 'dark' : 'light') : theme;
-    };
-    apply();
-    dark.addEventListener('change', apply);
-    return () => dark.removeEventListener('change', apply);
-  }, [all?.theme]);
   const value = useMemo(
     () => all && catalog && { all, presets: catalog.presets, defaultPort: catalog.default_port, base: `http://127.0.0.1:${all.port}`, reload, go },
     [all, catalog, reload, go]);
