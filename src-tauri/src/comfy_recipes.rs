@@ -31,6 +31,8 @@ pub struct Wish {
 
 /// Pictures a second, as Wan 2.2 5B was taught.
 pub const FPS: u32 = 24;
+/// And as the big one was taught.
+const BIG_FPS: u32 = 16;
 /// What a video should not look like, when nothing is said.
 pub const NOT_IN_FILMS: &str = "blurry, low quality, still picture, distorted, deformed, extra limbs, watermark, subtitles, jpeg artifacts";
 
@@ -127,10 +129,37 @@ pub fn offered(files: &Files) -> (Vec<String>, Vec<(String, &'static str)>) {
     (ready, missing)
 }
 
-/// The encoder and the VAE of a video model, when it is one the Hub knows.
-fn film_parts(file: &str, files: &Files) -> Option<(String, String)> {
+struct FilmParts {
+    encoder: String,
+    vae: String,
+    /// The second model of the big Wan 2.2: the first one makes the movement, this one the details.
+    details: Option<String>,
+    /// What makes both of them answer in four steps.
+    quick: Option<(String, String)>,
+}
+
+/// The big Wan 2.2: only from a first picture, and in a smaller size.
+pub fn starts_from_a_picture(id: &str) -> bool {
+    bare(id).contains("wan2_2_i2v_high_noise_14b")
+}
+
+/// What a video model needs, when it is one the Hub knows and all of it is there.
+fn film_parts(file: &str, files: &Files) -> Option<FilmParts> {
     let find = |list: &[String], word: &str| list.iter().find(|f| bare(f).contains(word)).cloned();
-    bare(file).contains("wan2_2_ti2v_5b").then(|| Some((find(&files.encoders, "umt5")?, find(&files.vaes, "wan2_2_vae")?)))?
+    let low = |list: &[String], high: &str| list.iter().find(|f| bare(f) == bare(high).replace("high_noise", "low_noise")).cloned();
+    let encoder = find(&files.encoders, "umt5")?;
+    if starts_from_a_picture(file) {
+        let quick = files.loras.iter().filter(|l| ["wan2_2_i2v", "lightx2v", "4step", "high_noise"].iter().all(|w| bare(l).contains(w)));
+        let quick = quick.filter_map(|high| Some((high.clone(), low(&files.loras, high)?))).next();
+        return Some(FilmParts { encoder, vae: find(&files.vaes, "wan_2_1_vae")?, details: Some(low(&files.diffusion, file)?), quick });
+    }
+    bare(file).contains("wan2_2_ti2v_5b").then(|| Some(FilmParts { encoder, vae: find(&files.vaes, "wan2_2_vae")?, details: None, quick: None }))?
+}
+
+/// What makes the first picture of a video when none is given: a quick one for every style first.
+pub fn for_a_first_picture(files: &Files) -> Option<String> {
+    let rank = |id: &String| ["flux_2_klein", "z_image_turbo", "flux3_image_klein", "qwen_image_2_1"].iter().position(|w| bare(id).contains(w)).unwrap_or(9);
+    offered(files).0.into_iter().filter(|id| !bare(id).contains("edit")).min_by_key(rank)
 }
 
 /// Everything that can make videos here.
@@ -139,24 +168,54 @@ pub fn films(files: &Files) -> Vec<String> {
 }
 
 fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
-    let (file, (encoder, vae)) = files.diffusion.iter().filter(|f| id_of(f) == id).find_map(|f| Some((f, film_parts(f, files)?)))
+    let (file, FilmParts { encoder, vae, details, quick }) = files.diffusion.iter().filter(|f| id_of(f) == id).find_map(|f| Some((f, film_parts(f, files)?)))
         .ok_or_else(|| format!("ComfyUI has no model \"{id}\" that makes videos, or its files are not all there"))?;
+    if details.is_some() && wish.pictures.is_empty() {
+        return Err(format!("\"{id}\" starts from a picture: add one"));
+    }
     let mut g = Graph::default();
-    let model = if file.ends_with(".gguf") { g.add("UnetLoaderGGUF", json!({"unet_name": file})) } else { g.add("UNETLoader", json!({"unet_name": file, "weight_dtype": "default"})) };
+    let load = |g: &mut Graph, file: &String, lora: Option<&String>, shift: f64| {
+        let mut model = if file.ends_with(".gguf") { g.add("UnetLoaderGGUF", json!({"unet_name": file})) } else { g.add("UNETLoader", json!({"unet_name": file, "weight_dtype": "default"})) };
+        if let Some(lora) = lora {
+            model = g.add("LoraLoaderModelOnly", json!({"model": [model, 0], "lora_name": lora, "strength_model": 1.0}));
+        }
+        g.add("ModelSamplingSD3", json!({"model": [model, 0], "shift": shift}))
+    };
     let clip = g.add("CLIPLoader", json!({"clip_name": encoder, "type": "wan", "device": "default"}));
     let vae = g.add("VAELoader", json!({"vae_name": vae}));
-    let shifted = g.add("ModelSamplingSD3", json!({"model": [model, 0], "shift": 8.0}));
     let yes = g.add("CLIPTextEncode", json!({"clip": [clip, 0], "text": wish.prompt}));
     let no = g.add("CLIPTextEncode", json!({"clip": [clip, 0], "text": wish.negative.as_deref().unwrap_or(NOT_IN_FILMS)}));
-    let mut latent = json!({"vae": [vae, 0], "width": wish.width, "height": wish.height, "length": wish.frames, "batch_size": 1});
-    if let Some(first) = wish.pictures.first() {
-        latent["start_image"] = json!([g.add("LoadImage", json!({"image": first})), 0]);
+    let first = wish.pictures.first().map(|first| g.add("LoadImage", json!({"image": first})));
+    let mut start = json!({"vae": [vae, 0], "width": wish.width, "height": wish.height, "length": wish.frames, "batch_size": 1});
+    if let Some(first) = first {
+        start["start_image"] = json!([first, 0]);
     }
-    let latent = g.add("Wan22ImageToVideoLatent", latent);
-    let sampled = g.add("KSampler", json!({"model": [shifted, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [latent, 0], "seed": wish.seed,
-        "steps": steps_of(wish, 20), "cfg": wish.cfg.unwrap_or(5.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
+    let (sampled, fps) = if let Some(details) = details {
+        // As in ComfyUI's own template for it: half of the steps with each model. It was taught 16
+        // pictures a second and five seconds; longer ones turn back to the beginning.
+        let steps = steps_of(wish, if quick.is_some() { 4 } else { 20 }).max(2);
+        let cfg = wish.cfg.unwrap_or(if quick.is_some() { 1.0 } else { 3.5 });
+        let (fast, fast_low) = quick.unzip();
+        let high = load(&mut g, file, fast.as_ref(), 5.0);
+        let low = load(&mut g, &details, fast_low.as_ref(), 5.0);
+        start["length"] = json!((wish.frames * BIG_FPS / FPS / 4 * 4 + 1).min(81));
+        (start["positive"], start["negative"]) = (json!([yes, 0]), json!([no, 0]));
+        let start = g.add("WanImageToVideo", start);
+        let half = steps / 2;
+        let moved = g.add("KSamplerAdvanced", json!({"model": [high, 0], "positive": [start, 0], "negative": [start, 1], "latent_image": [start, 2], "add_noise": "enable", "noise_seed": wish.seed,
+            "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": 0, "end_at_step": half, "return_with_leftover_noise": "enable"}));
+        let done = g.add("KSamplerAdvanced", json!({"model": [low, 0], "positive": [start, 0], "negative": [start, 1], "latent_image": [moved, 0], "add_noise": "disable", "noise_seed": 0,
+            "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": half, "end_at_step": steps, "return_with_leftover_noise": "disable"}));
+        (done, BIG_FPS)
+    } else {
+        let model = load(&mut g, file, None, 8.0);
+        let latent = g.add("Wan22ImageToVideoLatent", start);
+        let sampled = g.add("KSampler", json!({"model": [model, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [latent, 0], "seed": wish.seed,
+            "steps": steps_of(wish, 20), "cfg": wish.cfg.unwrap_or(5.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
+        (sampled, FPS)
+    };
     let decoded = g.add("VAEDecode", json!({"samples": [sampled, 0], "vae": [vae, 0]}));
-    let film = g.add("CreateVideo", json!({"images": [decoded, 0], "fps": FPS}));
+    let film = g.add("CreateVideo", json!({"images": [decoded, 0], "fps": fps}));
     // ComfyUI has no way to only show a video: it also stays in its output folder.
     g.add("SaveVideo", json!({"video": [film, 0], "filename_prefix": "omni-ai-hub/video", "format": "mp4", "format.codec": "h264"}));
     Ok(Value::Object(g.0))
@@ -488,6 +547,31 @@ mod tests {
         let latent = graph.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
         assert_eq!((latent["inputs"]["length"].as_u64(), latent["inputs"]["start_image"].is_array()), (Some(73), true));
         assert!(workflow("wan2.2_ti2v_5B_fp16", &files, &Wish { frames: 0, ..wish }).is_err(), "it makes no single pictures");
+    }
+
+    #[test]
+    fn the_big_wan_uses_both_of_its_models_and_what_makes_it_quick() {
+        let list = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let id = "wan2.2_i2v_high_noise_14B_fp8_scaled";
+        let files = Files {
+            diffusion: list(&["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors", "z_image_turbo_bf16.safetensors", "flux-2-klein-4b-fp8.safetensors"]),
+            encoders: list(&["umt5_xxl_fp8_e4m3fn_scaled.safetensors", "qwen_3_4b.safetensors"]), vaes: list(&["wan_2.1_vae.safetensors", "ae.safetensors", "flux2-vae.safetensors"]),
+            loras: list(&["wan2.2_i2v_alone_lightx2v_4step_high_noise.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"]), ..Default::default()
+        };
+        assert_eq!(films(&files), [id]);
+        assert_eq!(for_a_first_picture(&files).unwrap(), "flux-2-klein-4b-fp8");
+        let wish = Wish { prompt: "a cat".into(), width: 832, height: 480, frames: 73, pictures: vec!["a.png".into()], ..Default::default() };
+        assert!(workflow(id, &files, &Wish { pictures: vec![], ..wish.clone() }).unwrap_err().contains("picture"));
+        let all = |graph: &Value, class: &str| graph.as_object().unwrap().values().filter(|n| n["class_type"] == class).map(|n| n["inputs"].clone()).collect::<Vec<_>>();
+        let graph = workflow(id, &files, &wish).unwrap();
+        // Three seconds, at 16 pictures each.
+        assert_eq!((node(&graph, "WanImageToVideo")["length"].as_u64(), node(&graph, "CreateVideo")["fps"].as_u64()), (Some(49), Some(16)));
+        let steps = all(&graph, "KSamplerAdvanced").iter().map(|k| (k["start_at_step"].as_u64().unwrap(), k["end_at_step"].as_u64().unwrap(), k["cfg"].as_f64().unwrap())).collect::<Vec<_>>();
+        assert!(steps.len() == 2 && steps.contains(&(0, 2, 1.0)) && steps.contains(&(2, 4, 1.0)), "{steps:?}");
+        assert!(all(&graph, "LoraLoaderModelOnly").iter().all(|l| l["lora_name"].as_str().unwrap().contains("lora_v1")));
+        let slow = workflow(id, &Files { loras: vec![], ..files.clone() }, &Wish { frames: 241, ..wish }).unwrap();
+        assert_eq!((all(&slow, "KSamplerAdvanced")[0]["steps"].as_u64(), node(&slow, "WanImageToVideo")["length"].as_u64()), (Some(20), Some(81)));
+        assert!(films(&Files { diffusion: list(&["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"]), ..files }).is_empty());
     }
 
     #[test]

@@ -9,6 +9,8 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 export const SHAPES: Record<string, string> = { square: '1024x1024', wide: '1216x832', tall: '832x1216', very_wide: '1344x768', very_tall: '768x1344' };
 
 const FILM_SHAPES: Record<string, string> = { wide: '1280x704', tall: '704x1280', square: '960x960' };
+/** For the big models, which would take too long otherwise. */
+const SMALL_SHAPES: Record<string, string> = { wide: '832x480', tall: '480x832', square: '640x640' };
 
 export const PICTURE_TOOLS: Tool[] = [
   tool('picture_models', 'Lists the models that can make or change pictures, and those that make videos: those that are ready, and those that can be downloaded, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
@@ -100,7 +102,8 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   if (film) {
     if (sources.length && !known.local) return { failed: true, text: 'Online models make videos only from words here. Use one on this computer, or leave out start.' };
     const seconds = Math.min(10, Math.max(1, Number(input.seconds) || 3));
-    const made = await world.film({ model, prompt: text('prompt'), ...(known.local && { size: FILM_SHAPES[text('shape')] ?? FILM_SHAPES.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
+    const shapes = /14b/i.test(model) ? SMALL_SHAPES : FILM_SHAPES;
+    const made = await world.film({ model, prompt: text('prompt'), ...(known.local && { size: shapes[text('shape')] ?? shapes.wide, seconds, ...(sources.length && { image: sources.at(-1) }) }) });
     return { made, text: `Done with ${model}. The user sees the video now.` };
   }
   const made = await world.make({

@@ -98,12 +98,12 @@ impl Films {
 }
 
 /// `size` as "1280x704", `seconds` (or `duration`), `image` = the first picture as a data: address; seed, steps, cfg, negative_prompt.
-fn wish_of(body: &Map<String, Value>) -> Result<(Wish, Vec<Vec<u8>>), UpstreamError> {
+fn wish_of(model: &str, body: &Map<String, Value>) -> Result<(Wish, Vec<Vec<u8>>), UpstreamError> {
     let wrong = |message: &str| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");
     let prompt = body.get("prompt").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| wrong("'prompt' is missing"))?;
     let number = |name: &str| body.get(name).and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()));
     let seconds = number("seconds").or_else(|| number("duration")).unwrap_or(3.0).clamp(1.0, 10.0);
-    let size = body.get("size").and_then(Value::as_str).unwrap_or("1280x704");
+    let size = body.get("size").and_then(Value::as_str).unwrap_or(if crate::comfy_recipes::starts_from_a_picture(model) { "832x480" } else { "1280x704" });
     let mut wish = crate::media::wishes(prompt, 1, Some(size), body).remove(0);
     let side = |n: u32| (n.clamp(256, 1280) + 16) / 32 * 32;
     (wish.width, wish.height) = (side(wish.width), side(wish.height));
@@ -166,7 +166,7 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
         if is_here(provider) {
-            let (wish, first) = wish_of(body)?;
+            let (wish, first) = wish_of(&target.model, body)?;
             let (state, target) = (state_ref.clone(), target.clone());
             let (name, model) = (provider.id.clone(), target.id());
             let id = state_ref.films.start(async move { crate::media::film(&state, &target, wish, &first).await })?;
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_wish_for_a_video_is_read_in_the_ways_programs_write_it() {
-        let of = |v: Value| wish_of(v.as_object().unwrap());
+        let of = |v: Value| wish_of("wan", v.as_object().unwrap());
         let (wish, first) = of(json!({"prompt": "a cat", "seconds": "4", "size": "1000x700", "image": "data:image/png;base64,aGk="})).ok().unwrap();
         assert_eq!((wish.frames, wish.width, wish.height, first), (97, 992, 704, vec![b"hi".to_vec()]));
         assert_eq!(of(json!({"prompt": "a cat", "duration": 500})).ok().unwrap().0.frames, 241);

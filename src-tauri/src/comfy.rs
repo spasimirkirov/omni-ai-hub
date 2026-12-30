@@ -438,7 +438,17 @@ impl Comfy {
         let _working = Working(self);
         self.ready(provider).await?;
         let base = base(provider);
-        for (n, picture) in pictures.iter().enumerate() {
+        let mut first = Vec::new();
+        if wish.frames > 0 && pictures.is_empty() && recipes::starts_from_a_picture(model) {
+            let files = files(&self.client, base).await.ok_or_else(|| no("ComfyUI stopped answering.", "comfyui_error"))?;
+            let maker = recipes::for_a_first_picture(&files).ok_or_else(|| {
+                UpstreamError::new(400, "This model starts from a picture. Add one, or get a model for pictures.", "invalid_request", "invalid_request_error")
+            })?;
+            let wish = Wish { prompt: wish.prompt.clone(), width: wish.width, height: wish.height, seed: wish.seed, ..Default::default() };
+            let made = Box::pin(self.make(provider, &maker, wish, &[])).await?;
+            first.extend(made.first().and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok()));
+        }
+        for (n, picture) in pictures.iter().chain(&first).enumerate() {
             wish.pictures.push(self.upload(base, picture, n).await?);
         }
         let wrong = |message: String| UpstreamError::new(400, message, "invalid_request", "invalid_request_error");

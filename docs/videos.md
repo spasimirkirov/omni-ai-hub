@@ -1,7 +1,9 @@
 # Videos
 
 **On this computer**, free, with your [ComfyUI](comfyui.md): Wan 2.2 5B, from words or from a picture. Get it under **Providers ›
-ComfyUI** (about 18 GB). In the chat just say
+ComfyUI** (about 18 GB). If ComfyUI has the bigger Wan 2.2 14B (image to video, its two files), the Hub uses that one too, with
+the lightx2v LoRAs for four steps when they are there. It starts from a picture: when you give none, one of your picture models
+makes it first. Its videos are at most five seconds, usually 832x480. In the chat just say
 what should happen: "make a film of it, the fox runs away". The videos are kept in a folder for each chat: **Open Generated
 Videos**. A few seconds take minutes; a card with 12 GB or more is recommended.
 

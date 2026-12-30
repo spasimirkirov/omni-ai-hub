@@ -56,7 +56,7 @@ export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void
           {copies.map((c) => (
             <li key={c.folder} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
               <span className="min-w-0 flex-1"><b>{KINDS[c.kind] ?? 'ComfyUI'}</b><span className="block truncate text-[13px] text-muted" title={c.folder}>{c.folder}</span></span>
-              {c.folder === view.folder ? <b className="text-accent">★ In use</b> : <Button look={view.folder ? 'plain' : 'main'} busy={busy === c.folder} disabled={!!busy} onClick={() => use(c.folder)}>Use this one</Button>}
+              {c.folder === view.folder ? <><Button busy={busy === c.folder} disabled={!!busy} title="Turns on what was added to ComfyUI since" onClick={() => use(c.folder)}>Look for new models</Button><b className="text-accent">★ In use</b></> : <Button look={view.folder ? 'plain' : 'main'} busy={busy === c.folder} disabled={!!busy} onClick={() => use(c.folder)}>Use this one</Button>}
             </li>
           ))}
         </ul>
