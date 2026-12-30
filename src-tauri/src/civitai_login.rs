@@ -15,7 +15,7 @@ use crate::signin::Back;
 use crate::vault::Vault;
 
 /// The number of Omni AI Hub at Civitai. No secret: it is in every copy of the program.
-const CLIENT: &str = "3296cbc2-5d50-461c-b932-af046dbc58b1";
+const CLIENT: &str = "98ca1b67-c9d6-4c51-983d-3e4991828165";
 const SITE: &str = "https://auth.civitai.com/api/auth/oauth";
 /// Civitai comes back only to addresses it was told before, to the letter.
 const PORTS: [u16; 3] = [17665, 27665, 37665];
