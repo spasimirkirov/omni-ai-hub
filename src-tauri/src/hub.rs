@@ -642,14 +642,17 @@ fn switch_models(hub: State<'_, Hub>, ability: String, models: Vec<String>, on: 
 }
 
 /// How many tokens a model, or the smallest one behind a name, can read. None when nobody says.
-#[tauri::command(async)]
-fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
+#[tauri::command]
+async fn context_size(hub: State<'_, Hub>, model: String) -> Answer<Option<u64>> {
     let config = hub.state.store.config();
     let ids: Vec<String> = config.alias(&model).map_or_else(|| vec![model.clone()], |a| a.targets.iter().map(|t| t.model.clone()).collect());
     let mut sizes = vec![];
     for id in &ids {
         let Some((provider, name)) = split_model(id).and_then(|(p, name)| Some((config.provider(p)?, name))) else { continue };
-        sizes.extend(catalog::context(provider, name));
+        sizes.extend(match catalog::context(provider, name) {
+            Some(size) => Some(size),
+            None => crate::upstream::context(&hub.state.client, provider, &hub.store.key(&provider.id), name).await,
+        });
     }
     Ok(sizes.into_iter().min())
 }

@@ -311,6 +311,26 @@ pub struct GivenModel {
     pub services: Vec<String>,
 }
 
+/// How many tokens a model reads, as its provider's list says it: each calls it something else.
+fn reads(entry: &Value) -> Option<u64> {
+    let spec = ["context_length", "context_window", "max_context_length", "max_model_len"].iter().map(|k| &entry[*k]);
+    spec.chain([&entry["model_spec"]["availableContextTokens"]]).find_map(Value::as_u64).filter(|n| *n >= 512)
+}
+
+/// What the lists said, by "<provider>/<model>". 0 = its provider does not say.
+static SIZES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How many tokens a model reads, for one the catalog does not know. Its provider is asked once.
+pub async fn context(client: &reqwest::Client, provider: &Provider, key: &str, model: &str) -> Option<u64> {
+    let id = format!("{}/{model}", provider.id);
+    let known = || SIZES.lock().unwrap().get(&id).copied();
+    if known().is_none() {
+        tokio::time::timeout(Duration::from_secs(8), list_models(client, provider, key)).await.ok()?.ok()?;
+        SIZES.lock().unwrap().entry(id.clone()).or_insert(0);
+    }
+    known().filter(|n| *n > 0)
+}
+
 pub fn parse_model_list(raw: &[u8], provider: &Provider) -> Result<Vec<OfferedModel>, UpstreamError> {
     let data: Value = serde_json::from_slice(raw).map_err(|_| {
         UpstreamError::new(502, format!("{} sent a model list that is not JSON.", provider.name), "upstream_bad_response", "api_error")
@@ -334,6 +354,9 @@ pub fn parse_model_list(raw: &[u8], provider: &Provider) -> Result<Vec<OfferedMo
         };
         let Some(id) = id.filter(|id| !id.is_empty()) else { continue };
         let Some(mut model) = catalog::describe(provider, id, entry) else { continue };
+        if let Some(size) = reads(entry) {
+            SIZES.lock().unwrap().insert(format!("{}/{id}", provider.id), size);
+        }
         model.free = is_free(entry) || models.get(id).is_some_and(|m| m.free);
         models.insert(id.to_string(), model);
     }
@@ -456,6 +479,14 @@ mod tests {
             preset: preset.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_list_says_how_much_a_model_reads() {
+        let of = |v: Value| reads(&v);
+        assert_eq!(of(json!({"context_length": 1000000, "model_spec": {"availableContextTokens": 5000}})), Some(1000000));
+        assert_eq!(of(json!({"model_spec": {"availableContextTokens": 128000}})), Some(128000));
+        assert_eq!((of(json!({"context_window": 131072})), of(json!({"id": "x"})), of(json!({"context_length": 0}))), (Some(131072), None, None));
     }
 
     #[test]

@@ -568,7 +568,7 @@ one with the same words and settings and the same picture comes back. Show it, s
   closed; then comes `404 picture_not_found`, so keep the picture and send it.
 - **New, or a change?** Do not let a model guess. Show the user what the next words work on: nothing (then `/v1/images/generations`), or one of the
   pictures they made or gave you (then `/v1/images/edits`). After each picture take the new one, so that they can go on from it.
-- **Better prompts:** `"improve": true` lets the chat model in use correct the words and write them the way picture models like them, in English.
+- **Better prompts:** `"improve": true` lets the chat model in use correct the words and write them the way picture models like them: always the whole prompt, in English.
   It works for new pictures, changes and videos. What the model got is in `revised_prompt`: show it. When it does not work, the words stay as
   they were. Without `improve` your prompt is not touched. Offer it as a switch; it can be
   [remembered](#5-see-what-the-hub-gives-you) for `images` and `video`. To show the words before anything is made: `POST /v1/hub/improve` with

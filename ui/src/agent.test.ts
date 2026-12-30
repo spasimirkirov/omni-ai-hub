@@ -70,6 +70,15 @@ test('a refusal is shown, and a talk that is too long for the model is made shor
   assert.match(second.asked[1]!.messages[0]!.content as string, /the short story/);
 });
 
+test('what does not fit is told by the Hub, but not when the size is only a guess', async () => {
+  const items: Item[] = [{ role: 'user', text: 'word '.repeat(20_000) }];
+  const told = setup([says('Yes')], { items });
+  assert.match(((await turn(told.o)).at(-1) as Answer).error!, /^The Hub did not send this/);
+  assert.equal(told.asked.length, 0);
+  const guessed = setup([says('Yes')], { items, sizes: { limit: 8000, reserve: 1000, known: false } });
+  assert.equal(((await turn(guessed.o)).at(-1) as Answer).text, 'Yes');
+});
+
 test('it ends when it is stopped or goes round and round', async () => {
   let stop = false;
   const first = setup([wants('draw', '{}'), says('no')], { use: async () => { stop = true; return { text: 'x' }; }, stopped: () => stop });

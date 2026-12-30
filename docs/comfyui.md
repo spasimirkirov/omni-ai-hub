@@ -132,7 +132,8 @@ before you press **Yes**. You can also give it the address of a `.safetensors` c
 Hugging Face; nobody at Omni AI Hub has checked such a model, and it says so. The chat model must be able to use tools; most of the newer ones are.
 
 Beside the message you see what it works on: the newest picture of the chat, another one you choose there, or **New picture**. The wand
-beside it writes your message better before you send it; press again and your own words are back.
+beside it writes the whole prompt anew, in English, before you send it; press again and your own words are back.
+You can also ask the chat to correct a prompt: it gives the whole one, in English.
 
 The pictures are kept in a folder for each chat: **Open Generated Images**. [Videos](videos.md) work the same way.
 

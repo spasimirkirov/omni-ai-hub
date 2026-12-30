@@ -51,6 +51,13 @@ test('one question with many tools is never cut between a call and its result', 
   assert.equal(p.tooLong, false);
 });
 
+test('a result of a tool that does not fit is cut, and the talk goes on', () => {
+  const p = plan([user(40), ...used('a', 90_000)], { limit: 8000, reserve: 1000, fixed: 0, scale: 1 });
+  assert.equal(p.tooLong, false);
+  const result = p.messages[2]!.content as string;
+  assert.ok(result.length > 5000 && result.endsWith('it did not fit.]') && result.split('cut off').length === 2);
+});
+
 test('one message that is bigger than the model can read is told', () => {
   assert.equal(plan([user(90_000)], { limit: 8000, reserve: 1000, fixed: 0, scale: 1 }).tooLong, true);
 });

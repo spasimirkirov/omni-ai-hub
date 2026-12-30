@@ -34,7 +34,8 @@ export interface Turn {
   tools: () => Tool[];
   /** The model can look at pictures. */
   sees: boolean;
-  sizes: Pick<Sizes, 'limit' | 'reserve'>;
+  /** `known` false: nobody says how much it reads, so the limit is only a guess. */
+  sizes: Pick<Sizes, 'limit' | 'reserve'> & { known?: boolean };
   summary: Summary;
   ask: (messages: Message[], tools: Tool[], onChunk: (c: Chunk) => void, noThinking: boolean) => Promise<Reply>;
   /** The old part of the talk in a few words; '' when that did not work. */
@@ -107,8 +108,10 @@ export async function turn(o: Turn): Promise<Item[]> {
       // When it could not be summed up, the old part is still left out: otherwise nothing could be asked any more.
       summary = { count: summary.count + fits.summarize, text: text || summary.text };
     }
-    if (fits.tooLong) {
-      change((a) => ({ ...a, error: 'This message is too long for the model. Choose a model that can read more, or send less.' }));
+    // When nobody says how much it reads, the model decides itself.
+    if (fits.tooLong && (o.sizes.known !== false || again > 0)) {
+      const n = (tokens: number) => tokens.toLocaleString('en-US');
+      change((a) => ({ ...a, error: `The Hub did not send this: with your message, the instructions and the tools it is about ${n(fits.used)} tokens, and with room for the answer the model can take ${n(Math.max(256, limit - Math.min(o.sizes.reserve, Math.floor(limit / 3))))}. Choose a model that reads more, send less, or turn off tools you do not need.` }));
       break;
     }
     const system = summary.text ? `${o.system}\n\nWhat was said before, summed up:\n${summary.text}` : o.system;
