@@ -1,4 +1,4 @@
-import { Blocks } from 'lucide-react';
+import { Blocks, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api.ts';
 import Comfy from '../Comfy.tsx';
@@ -289,7 +289,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
 /** `wanted`: the page that sent the user here needs this. */
 export default function Providers({ wanted, chosen }: { wanted: Service | null; chosen?: string }) {
   const { all, presets, reload } = useHub();
-  const [able, setAble] = useState<Service | null>(wanted ?? (all.providers.length ? null : 'chat'));
+  const [tab, setTab] = useState<Service | 'yours' | 'key'>(wanted ?? (all.providers.length ? 'yours' : 'chat'));
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(() => { const preset = presets.find((p) => p.id === chosen); return preset ? { provider: null, preset } : null; });
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
   const look = (provider: Provider) => setOpen({ provider, preset: presetOf(provider.preset) });
@@ -297,18 +297,16 @@ export default function Providers({ wanted, chosen }: { wanted: Service | null; 
   if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onAnother={() => setOpen({ provider: null, preset: open.preset })} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
-      <Tabs<Service | 'yours'> label="What do you need?" open={able ?? 'yours'} onOpen={(id) => setAble(id === 'yours' ? null : id)}
-        tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] }))]}>
-        <div className="flex flex-col gap-6">
-          {able ? <Offered able={able} presetOf={presetOf} onOpen={look} onChoose={(preset) => setOpen({ provider: null, preset })} /> : <>
-            {all.providers.length > 0 ? <ul className={CARDS}>{all.providers.map((p) => <li key={p.id}><Added provider={p} onOpen={() => look(p)} /></li>)}</ul>
-              : <p className="text-muted">None yet. Look under what you need above, or paste a key.</p>}
-            <section>
-              <h2 className="mb-2 font-semibold text-muted">Add one with a key</h2>
-              <div className="grid gap-3 min-[1200px]:grid-cols-2"><ByKey onAdded={added} /><NoKeyYet onAdded={added} /></div>
-            </section>
-          </>}
-        </div>
+      <Tabs label="What do you need?" open={tab} onOpen={setTab}
+        tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, { id: 'key', title: 'BYOK', icon: KeyRound }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] }))]}>
+        {tab === 'yours' ? (all.providers.length > 0
+          ? <ul className={CARDS}>{all.providers.map((p) => <li key={p.id}><Added provider={p} onOpen={() => look(p)} /></li>)}</ul>
+          : <p className="text-muted">None yet. Bring your own key under BYOK, or look under what you need.</p>)
+          : tab === 'key' ? <>
+            <p className="mb-4 text-muted">Bring your own key: from an account you have with a provider. It is kept in the key store of your system.</p>
+            <div className="grid gap-3 min-[1200px]:grid-cols-2"><ByKey onAdded={added} /><NoKeyYet onAdded={added} /></div>
+          </>
+            : <div className="flex flex-col gap-6"><Offered able={tab} presetOf={presetOf} onOpen={look} onChoose={(preset) => setOpen({ provider: null, preset })} /></div>}
       </Tabs>
     </Screen>
   );
