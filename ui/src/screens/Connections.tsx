@@ -35,7 +35,7 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   };
   const options = choices(all.providers, all.aliases);
   const every = [...options.map((o) => o.id), ...(models ?? []).filter((m) => !options.some((o) => o.id === m))];
-  const { shown, tabs } = useSwitched(every.map((id) => ({ id, on: !!models?.includes(id) })), !models, (list) => (list.some((l) => l.on) ? 'on' : 'all'), (l) => l.id.toLowerCase().includes(search.toLowerCase()));
+  const { shown, tabs } = useSwitched(every.map((id) => ({ id, on: !!models?.includes(id) })), !models, (l) => l.id.toLowerCase().includes(search.toLowerCase()));
   const flip = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
   return (
     <Screen title={app.name} side={<><Button onClick={onDone}>Back</Button><Button look="main" disabled={!name.trim() || badLimit} onClick={() => void save()}>Save</Button></>}>

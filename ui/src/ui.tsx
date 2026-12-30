@@ -144,14 +144,14 @@ export const Toast = ({ tone = 'bad', children, onClose }: { tone?: keyof typeof
 
 type Switched = { id: string; on: boolean };
 type Which = 'on' | 'off' | 'all';
-/** A list with switches: the tabs On, Off and All choose what is shown, and nothing moves when something is switched.
- *  One switched on the page On stays there until another tab is opened. A new `of` is another list; `start` is its first tab. */
-export function useSwitched<T extends Switched>(lines: T[], of: unknown, start: (lines: T[]) => Which, fits: (line: T) => boolean) {
+/** A list with switches: the tabs All, On and Off choose what is shown, and nothing moves when something is switched.
+ *  One switched on the page On stays there until another tab is opened. A new `of` is another list. */
+export function useSwitched<T extends Switched>(lines: T[], of: unknown, fits: (line: T) => boolean) {
   const [picked, setPicked] = useState<{ of: unknown; tab: Which } | null>(null);
   const last = useRef<{ of: unknown; lines: T[]; tab: Which; shown: Set<string> }>({ of, lines: [], tab: 'all', shown: new Set() });
   const before = last.current.of === of && last.current.lines.length ? last.current : null;
   const all = before ? steady(lines, before.lines) : lines;
-  const tab = picked && picked.of === of ? picked.tab : before ? before.tab : start(all);
+  const tab = picked && picked.of === of ? picked.tab : 'all';
   const here = (l: T) => tab === 'all' || l.on === (tab === 'on');
   const kept = before?.tab === tab ? before.shown : new Set<string>();
   const shown = new Set(all.filter((l) => here(l) || kept.has(l.id)).map((l) => l.id));
@@ -160,7 +160,7 @@ export function useSwitched<T extends Switched>(lines: T[], of: unknown, start: 
   const on = found.filter((l) => l.on).length;
   const tabs = (
     <div role="tablist" aria-label="Which ones" className="flex rounded-lg border border-line bg-raised p-0.5">
-      {([['on', 'On', on], ['off', 'Off', found.length - on], ['all', 'All', found.length]] as const).map(([id, name, count]) => (
+      {([['all', 'All', found.length], ['on', 'On', on], ['off', 'Off', found.length - on]] as const).map(([id, name, count]) => (
         <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => { last.current.shown = new Set(); setPicked({ of, tab: id }); }}
           className={cx('min-w-20 rounded-md px-3 py-1 text-[13px] transition', tab === id ? 'bg-accent font-semibold text-on-accent' : 'text-muted hover:text-ink')}>
           {name} <span className="tabular-nums opacity-75">{count}</span>

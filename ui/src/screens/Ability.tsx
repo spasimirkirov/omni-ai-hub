@@ -65,9 +65,8 @@ export default function Ability({ ability }: { ability: Service }) {
   const chosen = inUse(all.uses, ability);
   const own = (all.uses[ability] ?? []).length > 0;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  // One made for it that is still off must be seen, not only the chat models that stand in.
   const { all: lines, shown, tabs } = useSwitched(abilityLines(all.providers, offers, ability), `${ability} ${busy} ${offers.length}`,
-    (list) => (list.some((l) => l.on && l.services.includes(ability)) ? 'on' : 'all'), (l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
+    (l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);

@@ -165,7 +165,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const comfy = preset.id === 'comfyui' ? all.providers.find((p) => p.id === provider?.id)?.models : undefined;
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
   const { all: lines, shown, tabs } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
-    (list) => (list.some((l) => l.on) ? 'on' : 'all'), (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
+    (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
   const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
