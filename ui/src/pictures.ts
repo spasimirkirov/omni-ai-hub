@@ -9,8 +9,8 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 export const SHAPES: Record<string, string> = { square: '1024x1024', wide: '1216x832', tall: '832x1216', very_wide: '1344x768', very_tall: '768x1344' };
 
 export const PICTURE_TOOLS: Tool[] = [
-  tool('picture_models', 'Lists the models that can make or change pictures: those that are ready, and those that can be downloaded for ComfyUI, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
-  tool('download_picture_model', 'Downloads all the files of one model for ComfyUI. The program itself asks the user for permission and shows the size, so do not ask in words first. Ends when the model is ready.',
+  tool('picture_models', 'Lists the models that can make or change pictures: those that are ready, and those that can be downloaded, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
+  tool('download_picture_model', 'Downloads all the files of one model to this computer. The program itself asks the user for permission and shows the size, so do not ask in words first. Ends when the model is ready.',
     { id: { type: 'string', description: 'The id from the list of downloads in picture_models' } }, ['id']),
   tool('make_picture', 'Makes a new picture or changes one. The user sees it at once. Describe the picture in detail, in English.', {
     prompt: { type: 'string', description: 'What is in the picture, or what to change' },
@@ -23,9 +23,11 @@ export const PICTURE_TOOLS: Tool[] = [
 
 export const PICTURE_ADVICE = 'You can make and change pictures with your tools, on the computer of the user. When no ready model suits the wish, look at picture_models and get the best one that fits this computer with download_picture_model. Never say that a picture is ready unless make_picture said so.';
 
+/** Where downloads go: the user's ComfyUI, or else the Hub's own Stable Diffusion. */
+export interface Source extends Pick<ComfyView, 'folder' | 'sets'> { engine?: number }
 export interface Ready { id: string; local: boolean }
 export interface World {
-  view: () => Promise<ComfyView>;
+  view: () => Promise<Source>;
   /** The models for pictures that are on, the one in use first. */
   ready: () => Promise<Ready[]>;
   /** The user says yes or no. */
@@ -44,20 +46,17 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
   const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string).trim() : '');
   if (name === 'picture_models') {
     const [view, ready] = await Promise.all([world.view(), world.ready()]);
-    const connect = view.folder ? undefined : 'Nothing can be downloaded yet: ask the user to choose their ComfyUI in Omni AI Hub under Providers, Add a provider, ComfyUI.';
     return { text: JSON.stringify({
       ready: ready.map((m) => { const set = view.sets.find((s) => m.id.endsWith(`/${s.model}`)); return { model: m.id, runs: m.local ? 'on this computer' : 'online, may cost money', ...(set && { good_for: set.good_for }) }; }),
-      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, changes_pictures: s.changes, download: gigabytes(s.missing), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
-      ...(connect && { note: connect }),
+      downloads: view.sets.filter((s) => s.missing > 0).map((s) => ({ id: s.id, name: s.name, good_for: s.good_for, changes_pictures: s.changes, download: gigabytes(s.missing + (view.engine ?? 0)), on_this_computer: { fits: 'fits', slower: 'works, but slower' }[s.fit as string] ?? 'too big', licence: s.license })),
     }) };
   }
   if (name === 'download_picture_model') {
     const view = await world.view();
     const set = view.sets.find((s) => s.id === text('id'));
     if (!set) return { failed: true, text: `There is no download "${text('id')}". Look at picture_models.` };
-    if (!view.folder) return { failed: true, text: 'Ask the user to choose their ComfyUI first: in Omni AI Hub under Providers, Add a provider, ComfyUI.' };
     if (set.fit === 'too_big') return { failed: true, text: `${set.name} is too big for this computer. Choose another one.` };
-    if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing)} from Hugging Face, into the models folder of ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
+    if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing + (view.engine ?? 0))} from Hugging Face${view.engine ? ' and GitHub' : ''}, into ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
     return { text: `It is ready. Use it in make_picture as model "${await world.get(set.id)}".` };
   }
   const ready = await world.ready();

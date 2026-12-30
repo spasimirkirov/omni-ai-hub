@@ -332,6 +332,16 @@ pub const PRESETS: &[Preset] = &[
         description: "Models the Hub runs itself, with llama.cpp.",
         ..BASE
     },
+    Preset {
+        id: crate::paint::PRESET,
+        name: "Stable Diffusion",
+        category: "own",
+        services: &["images"],
+        adapter: "paint",
+        key_optional: true,
+        description: "Pictures the Hub makes itself, with stable-diffusion.cpp.",
+        ..BASE
+    },
     // The two below are not in the catalog any more ("legacy"): LM Studio and Ollama (Local)
     // take any address. They stay so connections saved with them (0.3.x) still open.
     Preset {

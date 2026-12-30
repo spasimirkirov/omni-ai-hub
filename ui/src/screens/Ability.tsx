@@ -21,7 +21,7 @@ const LOCAL: Service[] = ['chat', 'vision', 'decision'];
 let known: { of: string; at: number; offers: Offers[] } | null = null;
 function useOffers(): { offers: Offers[]; busy: boolean } {
   const { all } = useHub();
-  const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint, ['this-computer', 'comfyui'].includes(p.preset) && p.models.length]));
+  const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint, ['this-computer', 'comfyui', 'stable-diffusion'].includes(p.preset) && p.models.length]));
   const [offers, setOffers] = useState<Offers[]>(known?.offers ?? []);
   const [busy, setBusy] = useState(false);
   useEffect(() => {

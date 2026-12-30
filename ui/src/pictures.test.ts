@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { usePictures } from './pictures.ts';
-import type { World } from './pictures.ts';
-import type { ComfyView } from './types.ts';
+import type { Source, World } from './pictures.ts';
 
 const set = (id: string, more: object = {}) => ({ id, model: `${id}-file`, name: id, good_for: 'Photos.', changes: true, license: 'MIT', page: '', size: 2 ** 33, missing: 2 ** 33, fit: 'fits', ...more });
-function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
+function world(more: Partial<World> = {}) {
   const done: unknown[] = [];
   const w: World = {
-    view: async () => ({ folder, sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as ComfyView,
+    view: async () => ({ folder: 'D:\\ComfyUI', sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as Source,
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
     make: async (body, change) => { done.push([body, change]); return ['a.png']; }, attached: () => [], last: async () => ['data:last'], ...more,
@@ -20,7 +19,6 @@ test('the model hears what is ready and what it can get', async () => {
   const said = JSON.parse((await usePictures('picture_models', {}, world().w)).text);
   assert.deepEqual(said.ready.map((r: { model: string }) => r.model), ['comfyui/here-file', 'openai/gpt-image']);
   assert.deepEqual(said.downloads.map((d: { id: string; on_this_computer: string }) => [d.id, d.on_this_computer]), [['fox', 'fits'], ['huge', 'too big']]);
-  assert.match(JSON.parse((await usePictures('picture_models', {}, world({}, '').w)).text).note, /Providers/);
 });
 
 test('nothing is downloaded without a yes', async () => {

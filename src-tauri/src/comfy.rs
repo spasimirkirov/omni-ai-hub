@@ -191,7 +191,7 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider) -> Resul
     Ok(recipes::offered(&files).0.into_iter().map(offer).collect())
 }
 
-fn offer(id: String) -> OfferedModel {
+pub fn offer(id: String) -> OfferedModel {
     OfferedModel { id, free: false, services: vec!["images".into()], price: None, recommended: true, released: String::new() }
 }
 
@@ -290,7 +290,7 @@ impl Comfy {
         };
         let missing = seen.as_ref().map(|f| recipes::offered(f).1).unwrap_or_default();
         let models = self.models_folder();
-        let sets = tokio::task::spawn_blocking(move || comfy_get::offers(seen.as_ref(), models.as_deref(), &machine::look())).await.unwrap_or_default();
+        let sets = tokio::task::spawn_blocking(move || comfy_get::offers(&comfy_get::PACKS, seen.as_ref(), models.as_deref(), &machine::look())).await.unwrap_or_default();
         View {
             copies: tokio::task::spawn_blocking(find_copies).await.unwrap_or_default(), folder: self.store.config().comfy_folder.clone(), running: stats.is_some(),
             ours: self.up.lock().await.as_mut().is_some_and(|u| u.process.ended().is_none()), missing, workflows: self.workflows(), sets, jobs: self.downloads.view(),
@@ -507,7 +507,7 @@ fn failed(entry: &Value) -> UpstreamError {
     no(format!("ComfyUI failed in {}: {}", message["node_type"].as_str().unwrap_or("a node"), text.chars().take(400).collect::<String>()), "comfyui_error")
 }
 
-fn tail(log: &Path) -> String {
+pub fn tail(log: &Path) -> String {
     let text = std::fs::read(log).map(|raw| String::from_utf8_lossy(&raw).into_owned()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(6)..].join("\n")

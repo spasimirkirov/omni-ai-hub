@@ -237,7 +237,7 @@ function Editor({ provider, preset, onAdded, onDone }:
 
 export default function Providers() {
   const { all, presets, reload, go } = useHub();
-  const own = all.providers.find((p) => p.preset === 'this-computer');
+  const own = all.providers.filter((p) => ['this-computer', 'stable-diffusion'].includes(p.preset));
   const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
@@ -251,11 +251,11 @@ export default function Providers() {
         {local && (
           <button type="button" onClick={() => go('computer')} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
             <Mark name="This computer" />
-            <span className="min-w-0 flex-1"><b>This computer</b> {own && <span className="text-muted">· {own.models.length} on</span>}
+            <span className="min-w-0 flex-1"><b>This computer</b> {own.length > 0 && <span className="text-muted">· {own.reduce((n, p) => n + p.models.length, 0)} on</span>}
               <span className="block text-[13px] text-muted">Models the Hub runs by itself: free, private, no other program needed.</span></span>
           </button>
         )}
-        {all.providers.filter((p) => p.local === local && p !== own).map((p) => {
+        {all.providers.filter((p) => p.local === local && !own.includes(p)).map((p) => {
           const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
           const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
           return (

@@ -153,15 +153,18 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     setAsking({ title, text: about, always, answer });
   });
   const allow = async (title: string, about: string) => (await question(title, about)) !== 'no';
+  /** The user's ComfyUI when there is one, else the Hub's own Stable Diffusion. */
+  const source = async () => { const comfy = await api.comfyView(); return comfy.folder ? { ...comfy, engine: 0, own: false } : { ...(await api.paintView()), own: true }; };
   const download = async (id: string) => {
-    work.current.stop = () => void api.comfyCancel(id);
+    const { own } = await source();
+    work.current.stop = () => void (own ? api.paintCancel(id) : api.comfyCancel(id));
     const timer = setInterval(() => {
-      api.comfyView().then((v) => { const job = v.jobs.find((j) => j.id === id); if (job) setNote(`${gigabytes(job.done)} of ${gigabytes(job.size)}`); }, () => {});
+      (own ? api.paintView() : api.comfyView()).then((v) => { const job = v.jobs.find((j) => j.id === id || j.id === 'engine'); if (job) setNote(`${gigabytes(job.done)} of ${gigabytes(job.size)}`); }, () => {});
     }, 1500);
     try {
-      const name = await api.comfyGet(id);
+      const name = await (own ? api.paintGet(id) : api.comfyGet(id));
       await reload();
-      return `${(await api.load()).providers.find((p) => p.preset === 'comfyui')?.id ?? 'comfyui'}/${name}`;
+      return `${(await api.load()).providers.find((p) => p.preset === (own ? 'stable-diffusion' : 'comfyui'))?.id}/${name}`;
     } catch (e) { throw new Error(e === 'Stopped.' ? 'The user stopped the download.' : api.errorText(e)); } finally { clearInterval(timer); setNote(''); }
   };
   const make = async (session: string, body: Record<string, unknown>, change: boolean) => {
@@ -217,7 +220,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       return found.length ? { text: `Ready to use now:\n${found.map((t) => `${t.call}: ${t.about.slice(0, 200)}`).join('\n')}` } : { failed: true, text: 'Nothing was found. Try other words.' };
     };
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
-      view: api.comfyView, allow, get: download, make: (body, change) => make(now.id, body, change),
+      view: source, allow, get: download, make: (body, change) => make(now.id, body, change),
       ready: async () => {
         const { providers, aliases, uses } = await api.load();
         const chosen = inUse(uses, 'images')[0];
@@ -285,7 +288,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       </Card>
       <div className="flex min-w-0 flex-col gap-3">
         <Card title={<ModelSelect label="Model" value={model} onChange={(id) => setChat({ ...chat, model: id })} options={options} />}
-          side={<><span className="text-[13px] text-muted" title="The model may make pictures, and ask you to download models for ComfyUI">Pictures</span><Toggle label="Pictures" on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></>}>
+          side={<><span className="text-[13px] text-muted" title="The model may make pictures, and ask you to download models for them">Pictures</span><Toggle label="Pictures" on={chat.pictures} onChange={(pictures) => setChat({ ...chat, pictures })} /></>}>
           <div className="flex max-h-[56vh] min-h-40 flex-col gap-3 overflow-auto" aria-live="polite">
             {!chat.items.length && <p className="m-auto max-w-md text-center text-muted">Ask something, or say what you want to see. When a model for it is missing, the chat finds one and asks before it downloads.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}

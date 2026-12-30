@@ -79,6 +79,7 @@ pub struct AppState {
     pub local: OnceLock<Arc<crate::local::Local>>,
     /// The user's ComfyUI. Not under Pal Engine.
     pub comfy: OnceLock<Arc<crate::comfy::Comfy>>,
+    pub paint: OnceLock<Arc<crate::paint::Paint>>,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
     /// Programs that ask for a key of their own.
@@ -103,6 +104,7 @@ impl AppState {
             health: Health::default(),
             local: OnceLock::new(),
             comfy: OnceLock::new(),
+            paint: OnceLock::new(),
             unknown: Mutex::default(),
             requests: Default::default(),
             cache: Mutex::default(),
@@ -278,7 +280,7 @@ async fn given_models(state: &Shared, provider: &Provider) -> Result<Vec<GivenMo
 
 async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
     let config = state.store.config();
-    let there = config.providers.iter().filter(|p| !state.pal || p.preset != crate::local::PRESET);
+    let there = config.providers.iter().filter(|p| !state.pal || ![crate::local::PRESET, crate::paint::PRESET].contains(&p.preset.as_str()));
     let jobs = there.map(|p| async move { (p, given_models(state, p).await) });
     let (mut data, mut errors) = (Vec::new(), Vec::new());
     let allowed = |services: &[String]| -> Vec<String> {

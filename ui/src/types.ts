@@ -60,6 +60,11 @@ export interface Local {
   jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
   disk_free: number | null; others: [string, string][];
 }
+/** The Hub's own Stable Diffusion (src-tauri/src/paint.rs). `engine`: bytes that come with the first model. */
+export interface PaintView {
+  installed: string; builds: { id: string; size: number; suits: boolean }[]; engine: number; running: boolean; folder: string; models: string[];
+  sets: ComfyView['sets']; jobs: Local['jobs'];
+}
 /** Something that can be installed, with what to know before that. */
 export interface ToolOffer {
   id: string; name: string; about: string; by: string; link: string; license: string; note: string; steps: string[];
