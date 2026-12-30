@@ -42,9 +42,9 @@ export default function Loras({ using }: { using: string }) {
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Card title="LoRAs" side={<Button disabled={!view.folder} onClick={() => run(api.lorasFolder())}>Open the folder</Button>}>
         <p className="max-w-[100ch] text-muted">Small files that teach a model a style, a character or a thing. One works only with the kind of model it was made for. Those that are on are added to every picture made with that model, also for your programs. Put new files in the folder: they appear here by themselves.</p>
-        <div className="mt-4 flex items-center gap-3 border-t border-line pt-4">
-          <Toggle label="Show LoRAs for adults" on={view.adults} onChange={(on) => (on ? setAsking(true) : run(api.lorasAdults(false)))} />
-          <span>Show LoRAs for adults (18+)<span className="block text-[13px] text-muted">{view.adults ? 'Turn it off and they are neither shown nor used.' : view.hidden ? `${view.hidden} ${view.hidden === 1 ? 'is' : 'are'} hidden.` : 'Off: they are neither shown nor used. It needs your Civitai account.'}</span></span>
+        <div className={`mt-4 flex w-fit items-center gap-3 pt-4 ${view.account ? '' : 'cursor-not-allowed'}`} title={view.account ? undefined : 'This can be turned on only when you are connected to Civitai: sign in, or save an API key, under Providers, LoRAs.'}>
+          <Toggle label="Show LoRAs for adults" disabled={!view.account} on={view.adults && view.account} onChange={(on) => (on ? setAsking(true) : run(api.lorasAdults(false)))} />
+          <span>Show LoRAs for adults (18+)<span className="block text-[13px] text-muted">{view.adults ? 'Turn it off and they are neither shown nor used.' : view.hidden ? `${view.hidden} ${view.hidden === 1 ? 'is' : 'are'} hidden.` : 'Off: they are neither shown nor used.'}{!view.account && ' Connect to Civitai first, under Providers, LoRAs.'}</span></span>
         </div>
       </Card>
       {!own.length && <Card><p className="text-muted">You have none yet. Download one for your model, for example from Hugging Face or Civitai, and put the file in the folder.</p></Card>}
