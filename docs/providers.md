@@ -27,7 +27,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | TypeSafe | `https://api.typesafe.ai/v1` | decision | |
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
-| Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings; no key | depends on its version |
+| Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
 | Basalt | `http://localhost:8080/v1` | chat, vision, reasoning; key optional | yes, both formats |
 | Kokoro | this computer | voice, 41 in six languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |

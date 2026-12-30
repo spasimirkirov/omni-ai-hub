@@ -5,7 +5,7 @@ import { pricesFrom } from '../logic.ts';
 import Names from './Names.tsx';
 import { Row, Rows, Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
-import { Button, Copy, Input, Link, Note, Screen, Toggle } from '../ui.tsx';
+import { Button, Copy, Input, Link, Screen, Toggle, Toast } from '../ui.tsx';
 
 export default function SettingsScreen() {
   const { all, defaultPort, reload } = useHub();
@@ -25,8 +25,8 @@ export default function SettingsScreen() {
   return (
     <Screen title="Settings">
       {/* Seen wherever one has scrolled to. */}
-      {message && <div className="fixed right-8 bottom-8 z-20 max-w-md shadow-2xl"><Note tone={message.tone} side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={() => setMessage(null)}>✕</Button>}>{message.text}</Note></div>}
-      <Sections label="Jump to" parts={[
+      {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
+      <Sections label="Parts of Settings" parts={[
         {
           id: 'app', title: 'General', icon: Power, about: 'When the Hub runs.', body: (
             <Rows>

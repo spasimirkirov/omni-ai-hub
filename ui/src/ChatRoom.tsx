@@ -9,12 +9,13 @@ import type { Call } from './chat.ts';
 import type { Message } from './context.ts';
 import { gigabytes } from './live.ts';
 import { choices, count, inUse, moment, money, seconds } from './logic.ts';
+import { Step, useDoings } from './Doings.tsx';
 import { FIND, find, ready as readyTools, told } from './mcp.ts';
-import { PICTURE_ADVICE, PICTURE_TOOLS, usePictures } from './pictures.ts';
+import { PICTURE_ADVICE, PICTURE_TOOLS, isMeant, pictureOf, usePictures } from './pictures.ts';
 import { useHub } from './state.tsx';
 import { Words } from './Words.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
-import type { ChatEntry, Service, ToolServer } from './types.ts';
+import type { ChatEntry, Doing, Service, ToolServer } from './types.ts';
 import { Button, Confirm, cx, Field, IconButton, Input, Modal, ModelSelect, Note, Popover, Toggle } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; pictures: boolean; tools: string[]; items: Item[]; summary: Summary }
@@ -22,7 +23,7 @@ interface Chat { id: string; name: string; changed: number; model: string; pictu
 interface Asking { title: string; text: string; always?: boolean; answer: (yes: Yes) => void }
 type Yes = 'no' | 'once' | 'always';
 
-const LABELS: Record<string, string> = { picture_models: 'Looked at the models for pictures', download_picture_model: 'Download of a model', download_from_address: 'Download of a model', make_picture: 'A picture', make_video: 'A video', [FIND]: 'Looked for tools' };
+const LABELS: Record<string, string> = { picture_models: 'Looked at the models for pictures', download_picture_model: 'Download of a model', download_from_address: 'Download of a model', make_picture: 'A picture', change_picture: 'A change to a picture', make_video: 'A video', [FIND]: 'Looked for tools' };
 /** "blender__get_scene" as a person reads it. */
 const toolName = (call: string) => LABELS[call] ?? call.replace('__', ': ').replaceAll('_', ' ');
 let calls = 0;
@@ -42,6 +43,9 @@ function readFile(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+/** The steps of the Hub for this answer: its own, and the calls of this window. */
+const stepsOf = (all: Doing[], after: number) => all.filter((d) => d.id > after && (d.app === '' || d.app === 'playground'));
 
 const isFilm = (path: string) => /\.(mp4|webm)$/.test(path);
 
@@ -86,6 +90,12 @@ function Line({ item, writing, note }: { item: Item; writing: boolean; note: str
       {item.text ? <Words text={item.text} /> : writing && !item.calls && <p aria-label="Writing" className="flex h-6 items-center gap-1">{[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-muted" style={{ animationDelay: `${i * 160}ms` }} />)}</p>}
       {item.calls?.map((c, i) => <UsedTool key={i} call={c} note={writing ? note : 'stopped'} />)}
       {item.error && <Note tone="bad">{item.error}</Note>}
+      {!!item.steps?.length && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-[13px] text-muted">What the Hub did · {item.steps.length} {item.steps.length === 1 ? 'step' : 'steps'}</summary>
+          <ul className="mt-1">{item.steps.map((s, i) => <Step key={i} step={s} />)}</ul>
+        </details>
+      )}
       {item.facts && !item.calls && <p className="mt-1 text-[13px] text-muted">{item.facts}</p>}
     </div>
   );
@@ -116,6 +126,8 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
   const [size, setSize] = useState({ chat: '', used: 0, limit: 0 });
   const [asking, setAsking] = useState<Asking | null>(null);
   const [dialog, setDialog] = useState<{ kind: 'rename' | 'delete'; entry: ChatEntry } | null>(null);
+  const [before, setBefore] = useState(0);
+  const steps = stepsOf(useDoings(400, busy), before);
   const work = useRef({ stopped: false, stop: () => {} });
   const [servers, setServers] = useState<ToolServer[]>([]);
   useEffect(() => { const look = () => void api.toolsView().then((v) => setServers(v.servers.filter((s) => s.on)), () => {}); look(); window.addEventListener('focus', look); return () => window.removeEventListener('focus', look); }, [visible]);
@@ -241,13 +253,14 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     setError('');
     setBusy(true);
     talk.begin();
+    const from = await api.doings().then((all) => all.at(-1)?.id ?? 0, () => 0);
+    setBefore(from);
     await keep(now);
-    const made = () => now.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).flatMap((c) => c.result?.made ?? []);
     let mine: ReturnType<typeof readyTools> = [];
     const known = new Set(started.items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).map((c) => c.name));
     const useMine = async (tool: (typeof mine)[number], input: Record<string, unknown>): Promise<Result> => {
       const number = ++calls;
-      const run = (how: 'ask' | 'once' | 'always') => { work.current.stop = () => void api.toolCallStop(number); setNote('working…'); return api.toolCall(number, tool.server, tool.name, input, how).finally(() => setNote('')); };
+      const run = (how: 'ask' | 'once' | 'always') => { work.current.stop = () => void api.toolCallStop(number); setNote(`Calling ${tool.from}: ${tool.name.replaceAll('_', ' ')}…`); return api.toolCall(number, tool.server, tool.name, input, how).finally(() => setNote('')); };
       let said = await run('ask');
       if (said.ask && !work.current.stopped) {
         const yes = await question(`Use ${tool.from}: ${tool.name.replaceAll('_', ' ')}?`, `${said.changed ? 'This tool has changed since you allowed it. ' : ''}${JSON.stringify(input, null, 2)}`, true);
@@ -275,8 +288,9 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), make: (body, change) => make(now.id, body, change), film: (body) => film(now.id, body),
       ready: () => readyFor('images'), readyFilms: () => readyFor('video'),
-      attached: () => now.items.flatMap((i) => (i.role === 'user' && (i.images ?? i.unseen) ? [(i.images ?? i.unseen)!] : [])).at(-1) ?? [],
-      last: async () => { const path = made().filter((p) => !isFilm(p)).at(-1); return path ? [dataUrl(await api.readMade(path))] : []; },
+      picture: async (which) => { const p = pictureOf(now.items, which); return !p ? [] : 'urls' in p ? p.urls : [dataUrl(await api.readMade(p.path))]; },
+      meant: (model) => isMeant(now.items, model),
+      see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
     });
     try {
       const on = started.tools.filter((id) => servers.some((s) => s.id === id));
@@ -288,7 +302,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
         mine = readyTools((await api.toolsView()).servers, on);
       }
       const limit = (await api.contextSize(model).catch(() => null)) ?? UNKNOWN_SIZE;
-      const about = attached.length && !can('vision') ? ' The user attached a picture. You cannot see it, but make_picture can change it.' : '';
+      const about = attached.length ? ` The user has just sent a picture${can('vision') ? '' : ', which you cannot see'}. If the message says what to change in it, call change_picture now, without a word before it: it changes that picture.` : '';
       await turn({
         items: started.items, summary: started.summary, sizes: { limit, reserve: 4096 }, sees: can('vision'), use,
         tools: () => [...(started.pictures ? PICTURE_TOOLS : []), ...told(mine, known)],
@@ -313,6 +327,9 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       put({ ...now, items: now.items.at(-1)?.role === 'assistant' ? [...now.items.slice(0, -1), { ...(now.items.at(-1) as Answer), error: problem }] : [...now.items, { role: 'assistant', text: '', error: problem }] });
     }
     if (work.current.stopped) talk.hush(); else talk.reader.end();
+    const did = await api.doings().then((all) => stepsOf(all, from).map(({ text: what, state, took_ms }) => ({ text: what, state, took_ms })), () => []);
+    const end_ = now.items.at(-1);
+    if (did.length && end_?.role === 'assistant') put({ ...now, items: [...now.items.slice(0, -1), { ...end_, steps: did }] });
     setBusy(false);
     setNote('');
     setAsking(null);
@@ -352,7 +369,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
       </aside>
       <div className="flex min-h-0 min-w-0 flex-col">
         <div className="flex items-center gap-2 px-5 py-2.5">
-          <div className="w-72"><ModelSelect label="Model" value={model} onChange={(id) => setChat({ ...chat, model: id })} options={options} /></div>
+          <div className="w-72"><ModelSelect label="Model" value={model} onChange={(id) => { setChat({ ...chat, model: id }); void api.loadModel('chat', id); }} options={options} /></div>
           <span className="flex-1" />
           {full !== null && (
             <span className="mr-2 flex items-center gap-2 text-[13px] text-muted" title={`About ${count(size.used)} of the ${count(size.limit)} tokens this model can read. When it gets full, the older part is summed up by itself.`}>
@@ -375,6 +392,7 @@ export default function ChatRoom({ compare, visible }: { compare: ReactNode; vis
             )}
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
             {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
+            {busy && steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-8).map((s) => <Step key={s.id} step={s} />)}</ul>}
             {asking && (
               <div role="alertdialog" aria-label={asking.title} className="rounded-2xl border border-accent bg-panel p-4">
                 <b>{asking.title}</b><p className="mt-1 mb-3 max-h-48 overflow-auto break-words whitespace-pre-wrap text-muted select-text">{asking.text}</p>

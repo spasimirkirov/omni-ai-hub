@@ -332,6 +332,12 @@ pub fn parse_model_list(raw: &[u8], provider: &Provider) -> Result<Vec<OfferedMo
     Ok(models)
 }
 
+/// Ollama's own list says what a model can do; the OpenAI-compatible one has only names.
+fn ollama_list(provider: &Provider) -> Option<String> {
+    let root = provider.base_url.strip_suffix("/v1")?;
+    matches!(provider.preset.as_str(), "ollama-local" | "ollama-network").then(|| format!("{root}/api/tags"))
+}
+
 fn models_url(provider: &Provider) -> String {
     match provider.preset.as_str() {
         // Without this it lists only the models that write text.
@@ -394,11 +400,12 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
     if provider.adapter() == "comfyui" {
         return crate::comfy::list_models(client, provider).await;
     }
-    let response = send_retry(
-        client.get(models_url(provider)).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30)),
-    )
-    .await
-        .map_err(|e| connection_error(provider, &e))?;
+    let ask = |url: String| send_retry(client.get(url).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30)));
+    let mut response = ask(ollama_list(provider).unwrap_or_else(|| models_url(provider))).await.map_err(|e| connection_error(provider, &e))?;
+    // Something in between may let only /v1 through.
+    if ollama_list(provider).is_some() && !response.status().is_success() {
+        response = ask(models_url(provider)).await.map_err(|e| connection_error(provider, &e))?;
+    }
     let status = response.status().as_u16();
     let raw = read_limited(response, MAX_MODELS_BODY).await.map_err(|e| connection_error(provider, &e))?;
     if status != 200 {

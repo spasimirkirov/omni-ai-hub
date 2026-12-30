@@ -29,7 +29,7 @@ export function toggleService(services: Service[], service: Service): Service[] 
 
 export interface ModelLine extends ModelEntry { on: boolean; free: boolean; listed: boolean; catalogPrice: OfferedModel['price'] }
 
-/** The provider's list and what is saved, as one table: the ones that are on first. */
+/** The provider's list and what is saved, as one table. Its order never depends on what is on. */
 export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, allowed: Service[]): ModelLine[] {
   const lines = new Map<string, ModelLine>();
   for (const m of offered ?? []) {
@@ -40,7 +40,14 @@ export function modelLines(saved: ModelEntry[], offered: OfferedModel[] | null, 
     const known = lines.get(m.id);
     lines.set(m.id, { ...m, on: true, free: known?.free ?? false, listed: !!known, catalogPrice: known?.catalogPrice ?? null });
   }
-  return [...lines.values()].sort((a, b) => Number(b.on) - Number(a.on) || a.id.localeCompare(b.id));
+  return [...lines.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** What was on the page stays in its place, whatever is switched; one that vanished is still there, off. New ones come last. */
+export function steady<T extends { id: string; on: boolean }>(lines: T[], before: T[]): T[] {
+  const now = new Map(lines.map((l) => [l.id, l]));
+  const known = new Set(before.map((l) => l.id));
+  return [...before.map((l) => now.get(l.id) ?? { ...l, on: false }), ...lines.filter((l) => !known.has(l.id))];
 }
 
 /** The abilities with a menu of their own, and the rarer ones behind "More". */
@@ -58,9 +65,8 @@ export const can = (services: Service[], ability: Service): boolean => services.
 
 export interface AbilityLine { id: string; name: string; provider: string; local: boolean; on: boolean; free: boolean; services: Service[] }
 
-/** Every model that can do it, also those that are off: in use first, then on, then the rest. */
-export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses, ability: Service): AbilityLine[] {
-  const chosen = inUse(uses, ability);
+/** Every model that can do it, also those that are off: those made for it first, then those on this computer. */
+export function abilityLines(providers: Provider[], offers: Offers[], ability: Service): AbilityLine[] {
   const lines = providers.flatMap((p) => {
     const offered = offers.find((o) => o.provider === p.id)?.models ?? [];
     const line = (id: string, on: boolean, services: Service[]) =>
@@ -70,8 +76,8 @@ export function abilityLines(providers: Provider[], offers: Offers[], uses: Uses
     // Hundreds of chat models are not offered for decisions: they are turned on in Chat.
     return [...on, ...offered.filter((m) => !known.has(m.id) && m.services.includes(ability)).map((m) => line(m.id, false, m.services))];
   });
-  const place = (l: AbilityLine) => { const i = chosen.indexOf(l.id); return i >= 0 ? i : l.on ? 100 : 101; };
-  return lines.sort((a, b) => place(a) - place(b) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
+  const made = (l: AbilityLine) => Number(l.services.includes(ability));
+  return lines.sort((a, b) => made(b) - made(a) || Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
 }
 
 /** What a provider that did not answer means for this ability; nothing when it has nothing to do with it.

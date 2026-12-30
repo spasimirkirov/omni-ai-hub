@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::catalog;
 use crate::config::Price;
+use crate::doings::Step;
 use crate::info;
 use crate::routing::Target;
 use crate::server::{AppState, Caller};
@@ -22,6 +23,8 @@ pub struct Call {
     price: Option<(Price, &'static str)>,
     /// It never reached a provider that could have run it.
     refused: bool,
+    /// What the window shows of it.
+    step: Option<Step>,
 }
 
 impl Call {
@@ -29,7 +32,7 @@ impl Call {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         // Until an answer is there, a program that hangs up is what ended it.
         let row = Row { at, app: caller.id.clone(), kind: kind.into(), alias, status: 200, error: "stopped".into(), ..Default::default() };
-        Call { state: state.clone(), started: Instant::now(), row, tokens: Tokens::default(), silent: false, price: None, refused: false }
+        Call { state: state.clone(), started: Instant::now(), row, tokens: Tokens::default(), silent: false, price: None, refused: false, step: None }
     }
 
     /// The request goes to this model now.
@@ -37,6 +40,9 @@ impl Call {
         self.row.attempts += 1;
         self.row.provider = target.provider.id.clone();
         self.row.model = target.model.clone();
+        if !self.silent {
+            self.step = Some(self.state.doings.begin(&self.row.app, format!("Calling {} with {}", target.provider.name, target.model)));
+        }
         let own = target.provider.models.iter().find(|m| m.id == target.model).and_then(|m| m.price);
         let nothing = Price::default();
         self.price = match own {
@@ -97,6 +103,12 @@ impl Drop for Call {
     fn drop(&mut self) {
         if self.silent {
             return;
+        }
+        if let Some(step) = self.step.take() {
+            match self.row.error.as_str() {
+                "stopped" => step.stopped(),
+                error => step.end(error.is_empty()),
+            }
         }
         let (cost, from) = self.cost();
         self.row.cost_nano = cost;

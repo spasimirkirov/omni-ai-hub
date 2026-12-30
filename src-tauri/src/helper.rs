@@ -4,10 +4,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use bytes::Bytes;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::mpsc::unbounded_channel;
 
+use crate::sound::Parts;
 use crate::tools::{Process, Tools};
 
 /// The first time Python and the libraries are downloaded.
@@ -18,6 +22,17 @@ struct Talk {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
     _process: Process,
+}
+
+impl Talk {
+    async fn say(&mut self, line: &str) -> Option<()> {
+        self.input.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+        self.input.flush().await.ok()
+    }
+
+    async fn hear(&mut self) -> Option<String> {
+        self.output.next_line().await.ok()?
+    }
 }
 
 pub struct Helper {
@@ -49,11 +64,9 @@ impl Helper {
             Some(talk) => (talk, LATER),
             None => (self.start(args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST),
         };
-        let line = format!("{what}\n");
         let said = tokio::time::timeout(wait, async {
-            talk.input.write_all(line.as_bytes()).await.ok()?;
-            talk.input.flush().await.ok()?;
-            talk.output.next_line().await.ok()?
+            talk.say(&what.to_string()).await?;
+            talk.hear().await
         });
         let said = said.await.map_err(|_| format!("{title} did not answer in time."))?;
         let said = said.ok_or_else(|| format!("{title} ended.\n{}", self.tools.log_end(self.name)))?;
@@ -66,11 +79,65 @@ impl Helper {
         }
     }
 
+    /// Sound as it is made: {"part": base64} after {"part": …}, then {"done": true} or {"error": …}. After
+    /// each part it hears whether to go on. Who stops listening stops the voice, and it stays in memory.
+    pub fn parts(self: &Arc<Self>, args: Vec<String>, what: Value) -> Parts {
+        let (to, parts) = unbounded_channel();
+        let helper = self.clone();
+        tokio::spawn(async move {
+            if let Err(why) = helper.tell(&args, &what, |part| to.send(Ok(part)).is_ok()).await {
+                let _ = to.send(Err(why));
+            }
+        });
+        parts
+    }
+
+    async fn tell(&self, args: &[String], what: &Value, go_on: impl Fn(Bytes) -> bool) -> Result<(), String> {
+        let title = self.title;
+        let mut place = self.talk.lock().await;
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (mut talk, mut wait) = match place.take() {
+            Some(talk) => (talk, LATER),
+            None => (self.start(&args).await.map_err(|e| format!("{title} did not start: {e}"))?, FIRST),
+        };
+        let mut next = what.to_string();
+        loop {
+            let said = tokio::time::timeout(wait, async {
+                talk.say(&next).await?;
+                talk.hear().await
+            });
+            let said = said.await.map_err(|_| format!("{title} did not answer in time."))?;
+            let said = said.ok_or_else(|| format!("{title} ended.\n{}", self.tools.log_end(self.name)))?;
+            let said: Value = serde_json::from_str(&said).map_err(|_| format!("{title} said something else."))?;
+            if let Some(part) = said["part"].as_str() {
+                let part = base64::engine::general_purpose::STANDARD.decode(part).map_err(|_| format!("{title} said something else."))?;
+                next = serde_json::json!({"go": go_on(part.into())}).to_string();
+                wait = LATER;
+                continue;
+            }
+            *place = Some(talk);
+            *self.asked.lock().unwrap() = Instant::now();
+            return match said["error"].as_str() {
+                Some(why) => Err(format!("{title}: {}", why.chars().take(400).collect::<String>())),
+                None => Ok(()),
+            };
+        }
+    }
+
     /// Gives its memory back when nobody has asked for a while.
     pub fn rest_when_idle(&self, minutes: u64) {
         if self.asked.lock().unwrap().elapsed() > Duration::from_secs(minutes * 60) {
             self.end();
         }
+    }
+
+    pub fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// It is in memory; also while it answers.
+    pub fn is_up(&self) -> bool {
+        self.talk.try_lock().map_or(true, |talk| talk.is_some())
     }
 
     /// At once, unless it is answering.

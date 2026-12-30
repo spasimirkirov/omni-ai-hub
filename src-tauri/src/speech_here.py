@@ -1,10 +1,12 @@
 # Started by Omni AI Hub (speech.rs) as a program of its own: python speech_here.py ENGINE DEVICE FOLDER.
 # One JSON object a line, in and out: {"check": true}, {"text", "voice", "speed", "format"} or {"recording", "language"};
-# the answer has "audio" (base64), "text" or "error".
+# the answer has "text" or "error". Sound comes as {"part": base64} after {"part"}, each followed by {"go": bool} from
+# the Hub, and {"done": true} at the end.
 import base64
 import io
 import json
 import os
+import re
 import sys
 
 # Libraries print as they like; only answers may go out.
@@ -58,14 +60,50 @@ def written(audio, rate, kind):
     return file(rate, audio, format=kind.upper())
 
 
+def mp3(parts):
+    """One encoder for all of them, so that there is no gap between two."""
+    coder = None
+    for audio, rate in parts:
+        if not coder:
+            coder = av.CodecContext.create("libmp3lame", "w")
+            coder.sample_rate, coder.format, coder.layout, coder.bit_rate = rate, "fltp", "mono", 96000
+        frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(audio, np.float32)[None], format="fltp", layout="mono")
+        frame.sample_rate = rate
+        yield b"".join(map(bytes, coder.encode(frame)))
+    if coder:
+        yield b"".join(map(bytes, coder.encode(None)))
+
+
+def files(parts, kind):
+    """These two can be heard from their first part; the others are made whole."""
+    if kind == "mp3":
+        yield from mp3(parts)
+    elif kind == "pcm":
+        yield from (written(audio, rate, kind) for audio, rate in parts)
+    elif parts := list(parts):
+        yield written(np.concatenate([audio for audio, _ in parts]), parts[0][1], kind)
+
+
 if engine == "kokoro":
     from kokoro_onnx import Kokoro
 
     kokoro = Kokoro.from_session(session(f"{folder}/kokoro-v1.0.onnx"), f"{folder}/voices-v1.0.bin")
     LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br"}
 
+    def sentences(text):
+        """Short ones stay together: alone they sound hurried."""
+        found = []
+        for part in re.split(r"(?<=[.!?…।])\s+", text.strip()):
+            if found and len(found[-1]) < 40:
+                found[-1] += " " + part
+            else:
+                found.append(part)
+        return found
+
     def speak(text, voice, speed):
-        return kokoro.create(text, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
+        for n, part in enumerate(sentences(text)):
+            audio, rate = kokoro.create(part, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
+            yield (np.concatenate([np.zeros(int(rate * 0.25 / speed), np.float32), audio]) if n else audio), rate
 
 elif engine == "piper":
     from piper_tts import PiperVoice, SynthesisConfig
@@ -81,10 +119,8 @@ elif engine == "piper":
                 made.session = session(f"{folder}/{voice}.onnx")
             loaded[voice] = made
         voice = loaded[voice]
-        parts = list(voice.synthesize(text, SynthesisConfig(length_scale=(voice.config.length_scale or 1.0) / speed)))
-        if not parts:
-            raise ValueError("there is nothing to say in this text")
-        return np.concatenate([p.audio_float_array for p in parts]), parts[0].sample_rate
+        for part in voice.synthesize(text, SynthesisConfig(length_scale=(voice.config.length_scale or 1.0) / speed)):
+            yield part.audio_float_array, part.sample_rate
 
 else:
     import onnx_asr
@@ -111,7 +147,13 @@ else:
     def hear(audio, language=""):
         how = {"language": language.split("-")[0]} if language and engine == "whisper" else {}
         parts = (np.concatenate([SILENCE, p, SILENCE]) for p in pieces(audio))
-        return " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+        text = " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+        # Quiet noise is heard as ".".
+        return text if any(c.isalnum() for c in text) else ""
+
+
+def say(what):
+    print(json.dumps(what), file=out, flush=True)
 
 
 def answer(ask):
@@ -125,8 +167,16 @@ def answer(ask):
         except (av.FFmpegError, IndexError):
             raise ValueError("this recording could not be read") from None
         return {"text": hear(recording, ask["language"])}
-    audio, rate = speak(ask["text"], ask["voice"], ask["speed"])
-    return {"audio": base64.b64encode(written(audio, rate, ask["format"])).decode()}
+    made = False
+    for part in files(speak(ask["text"], ask["voice"], ask["speed"]), ask["format"]):
+        if part:
+            made = True
+            say({"part": base64.b64encode(part).decode()})
+            if not json.loads(sys.stdin.buffer.readline() or "{}").get("go"):
+                break
+    if not made:
+        raise ValueError("there is nothing to say in this text")
+    return {"done": True}
 
 
 while line := sys.stdin.buffer.readline():
@@ -134,4 +184,4 @@ while line := sys.stdin.buffer.readline():
         said = answer(json.loads(line))
     except Exception as error:
         said = {"error": str(error) or type(error).__name__}
-    print(json.dumps(said), file=out, flush=True)
+    say(said)

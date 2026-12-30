@@ -58,6 +58,16 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
             .into_response(),
         "/v1/chat/completions" => Json(json!({"ok": true, "model": request["model"]})).into_response(),
         "/v1/images/generations" | "/v1/images/edits" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
+        // The second part never comes by itself: only who has the first one lets go.
+        "/v1/slow/audio/speech" => {
+            let parts = futures_util::stream::unfold(0, |n| async move {
+                if n == 1 {
+                    std::future::pending::<()>().await;
+                }
+                Some((Ok::<_, std::io::Error>("first"), n + 1))
+            });
+            ([("content-type", "audio/mpeg")], axum::body::Body::from_stream(parts)).into_response()
+        }
         "/v1/audio/speech" => ([("content-type", "audio/mpeg")], "ID3audio").into_response(),
         "/api/generation" if request["voice"] == "en_us_gone" => Json(json!({"success": false, "error": "No such voice"})).into_response(),
         // Each piece of the text comes back as its own base64, with its own padding.
@@ -115,10 +125,15 @@ impl Gateway {
 }
 
 async fn start_gateway(providers: Vec<Provider>, keys: &[(&str, &str)]) -> Gateway {
+    gateway(providers, keys, true).await
+}
+
+/// `pal`: as Pal Engine starts it.
+async fn gateway(providers: Vec<Provider>, keys: &[(&str, &str)], pal: bool) -> Gateway {
     let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
     save_config(&Config { providers, ..Config::default() }, &path).unwrap();
     let vault: Arc<dyn Vault> = Arc::new(MemoryVault::with(keys));
-    let state = AppState::new(Arc::new(Store::new(vault, path, vec![])), None, TOKEN.into(), true).unwrap();
+    let state = AppState::new(Arc::new(Store::new(vault, path, vec![])), None, TOKEN.into(), pal).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
@@ -290,9 +305,23 @@ async fn pictures_and_speech() {
     let eleven = gw.post("/v1/audio/speech", json!({"model": "el/eleven_v3", "input": "hi", "voice": "v 1"})).send().await.unwrap();
     assert_eq!(eleven.bytes().await.unwrap(), "ID3eleven");
     let (path, headers, _) = seen.last();
-    assert_eq!(path, "/v1/text-to-speech/v%201");
+    assert_eq!(path, "/v1/text-to-speech/v%201/stream");
     assert_eq!(headers.get("xi-api-key").unwrap(), KEY_B);
     assert!(headers.get("authorization").is_none());
+}
+
+#[tokio::test]
+async fn sound_is_heard_before_all_of_it_is_made() {
+    let (fake_url, _) = start_fake().await;
+    let gw = gateway(vec![provider("s", "openai", &format!("{fake_url}/v1/slow"), &[("tts-1", &["tts"])])], &[("s", KEY_A)], false).await;
+    let mut speech = gw.post("/v1/audio/speech", json!({"model": "s/tts-1", "input": "hi", "voice": "nova"})).send().await.unwrap();
+    assert_eq!(speech.headers().get("content-type").unwrap(), "audio/mpeg");
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), speech.chunk()).await.expect("the first part comes at once");
+    assert_eq!(first.unwrap().unwrap(), "first");
+    // Pal Engine gets it whole, with its length.
+    let gw = start_gateway(vec![provider("a", "openai", &format!("{fake_url}/v1"), &[("tts-1", &["tts"])])], &[("a", KEY_A)]).await;
+    let speech = gw.post("/v1/audio/speech", json!({"model": "a/tts-1", "input": "hi", "voice": "nova"})).send().await.unwrap();
+    assert_eq!(speech.headers().get("content-length").unwrap(), "8");
 }
 
 #[tokio::test]
@@ -476,4 +505,45 @@ async fn a_running_basalt_answers_in_every_format() {
     println!("messages: {} {}", claude.status(), claude.text().await.unwrap().chars().take(500).collect::<String>());
     let codex = gw.post("/v1/responses", json!({"model": id, "max_output_tokens": 400, "input": "What is 2+3? Answer with the number only."})).send().await.unwrap();
     println!("responses: {} {}", codex.status(), codex.text().await.unwrap().chars().take(700).collect::<String>());
+}
+
+#[tokio::test]
+async fn another_chat_model_takes_the_place_of_the_one_before_it() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let note = |State(seen): State<Arc<Mutex<Vec<String>>>>, uri: Uri, Json(body): Json<Value>| async move {
+        let what = if uri.path() == "/api/generate" { format!("{} {}", if body["keep_alive"] == 0 { "unload" } else { "load" }, body["model"]) } else { format!("ask {}", body["model"]) };
+        seen.lock().unwrap().push(what.replace('"', ""));
+        Json(json!({"ok": true}))
+    };
+    let app = Router::new()
+        .route("/api/ps", get(|| async { Json(json!({"models": []})) }))
+        .route("/api/tags", get(|| async { Json(json!({"models": [{"name": "a", "size": 1}, {"name": "b", "size": 1}]})) }))
+        .route("/api/generate", post(note))
+        .route("/v1/{*rest}", post(note))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    for on in [true, false] {
+        let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
+        let mut config = Config { providers: vec![ollama], ..Config::default() };
+        config.settings.make_room = on;
+        let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
+        save_config(&config, &path).unwrap();
+        let state = AppState::new(Arc::new(Store::new(Arc::new(MemoryVault::default()), path, vec![])), None, TOKEN.into(), false).unwrap();
+        let gateway = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+            tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+            Gateway { url, client: reqwest::Client::new() }
+        };
+        seen.lock().unwrap().clear();
+        for (path, model) in [("/v1/chat/completions", "o/a"), ("/v1/systemone", "o/small"), ("/v1/chat/completions", "o/b"), ("/v1/chat/completions", "o/b")] {
+            let answer = gateway.post(path, json!({"model": model, "messages": []})).send().await.unwrap();
+            assert_eq!(answer.status(), 200, "{path} {}", answer.text().await.unwrap());
+        }
+        let list = seen.lock().unwrap().join(", ");
+        assert_eq!(list, if on { "load a, ask a, load small, ask small, unload a, load b, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
+    }
 }

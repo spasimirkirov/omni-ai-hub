@@ -82,6 +82,8 @@ const STT: &[&str] = &["whisper", "transcribe", "parakeet", "canary", "stt"];
 const VIDEO: &[&str] = &["sora", "veo-", "video", "kling", "hailuo", "seedance"];
 const IMAGES: &[&str] = &["flux", "sdxl", "stable-diffusion", "sd3", "dall-e", "gpt-image", "imagen", "-image"];
 const TTS: &[&str] = &["tts", "kokoro", "eleven", "orpheus", "sonic", "speech"];
+/// Only at the start of the name: they are short.
+const DECISION: &[&str] = &["jev", "tev1", "laya"];
 const VISION: &[&str] =
     &["-vl", "vision", "gpt-4o", "gpt-5", "claude-", "gemini", "llava", "pixtral", "gemma3", "gemma-3", "qwen2.5vl", "qwen3-vl", "grok-4"];
 const REASONING: &[&str] =
@@ -98,7 +100,8 @@ pub fn guess(id: &str) -> Vec<&'static str> {
             return vec![service];
         }
     }
-    if name.starts_with("jev") {
+    let short = name.rsplit('/').next().unwrap_or(&name);
+    if DECISION.iter().any(|h| short.starts_with(h)) {
         return vec!["decision"];
     }
     let mut services = vec!["chat"];
@@ -150,6 +153,20 @@ fn stated(provider: &Provider, entry: &Value) -> Option<Vec<&'static str>> {
             Some(services)
         }
         "typesafe" => Some(vec!["decision"]),
+        // Its own list (/api/tags); an older Ollama says nothing about abilities.
+        "ollama-local" | "ollama-network" => {
+            let able = strings(entry.get("capabilities"));
+            if able.is_empty() {
+                return None;
+            }
+            let mut services = Vec::new();
+            let chat = able.contains(&"completion");
+            for (ability, service) in [("completion", "chat"), ("vision", "vision"), ("thinking", "reasoning"), ("embedding", "embeddings"), ("decision", "decision")] {
+                let fits = chat || !matches!(service, "vision" | "reasoning");
+                services.extend((fits && able.contains(&ability)).then_some(service));
+            }
+            Some(services)
+        }
         "basalt" => {
             let mut services = vec!["chat"];
             services.extend(strings(entry.pointer("/architecture/input_modalities")).contains(&"image").then_some("vision"));
@@ -271,10 +288,23 @@ mod tests {
             ("gemini-2.5-flash-image", vec!["images"]),
             ("sora-2", vec!["video"]),
             ("llama-3.3-70b", vec!["chat"]),
+            ("together/tev1:0.8b", vec!["decision"]),
             ("qwen3-vl-8b", vec!["chat", "vision", "reasoning"]),
         ] {
             assert_eq!(guess(id), services, "{id}");
         }
+    }
+
+    #[test]
+    fn ollama_says_itself_what_a_model_does() {
+        let models = list("ollama-local", json!([
+            {"name": "a-judge:1b", "capabilities": ["decision"]},
+            {"name": "b:latest", "capabilities": ["embedding"]},
+            {"name": "c:e2b", "capabilities": ["completion", "vision", "audio", "tools", "thinking"]},
+            {"name": "tev1:0.8b"},
+        ]));
+        let services: Vec<_> = models.iter().map(|m| m.services.join(" ")).collect();
+        assert_eq!(services, ["decision", "embeddings", "chat vision reasoning", "decision"]);
     }
 
     #[test]

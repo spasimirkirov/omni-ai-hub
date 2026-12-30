@@ -6,7 +6,7 @@ import Connect from '../Connect.tsx';
 import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS } from '../logic.ts';
 import { useHub } from '../state.tsx';
 import type { AppEntry, Program, Service } from '../types.ts';
-import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const { all, reload, go } = useHub();
@@ -34,10 +34,12 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
     } catch (e) { setMessage({ tone: 'bad', text: api.errorText(e) }); }
   };
   const options = choices(all.providers, all.aliases);
+  const every = [...options.map((o) => o.id), ...(models ?? []).filter((m) => !options.some((o) => o.id === m))];
+  const { shown, tabs } = useSwitched(every.map((id) => ({ id, on: !!models?.includes(id) })), !models, (l) => l.id.toLowerCase().includes(search.toLowerCase()));
   const flip = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
   return (
     <Screen title={app.name} side={<><Button onClick={onDone}>Back</Button><Button look="main" disabled={!name.trim() || badLimit} onClick={() => void save()}>Save</Button></>}>
-      {message && <Note tone={message.tone}>{message.text}</Note>}
+      {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
       {!app.program && <Card title="Connect"><Connect appId={app.id} />
         <div className="mt-3 flex gap-2"><Copy text={() => api.appKey(app.id)} label="Copy key" /><Button onClick={() => setDialog('key')}>Make a new key</Button></div>
       </Card>}
@@ -57,9 +59,9 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
       </Card>
       <Card title="Models" side={<><span className="text-muted">Everything</span><Toggle label="Every model" on={!models} onChange={(on) => setModels(on ? undefined : [])} /></>}>
         {models ? <>
-          <Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <div className="mt-2 grid max-h-72 grid-cols-2 gap-x-5 gap-y-1.5 overflow-auto">
-            {[...options.map((o) => o.id), ...models.filter((m) => !options.some((o) => o.id === m))].filter((m) => m.toLowerCase().includes(search.toLowerCase())).map((m) => (
+          <div className="flex gap-2">{tabs}<Input aria-label="Search models" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+          <div className="mt-2 grid h-72 content-start grid-cols-2 gap-x-5 gap-y-1.5 overflow-auto">
+            {shown.map(({ id: m }) => (
               <label key={m} className="flex min-w-0 items-center gap-2"><input type="checkbox" className="accent-accent" checked={models.includes(m)} onChange={() => setModels(flip(models, m))} /><span className="truncate" title={m}>{m}</span></label>
             ))}
           </div>
@@ -168,8 +170,8 @@ export default function Connections() {
   const keyed = all.apps.filter((a) => !a.program);
   return (
     <Screen title="Connections" about="The programs that use your models.">
-      {error && <Note tone="bad">{error}</Note>}
-      <Sections label="Jump to" parts={[
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
+      <Sections label="Parts of Connections" parts={[
         { id: 'self', title: 'Programs that connect by themselves', icon: Link2, about: 'They find the Hub and ask. You press Allow, and nothing is copied.', body: <Programs onOpen={setOpen} onError={setError} /> },
         { id: 'key', title: 'Programs with a key', icon: KeyRound, about: 'One key works for all your programs. Give a program its own key to see what it uses, limit it, or turn it off.', body: <Card>
         {keyed.map((a) => (

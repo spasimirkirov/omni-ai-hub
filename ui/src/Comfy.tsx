@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { gigabytes } from './live.ts';
 import { FITS } from './logic.ts';
-import { Progress } from './Progress.tsx';
+import { download, Progress } from './Progress.tsx';
 import type { ComfyView, Provider } from './types.ts';
-import { Button, Card, Confirm, cx, Input, Link, Note } from './ui.tsx';
+import { Button, Card, Confirm, cx, Input, Link, Note, Toast } from './ui.tsx';
 
 const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', old_desktop: 'Comfy Desktop, the first one', folder: 'Installed by hand' };
 
@@ -47,7 +47,7 @@ export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void
   const copies = view.copies.some((c) => c.folder === view.folder) || !view.folder ? view.copies : [...view.copies, { kind: 'folder', folder: view.folder }];
   return (
     <>
-      {error && <Note tone="bad"><span className="whitespace-pre-wrap">{error}</span></Note>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Card title="Your ComfyUI" side={view.running && <>
         <span className="text-[13px] text-good">● Running{view.version && `, version ${view.version}`}</span>
         <Button busy={busy === 'rest'} onClick={() => void run('rest', api.comfyRest)}>{view.ours ? 'Stop' : 'Free the memory'}</Button></>}>
@@ -68,17 +68,18 @@ export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void
         {view.running && !view.folder && <div className="mt-3"><Note side={<Button busy={busy === 'running'} disabled={!!busy} onClick={() => use('')}>Use what runs</Button>}>One is running now. Without its folder the Hub can use it, but cannot start it or add models.</Note></div>}
         <p className="mt-3 text-[13px] text-muted">Nothing to start: the Hub starts it without a window when a picture is asked for, and ends it after 15 quiet minutes.</p>
       </Card>
-      {view.jobs.length > 0 && <Card title="Downloads"><div className="flex flex-col gap-2">{view.jobs.map((j) => <Progress key={j.id} job={{ ...j, id: view.sets.find((s) => s.id === j.id)?.name ?? j.id }} onCancel={() => void api.comfyCancel(j.id).then(look)} />)}</div></Card>}
       <Card title="Get a model">
         <ul>
           {view.sets.map((s) => {
             const [fit, tone] = FITS[s.fit];
+            const job = view.jobs.find((j) => j.id === s.id && !j.problem);
             return (
               <li key={s.id} className="flex items-center gap-3 border-t border-line py-2 first:border-0">
                 <span className="min-w-0 flex-1"><b>{s.name}</b><span className="block text-[13px] text-muted">{s.good_for} {s.license}. <Link url={s.page}>About it</Link></span></span>
                 <span className={cx('w-36 text-right text-[13px]', { good: 'text-good', warn: 'text-warn', bad: 'text-bad' }[tone])}>{fit}</span>
-                {s.missing === 0 ? <b className="w-36 text-right text-good">✓ There</b>
-                  : <Button className="w-36" disabled={!view.folder || s.fit === 'too_big' || view.jobs.some((j) => j.id === s.id && !j.problem)} onClick={() => setGetting(s)}>Get, {gigabytes(s.missing)}</Button>}
+                {job ? <Button className="w-52" title="Stop the download" onClick={() => void api.comfyCancel(s.id).then(look)}>Stop, {download(job.done)} of {download(job.size)}</Button>
+                  : s.missing === 0 ? <b className="w-52 text-right text-good">✓ There</b>
+                  : <Button className="w-52" disabled={!view.folder || s.fit === 'too_big'} onClick={() => setGetting(s)}>Get, {gigabytes(s.missing)}</Button>}
               </li>
             );
           })}
@@ -86,6 +87,7 @@ export default function Comfy({ onUsed }: { onUsed: (p: Provider | null) => void
         {!view.folder && <p className="mt-2 text-[13px] text-muted">Choose your ComfyUI above first: the files go in its own folder.</p>}
         {view.missing.length > 0 && <p className="mt-2 text-[13px] text-warn">! {view.missing.map(([id, name]) => `${id} also needs ${name}`).join('; ')}.</p>}
       </Card>
+      {view.jobs.some((j) => j.problem || !view.sets.some((x) => x.id === j.id)) && <Card title="Downloads"><div className="flex flex-col gap-2">{view.jobs.filter((j) => j.problem || !view.sets.some((x) => x.id === j.id)).map((j) => <Progress key={j.id} job={{ ...j, id: view.sets.find((s) => s.id === j.id)?.name ?? j.id }} onCancel={() => void api.comfyCancel(j.id).then(look)} />)}</div></Card>}
       <Card title="Your own workflows" side={<>
         <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => {
           const f = e.target.files?.[0];

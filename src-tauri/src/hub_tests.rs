@@ -290,6 +290,7 @@ async fn embeddings_reranking_and_decisions_reach_the_right_address() {
         c.providers.push(provider("co", "cohere", &format!("{root}/compatibility/v1"), &[("rank", "rerank")]));
         c.providers.push(provider("or", "openrouter", base, &[("jev", "decision"), ("pic", "images")]));
         c.providers.push(provider("ts", "typesafe", base, &[("jev", "decision")]));
+        c.providers.push(provider("home", "ollama-local", base, &[("tev1", "decision")]));
     })
     .await;
     for (path, model, reached) in [
@@ -299,6 +300,7 @@ async fn embeddings_reranking_and_decisions_reach_the_right_address() {
         ("/v1/decisions", "or/jev", "/v1/decisions"),
         ("/v1/systemone", "or/jev", "/v1/decisions"),
         ("/v1/decisions", "ts/jev", "/v1/systemone"),
+        ("/v1/decisions", "home/tev1", "/v1/systemone"),
     ] {
         let (status, _, body) = hub.ask(path, json!({"model": model, "query": "q", "input": "i"})).await;
         assert_eq!((status, body["path"].as_str()), (200, Some(reached)), "{path} {model}");
@@ -733,4 +735,23 @@ async fn one_program_can_have_another_choice() {
     }
     assert_eq!(hub.ask_as("omni-own", "/v1/chat/completions", words(picture())).await.0, 200, "its own chat model sees");
     assert_eq!(hub.seen.models(), ["ok", "eye", "ok", "eye"]);
+}
+
+#[tokio::test]
+async fn a_chat_model_that_only_stands_in_is_not_called_usable() {
+    let look = |decider: bool| async move {
+        let hub = start(|c, base| {
+            c.providers.push(provider("x", "custom", base, &[("ok", "chat"), ("jev", "decision")]));
+            uses(c, "chat", &["x/ok"]);
+            if decider {
+                uses(c, "decision", &["x/jev"]);
+            }
+        })
+        .await;
+        let all: Value = hub.client.get(format!("{}/v1/hub", hub.url)).bearer_auth(KEY).send().await.unwrap().json().await.unwrap();
+        let one = |id: &str| all["abilities"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap().clone();
+        ["chat", "vision", "decision"].map(|id| (one(id)["usable"] == true, one(id)["stand_in"] == true))
+    };
+    assert_eq!(look(false).await, [(true, false), (false, true), (false, true)]);
+    assert_eq!(look(true).await[2], (true, false));
 }

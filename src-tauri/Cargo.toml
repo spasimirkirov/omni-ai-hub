@@ -1,6 +1,6 @@
 [package]
 name = "omni-ai-hub"
-version = "0.9.0"
+version = "0.9.1"
 description = "One local address for all your AI models, with your own API keys"
 edition = "2021"
 license = "MIT"
@@ -47,7 +47,7 @@ tauri-plugin-dialog = "2"
 keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_Security"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_Storage_FileSystem", "Win32_Security"] }
 winreg = "0.56"
 
 [profile.release]

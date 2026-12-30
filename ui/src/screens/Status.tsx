@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from 'react';
+import * as api from '../api.ts';
+import { Step, useDoings } from '../Doings.tsx';
+import { gigabytes } from '../live.ts';
+import type { Loaded, Status } from '../types.ts';
+import { useHub } from '../state.tsx';
+import { appName } from './Home.tsx';
+import { Button, Card, Note, Screen, Toggle } from '../ui.tsx';
+
+const keyOf = (m: Loaded) => `${m.engine}/${m.id}`;
+
+/** What is loaded on this computer now, and what fills its graphics card. */
+export default function StatusScreen() {
+  const { all, reload } = useHub();
+  const [now, setNow] = useState<Status | null>(null);
+  // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
+  const steps = useDoings(1000).slice(-12).reverse();
+  const seen = useRef(new Map<string, Loaded>());
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const look = () => api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); setNow(s); }, (e) => setError(api.errorText(e)));
+  useEffect(() => {
+    void look();
+    const timer = setInterval(() => { if (!document.hidden) void look(); }, 4000);
+    return () => clearInterval(timer);
+  }, []);
+  const unload = async (which: Loaded[], key: string) => {
+    setBusy(key);
+    setError('');
+    const problems: string[] = [];
+    for (const m of which) await api.unload(m.engine, m.id).catch((e) => problems.push(api.errorText(e)));
+    // The card needs a moment until it says so.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await look();
+    setError(problems.join('\n'));
+    setBusy('');
+  };
+  if (!now) return <Screen title="Status" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
+  const here = new Set(now.loaded.map(keyOf));
+  const lines = [...seen.current.values()].map((m) => now.loaded.find((l) => keyOf(l) === keyOf(m)) ?? m);
+  const { card } = now;
+  const full = card ? Math.min(100, Math.round((100 * card.used) / card.total)) : 0;
+  return (
+    <Screen title="Status" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
+      {card && (
+        <Card title="Graphics memory" side={<span className="text-muted">{card.name}</span>}>
+          <p className="mb-2 tabular-nums"><b className="text-[20px]">{gigabytes(card.used)}</b> <span className="text-muted">of {gigabytes(card.total)} in use · {gigabytes(card.total - card.used)} free</span></p>
+          <div role="meter" aria-label="Graphics memory in use" aria-valuenow={full} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-raised">
+            <div className={full > 92 ? 'h-full bg-warn' : 'h-full bg-accent'} style={{ width: `${full}%` }} />
+          </div>
+        </Card>
+      )}
+      <Card title="Loaded models" side={<Button busy={busy === 'all'} disabled={!now.loaded.length || !!busy} onClick={() => void unload(now.loaded, 'all')}>Unload all</Button>}>
+        {!lines.length && <p className="text-muted">Nothing is loaded now.</p>}
+        <ul>
+          {lines.map((m) => {
+            const key = keyOf(m);
+            const on = here.has(key);
+            return (
+              <li key={key} className="flex h-14 items-center gap-4 border-t border-line first:border-0">
+                <span className="min-w-0 flex-1"><b className="block truncate" title={m.name}>{m.name}</b><span className="block truncate text-[13px] text-muted">{[m.program, m.about].filter(Boolean).join(' · ')}</span></span>
+                <span className="text-muted tabular-nums">{on && m.held > 0 && gigabytes(m.held)}</span>
+                <Button className="w-28" busy={busy === key} disabled={!on || !!busy} onClick={() => void unload([m], key)}>{on ? 'Unload' : 'Unloaded'}</Button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
+          <p className="min-w-0 flex-1">One model for each thing<span className="block text-[13px] text-muted">When another chat model answers, the one before it is unloaded. Those for decisions, pictures and voices stay.</span></p>
+          <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
+        </div>
+        {error && <p role="alert" className="mt-2 whitespace-pre-wrap text-bad">{error}</p>}
+      </Card>
+      <Card title="What the Hub does">
+        {/* As high as it can get: the page below must not move. */}
+        <ul className="h-72 overflow-hidden">
+          {steps.length ? steps.map((d) => <Step key={d.id} step={d} side={`${d.app ? `${appName(all.apps, d.app)} · ` : ''}${new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`} />) : <li className="text-muted">Nothing since it started.</li>}
+        </ul>
+      </Card>
+      {card && now.programs.length > 0 && (
+        <Card title="What fills the graphics card">
+          <ul>
+            {[...now.programs, { name: 'Windows and small programs', held: now.rest }].map((p) => (
+              <li key={p.name} className="flex h-9 items-center gap-3 border-t border-line first:border-0">
+                <span className="w-56 shrink-0 truncate" title={p.name}>{p.name}</span>
+                <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-raised"><span className="block h-full bg-accent" style={{ width: `${Math.min(100, (100 * p.held) / card.total)}%` }} /></span>
+                <span className="w-20 shrink-0 text-right text-muted tabular-nums">{gigabytes(p.held)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </Screen>
+  );
+}

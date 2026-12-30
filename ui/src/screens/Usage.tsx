@@ -3,7 +3,7 @@ import * as api from '../api.ts';
 import { count, everyDay, money, pricesFrom, SERVICE_LABELS, sumMoney } from '../logic.ts';
 import { useHub } from '../state.tsx';
 import type { Report, Row, Service, Sum } from '../types.ts';
-import { Button, Card, Confirm, Note, Screen, Select, Tabs } from '../ui.tsx';
+import { Button, Card, Confirm, Note, Screen, Select, Tabs, Toast } from '../ui.tsx';
 import { appName, Requests } from './Home.tsx';
 
 type Measure = 'cost_nano' | 'requests' | 'tokens';
@@ -110,7 +110,7 @@ export default function Usage() {
     <Screen title="Usage" about="Who used what, and what it cost. What was said is never saved." side={<>
       <Button onClick={() => void api.usageCsv().then((path) => setMessage({ tone: 'good', text: `Saved: ${path}` }), (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Export CSV</Button>
       <Button look="danger" onClick={() => setClearing(true)}>Delete</Button></>}>
-      {message && <Note tone={message.tone}>{message.text}</Note>}
+      {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
       <div className="flex flex-wrap gap-2">
         <Select aria-label="Period" className="!w-36" value={days} onChange={(e) => setDays(Number(e.target.value))}>{PERIODS.map(([n, l]) => <option key={n} value={n}>{l}</option>)}</Select>
         <Select aria-label="App" className="!w-44" value={app} onChange={(e) => setApp(e.target.value)}>

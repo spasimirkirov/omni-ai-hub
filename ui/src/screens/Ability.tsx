@@ -6,7 +6,7 @@ import { abilityLines, can, choices, inUse, SERVICE_LABELS, troublesHere } from 
 import { ABILITY_ICONS } from '../icons.tsx';
 import { useHub } from '../state.tsx';
 import type { Offers, Service } from '../types.ts';
-import { Button, Card, cx, Field, Input, Mark, Modal, ModelSelect, Note, Screen, Toggle } from '../ui.tsx';
+import { Button, Card, cx, Field, Input, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const ABOUT: Record<Service, string> = {
   chat: 'Who talks with you in your programs.', vision: 'Who looks at the pictures your programs send.', reasoning: '',
@@ -64,11 +64,11 @@ export default function Ability({ ability }: { ability: Service }) {
   const label = SERVICE_LABELS[ability];
   const chosen = inUse(all.uses, ability);
   const own = (all.uses[ability] ?? []).length > 0;
-  const lines = abilityLines(all.providers, offers, all.uses, ability);
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const { all: lines, shown, tabs } = useSwitched(abilityLines(all.providers, offers, ability), `${ability} ${busy} ${offers.length}`,
+    (l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = lines.filter((l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);
   // One that is off and in no other menu comes with everything it can do.
   const turnOn = (l: AbilityLine) => api.switchModel(ability, l.id, true, l.services);
@@ -95,19 +95,21 @@ export default function Ability({ ability }: { ability: Service }) {
   const blind = ability === 'vision' && !own && !!chosen[0] && !first;
   return (
     <Screen title={label} about={ABOUT[ability]}>
-      {error && <Note tone="bad">{error}</Note>}
+      {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       {(lines.length > 0 || busy) && <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent"><Icon size={22} aria-hidden /></span>
           <div className="min-w-[240px] flex-1">
-            <p className="text-[13px] text-muted">In use{!own && first && ', the same as for Chat'}</p>
+            {/* One line, whatever it says: the page below must not move. */}
+            <p className="flex h-6 items-center gap-2 text-[13px] text-muted">{first ? (own ? 'In use' : 'In use, the same as for Chat') : 'Press Use beside a model below'}
+              {first && (backup && !lines.find((l) => l.id === backup)?.local && first.local ? <span className="text-warn">! If it fails, what you say goes out to the internet.</span>
+                : own && (ability === 'vision' || ability === 'decision') && <Button look="quiet" className="!px-1 !py-0" onClick={() => void run(() => api.useModel(ability, []))}>Use the same as for Chat</Button>)}
+            </p>
             {first ? <p className="flex flex-wrap items-center gap-x-2.5 text-[18px] font-semibold">{first.name}<span className="text-[13px] font-normal text-muted">{first.provider}</span><Place local={first.local} /></p>
               : <p className="text-[18px] font-semibold text-warn">{blind ? 'The model for Chat does not see pictures' : 'Nobody'}</p>}
-            {!first && <p className="text-muted">Press Use beside a model below.</p>}
-            {own && (ability === 'vision' || ability === 'decision') && <Button look="quiet" className="!px-0 !py-0" onClick={() => void run(() => api.useModel(ability, []))}>Use the same as for Chat</Button>}
           </div>
-          {own && first && (
-            <div className="flex items-center gap-3">
+          {(
+            <div className={cx('flex items-center gap-3', !(own && first) && 'invisible')}>
               <label htmlFor="backup" className="text-[13px] text-muted">If it fails</label>
               <div className="w-64"><ModelSelect id="backup" label="If it fails" empty="Nobody else" value={backup} onChange={(next) => void run(() => api.useModel(ability, [chosen[0]!, ...(next ? [next] : [])]))}
                 options={choices(all.providers, []).filter((c) => can(c.services, ability) && c.id !== chosen[0])} /></div>
@@ -115,9 +117,7 @@ export default function Ability({ ability }: { ability: Service }) {
           )}
           <Button look="main" disabled={!lines.some((l) => l.on)} onClick={() => go('play', ability)}><Play size={15} aria-hidden />Try it</Button>
         </div>
-        {backup && !lines.find((l) => l.id === backup)?.local && first?.local && <p className="mt-3 text-[13px] text-warn">! If it fails, what you say goes out to the internet.</p>}
       </Card>}
-      {troublesHere(all.providers, presets, offers, ability).map((t) => <Note key={t.name} tone="warn" side={<Button onClick={() => go('providers', ability)}>Open Providers</Button>}><b>{t.name}</b>: {t.problem}</Note>)}
       {!lines.length && !busy && (
         <section>
           <div className="mb-5 flex items-center gap-4">
@@ -138,6 +138,7 @@ export default function Ability({ ability }: { ability: Service }) {
       )}
       {(lines.length > 0 || busy) && <Card title="Models that can do it" side={<>
         {busy && <span className="text-[13px] text-muted" role="status">Asking your providers…</span>}
+        {tabs}
         {lines.length > 5 && <Input aria-label="Search models" placeholder="Search by name or provider" className="!w-72" value={search} onChange={(e) => setSearch(e.target.value)} />}
         <Button onClick={() => go('providers', ability)}><Plus size={15} aria-hidden />Add a provider</Button></>}>
         {lines.length > 0 && <div className="flex items-center gap-4 border-b border-line px-3 pb-2 text-[12px] text-muted"><span className="flex-1">Model</span><span className="w-44 text-center">Programs may name it</span><span className="w-24 text-right">Who answers</span></div>}
@@ -151,15 +152,17 @@ export default function Ability({ ability }: { ability: Service }) {
                 <Mark name={l.provider} />
                 <span className="min-w-0 flex-1" title={l.id}><span className={cx('block truncate', now && 'font-semibold')}>{l.name}</span><span className="flex items-center gap-2 text-[13px] text-muted">{l.provider}<Place local={l.local} />{l.free && <span className="text-[12px] text-good">free</span>}</span></span>
                 <span className="flex w-44 justify-center">{borrowed ? <span className="text-[12px] text-muted">switched in Chat</span> : <Toggle label={l.id} on={l.on} onChange={(on) => flip(l, on)} />}</span>
-                <span className="flex w-24 justify-end">{now ? <b className="inline-flex items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>}</span>
+                <span className="flex h-8 w-24 items-center justify-end">{now ? <b className="inline-flex items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>}</span>
               </li>
             );
           })}
         </ul>
+        {lines.length > 0 && !shown.length && <p className="px-3 py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
         {shown.length > SHOWN && <p className="border-t border-line px-3 pt-3 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
         {lines.length > 0 && <p className="mt-3 px-3 text-[13px] text-muted">The one in use answers when a program names no model.</p>}
       </Card>}
-      {leaving && <TakesOver line={leaving} others={lines.filter((l) => l.on && l.id !== leaving.id)} onClose={() => setLeaving(null)} onChoose={(next) => leave(leaving, next)} />}
+      {troublesHere(all.providers, presets, offers, ability).map((t) => <Note key={t.name} tone="warn" side={<Button onClick={() => go('providers', ability)}>Open Providers</Button>}><b>{t.name}</b>: {t.problem}</Note>)}
+      {leaving && <TakesOver line={leaving} others={lines.filter((l) => l.on && l.id !== leaving.id).sort((a, b) => Number(b.id === backup) - Number(a.id === backup))} onClose={() => setLeaving(null)} onChoose={(next) => leave(leaving, next)} />}
     </Screen>
   );
 }

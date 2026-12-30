@@ -420,6 +420,9 @@ pub struct Settings {
     /// Look once a day for a new version of the app (update.rs).
     #[serde(default = "yes")]
     pub look_for_updates: bool,
+    /// One model for each thing on the graphics card (room.rs).
+    #[serde(default = "yes")]
+    pub make_room: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -430,7 +433,7 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, extra: Map::new() }
+        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, make_room: true, extra: Map::new() }
     }
 }
 

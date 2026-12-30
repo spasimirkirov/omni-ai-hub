@@ -131,6 +131,7 @@ struct Everything {
     stays: bool,
     update_prices: bool,
     look_for_updates: bool,
+    make_room: bool,
     /// A newer version of the app, when there is one.
     update: Option<update::View>,
     /// When the prices were last checked; none while the built-in ones are used.
@@ -260,7 +261,7 @@ impl Hub {
         // Downloads what it needs the first time; adding it means that it speaks.
         if provider.preset == crate::edge::PRESET {
             let edge = self.state.edge.get().ok_or("The Edge voices are not ready yet")?;
-            edge.speech("Hello", "", None).await.map_err(|e| e.message)?;
+            edge.speech("Hello", "", None).await.map_err(|e| e.message)?.all().await?;
         }
         check_key(&self.state.client, provider, key).await.map_err(|e| e.message)?;
         list_models(&self.state.client, provider, key).await.map_err(|e| e.message)
@@ -395,6 +396,7 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         stays: hub.stays.load(Ordering::Relaxed),
         update_prices: config.settings.update_prices,
         look_for_updates: config.settings.look_for_updates,
+        make_room: config.settings.make_room,
         update: hub.updates.view(),
         prices_checked: crate::catalog::checked(),
     }
@@ -528,7 +530,25 @@ fn delete_alias(hub: State<'_, Hub>, name: String) -> Answer<()> {
 /// Chooses who answers for an ability: the model in use, then its backups. None: nobody.
 #[tauri::command(async)]
 fn use_model(hub: State<'_, Hub>, ability: String, models: Vec<String>) -> Answer<()> {
-    hub.store.update(|config| config.use_for(&ability, models))
+    let before = hub.store.config().uses.get(&ability).and_then(|list| list.first().cloned());
+    let first = models.first().cloned();
+    hub.store.update(|config| config.use_for(&ability, models))?;
+    if let Some(first) = first.filter(|f| before.as_ref() != Some(f)) {
+        tauri::async_runtime::spawn(crate::room::choose(hub.state.clone(), ability, first));
+    }
+    Ok(())
+}
+
+/// A model was chosen only for one chat: it is loaded now.
+#[tauri::command(async)]
+fn load_model(hub: State<'_, Hub>, ability: String, model: String) {
+    tauri::async_runtime::spawn(crate::room::choose(hub.state.clone(), ability, model));
+}
+
+/// The steps the Hub takes, for the window.
+#[tauri::command]
+fn doings(hub: State<'_, Hub>) -> Vec<crate::doings::Doing> {
+    hub.state.doings.list()
 }
 
 #[tauri::command(async)]
@@ -649,6 +669,66 @@ async fn comfy_use(hub: State<'_, Hub>, folder: String) -> Answer<ProviderView> 
 async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
     hub.comfy().rest(Some(&hub.comfy_provider())).await;
     Ok(())
+}
+
+/// The address of an engine of this computer without "/v1", and its key.
+fn engine_at(hub: &Hub, preset: &str) -> Option<(String, String)> {
+    let provider = hub.store.config().providers.iter().find(|p| p.preset == preset).cloned()?;
+    let key = hub.store.key(&provider.id);
+    Some((provider.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string(), key))
+}
+
+/// What is loaded on this computer now, and who fills the graphics card.
+#[tauri::command]
+async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
+    use crate::graphics::{in_lmstudio, in_ollama, title, Loaded};
+    let (comfy, tools) = (hub.store.config().comfy_folder.clone(), hub.tools.dir().to_path_buf());
+    let client = crate::engine::client();
+    let (ollama, lmstudio) = (engine_at(&hub, "ollama-local"), engine_at(&hub, "lmstudio-local"));
+    let (status, ollama, lmstudio) = tokio::join!(
+        tokio::task::spawn_blocking(move || crate::graphics::look(&comfy, &tools)),
+        async { if let Some((root, _)) = &ollama { in_ollama(&client, root).await } else { vec![] } },
+        async { if let Some((root, key)) = &lmstudio { in_lmstudio(&client, root, key).await } else { vec![] } },
+    );
+    let mut status = status.map_err(|e| e.to_string())?.with(ollama.into_iter().chain(lmstudio).collect());
+    // ComfyUI does not tell which models it holds, only its program is seen.
+    let held = status.held_by("comfyui");
+    if held > 0 {
+        status.loaded.push(Loaded { engine: "comfyui", name: "Models for pictures and videos".into(), program: title("comfyui").into(), held, ..Default::default() });
+    }
+    let voices = hub.speech()?.up();
+    let on_card = voices.iter().filter(|(.., device)| device != "cpu").count();
+    for (id, name, device) in voices {
+        // Only the sum of all of them is known.
+        let held = if on_card == 1 && device != "cpu" { status.held_by("speech") } else { 0 };
+        let about = if device == "cpu" { "on the processor" } else { "on the graphics card" };
+        status.loaded.push(Loaded { engine: "speech", id: id.into(), name: name.into(), program: "Voice and hearing".into(), about: about.into(), held });
+    }
+    Ok(status)
+}
+
+/// The next question to it loads it again.
+#[tauri::command]
+async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
+    let client = crate::engine::client();
+    let gone = || "It is not among your providers any more.".to_string();
+    match engine.as_str() {
+        "ollama" => crate::graphics::unload_ollama(&client, &engine_at(&hub, "ollama-local").ok_or_else(gone)?.0, &id).await,
+        "lmstudio" => {
+            let (root, key) = engine_at(&hub, "lmstudio-local").ok_or_else(gone)?;
+            crate::graphics::unload_lmstudio(&client, &root, &key, &id).await
+        }
+        "comfyui" if hub.comfy().is_working() => Err("ComfyUI is making a picture or a video now. Unload it when that is ready.".into()),
+        "comfyui" => {
+            hub.comfy().rest(Some(&hub.comfy_provider())).await;
+            Ok(())
+        }
+        "speech" => {
+            hub.speech()?.unload(&id).await;
+            Ok(())
+        }
+        _ => Err("There is no such engine".into()),
+    }
 }
 
 #[tauri::command(async)]
@@ -1031,11 +1111,13 @@ fn save_settings(
     welcomed: Option<bool>,
     update_prices: Option<bool>,
     look_for_updates: Option<bool>,
+    make_room: Option<bool>,
 ) -> Answer<()> {
     hub.store.update(|config| {
         config.settings.welcomed = welcomed.unwrap_or(config.settings.welcomed);
         config.settings.update_prices = update_prices.unwrap_or(config.settings.update_prices);
         config.settings.look_for_updates = look_for_updates.unwrap_or(config.settings.look_for_updates);
+        config.settings.make_room = make_room.unwrap_or(config.settings.make_room);
         Ok(())
     })
 }
@@ -1288,15 +1370,19 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // A trial copy with a home of its own runs beside the user's own Hub, and must not bring its window up.
+    if !(cfg!(debug_assertions) && std::env::var_os("OMNI_HUB_HOME").is_some()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             if !has(&args, "--settings") {
                 app.state::<Hub>().stays.store(app.tray_by_id("main").is_some(), Ordering::Relaxed);
             }
             if !has(&args, "--hidden") {
                 show(app);
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
@@ -1362,7 +1448,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

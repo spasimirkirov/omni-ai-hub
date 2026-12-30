@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Check, CircleAlert, Info, X } from 'lucide-react';
 import * as api from './api.ts';
 import type { Choice } from './logic.ts';
-import { SERVICE_LABELS } from './logic.ts';
+import { SERVICE_LABELS, steady } from './logic.ts';
 import type { Service } from './types.ts';
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -135,6 +135,42 @@ export function Note({ tone = 'plain', children, side }: { tone?: keyof typeof T
   );
 }
 
+/** What happened, in the corner: it is seen wherever one has scrolled to, and pushes nothing away. */
+export const Toast = ({ tone = 'bad', children, onClose }: { tone?: keyof typeof TONES; children: ReactNode; onClose: () => void }) => (
+  <div className="fixed right-8 bottom-8 z-20 max-h-[60vh] max-w-lg overflow-auto rounded-xl shadow-2xl">
+    <Note tone={tone} side={<Button look="quiet" className="!px-1.5 !py-0" aria-label="Close this message" onClick={onClose}>✕</Button>}><span className="whitespace-pre-wrap select-text">{children}</span></Note>
+  </div>
+);
+
+type Switched = { id: string; on: boolean };
+type Which = 'on' | 'off' | 'all';
+/** A list with switches: the tabs All, On and Off choose what is shown, and nothing moves when something is switched.
+ *  One switched on the page On stays there until another tab is opened. A new `of` is another list. */
+export function useSwitched<T extends Switched>(lines: T[], of: unknown, fits: (line: T) => boolean) {
+  const [picked, setPicked] = useState<{ of: unknown; tab: Which } | null>(null);
+  const last = useRef<{ of: unknown; lines: T[]; tab: Which; shown: Set<string> }>({ of, lines: [], tab: 'all', shown: new Set() });
+  const before = last.current.of === of && last.current.lines.length ? last.current : null;
+  const all = before ? steady(lines, before.lines) : lines;
+  const tab = picked && picked.of === of ? picked.tab : 'all';
+  const here = (l: T) => tab === 'all' || l.on === (tab === 'on');
+  const kept = before?.tab === tab ? before.shown : new Set<string>();
+  const shown = new Set(all.filter((l) => here(l) || kept.has(l.id)).map((l) => l.id));
+  last.current = { of, lines: all, tab, shown };
+  const found = all.filter(fits);
+  const on = found.filter((l) => l.on).length;
+  const tabs = (
+    <div role="tablist" aria-label="Which ones" className="flex rounded-lg border border-line bg-raised p-0.5">
+      {([['all', 'All', found.length], ['on', 'On', on], ['off', 'Off', found.length - on]] as const).map(([id, name, count]) => (
+        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => { last.current.shown = new Set(); setPicked({ of, tab: id }); }}
+          className={cx('min-w-20 rounded-md px-3 py-1 text-[13px] transition', tab === id ? 'bg-accent font-semibold text-on-accent' : 'text-muted hover:text-ink')}>
+          {name} <span className="tabular-nums opacity-75">{count}</span>
+        </button>
+      ))}
+    </div>
+  );
+  return { all, tab, shown: found.filter((l) => shown.has(l.id)), tabs };
+}
+
 export const Chips = ({ services }: { services: Service[] }) => (
   <span className="inline-flex flex-wrap gap-1">
     {services.map((s) => <span key={s} className="rounded bg-raised px-1.5 py-0.5 text-[12px] text-muted">{SERVICE_LABELS[s]}</span>)}
@@ -200,13 +236,15 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 export function Confirm({ title, text, action, onClose, onConfirm }:
   { title: string; text: ReactNode; action: string; onClose: () => void; onConfirm: () => Promise<unknown> }) {
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const confirm = () => { setBusy(true); setError(''); onConfirm().then(onClose, (e) => { setError(api.errorText(e)); setBusy(false); }); };
   return (
     <Modal title={title} onClose={onClose}>
       <p className="mb-4 text-muted">{text}</p>
       {error && <Note tone="bad">{error}</Note>}
       <div className="mt-4 flex justify-end gap-2">
         <Button onClick={onClose} data-first>Cancel</Button>
-        <Button look="danger" onClick={() => onConfirm().then(onClose, (e) => setError(api.errorText(e)))}>{action}</Button>
+        <Button look="danger" busy={busy} onClick={confirm}>{action}</Button>
       </div>
     </Modal>
   );

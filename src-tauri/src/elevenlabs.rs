@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use bytes::Bytes;
+use crate::sound::Sound;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{json, Map, Value};
 
@@ -117,13 +117,19 @@ pub async fn speech(
     voice_id: &str,
     format: &str,
     speed: Option<f64>,
-) -> Result<(Bytes, &'static str), UpstreamError> {
-    let (output_format, content_type) = if format == "wav" { ("wav_24000", "audio/wav") } else { ("mp3_44100_128", "audio/mpeg") };
+) -> Result<(Sound, &'static str), UpstreamError> {
+    let (output_format, content_type) = match format {
+        "wav" => ("wav_24000", "audio/wav"),
+        "pcm" => ("pcm_24000", "audio/pcm"),
+        _ => ("mp3_44100_128", "audio/mpeg"),
+    };
     let mut body = json!({"text": text, "model_id": model});
     if let Some(speed) = speed {
         body["voice_settings"] = json!({"speed": speed});
     }
-    let url = format!("{}?output_format={output_format}", upstream_url(provider, &format!("v1/text-to-speech/{}", encode(voice_id))));
+    // A wav says its length first, so it comes whole.
+    let parts = if format == "wav" { "" } else { "/stream" };
+    let url = format!("{}?output_format={output_format}", upstream_url(provider, &format!("v1/text-to-speech/{}{parts}", encode(voice_id))));
     let response = send_retry(client.post(url).headers(headers(key)).json(&body).timeout(SPEECH_TIMEOUT))
         .await
         .map_err(|e| connection_error(provider, &e))?;
@@ -132,8 +138,8 @@ pub async fn speech(
         let raw = read_limited(response, MAX_ERROR_BODY).await.unwrap_or_default();
         return Err(map_status(provider, status, &raw, &[key.to_string()]));
     }
-    let audio = read_limited(response, MAX_AUDIO_BYTES).await.map_err(|e| connection_error(provider, &e))?;
-    Ok((audio, content_type))
+    let sound = Sound::begin(Sound::of_response(response, MAX_AUDIO_BYTES)).await;
+    Ok((sound.map_err(|_| UpstreamError::bad_answer(format!("{} did not send audio.", provider.name)))?, content_type))
 }
 
 #[cfg(test)]

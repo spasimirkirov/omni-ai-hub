@@ -48,6 +48,9 @@ Seconds for one or two sentences on one computer (RTX 5080), once started:
 | Whisper | 2 | 0.1 | 0.4 |
 
 - Sound comes as mp3, wav, opus, flac or pcm, not as aac. Speed is from 0.5 to 2.
+- For a program that talks live: ask for mp3 or pcm (24 kHz, 16 bit, one channel) and play while you read. The first sentence
+  arrives while the others are still being made. The other formats come whole. To interrupt, close the connection: the voice stops
+  after the sentence it is making and stays ready.
 - Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.
 - They stay in memory for the next question and leave it after 15 idle minutes.
 - Voices of Piper have different licences. "Not for commercial use" and "licence unclear" are written beside their names, as

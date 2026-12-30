@@ -8,7 +8,7 @@
     "id": "blender", "name": "Blender", "about": "Builds and changes scenes in Blender while you watch.",
     "by": "MCP for Blender, a community project", "link": "https://github.com/ahujasid/blender-mcp", "license": "GPL-3.0",
     "program": "uvx", "args": ["--from", "mcp-for-blender==2.7.1", "mcp-for-blender"], "settings": {"DISABLE_TELEMETRY": "true"},
-    "note": "It can run any Python code inside Blender. Save your work first.",
+    "note": "It works with the add-on “MCP for Blender”, not with the official one of Blender Lab. It can run any Python code inside Blender. Save your work first.",
     "steps": ["Install its add-on in Blender: see the page of the project.", "In Blender press N, open the MCP tab and start the server.", "Do you have the official add-on of Blender Lab? Then download their .mcpb file from blender.org and add it with “Add a file”."]
   },
   {

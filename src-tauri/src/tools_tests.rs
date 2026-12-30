@@ -203,3 +203,24 @@ async fn files_are_read_with_our_own_node() {
     assert!(look(vec![("folders", path.clone())]).await.contains("a.txt"));
     assert!(look(vec![("full", "true".into())]).await.contains("a.txt"), "full access reaches every folder");
 }
+
+#[tokio::test]
+async fn one_that_hangs_at_its_start_is_stopped_and_removed_at_once() {
+    use std::time::Duration;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let silent = || async { tokio::time::sleep(Duration::from_secs(30)).await };
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/mcp", post(silent))).await });
+    let (tools, _place) = tools();
+    let id = tools.add(from_text(&address).unwrap()).unwrap().remove(0);
+    let soon = || tokio::time::sleep(Duration::from_millis(300));
+    let both = async {
+        // The second start waits for the first: it gives up too.
+        let (first, second, ()) = tokio::join!(tools.start(&id), tools.start(&id), async { soon().await; tools.stop(&id).await });
+        assert!(first.unwrap_err().contains("stopped") && second.unwrap_err().contains("stopped"));
+        let (started, removed) = tokio::join!(tools.start(&id), async { soon().await; tools.remove(&id).await });
+        assert!(started.is_err() && removed.is_ok());
+    };
+    tokio::time::timeout(Duration::from_secs(5), both).await.expect("it waited for the start");
+    assert_eq!(serde_json::to_value(tools.view()).unwrap()["servers"], json!([]));
+}

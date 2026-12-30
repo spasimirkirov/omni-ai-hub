@@ -1,4 +1,4 @@
-import { Blocks, ChartColumn, ChevronDown, FlaskConical, House, Link2, Settings, Wrench } from 'lucide-react';
+import { Blocks, ChartColumn, ChevronDown, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Component, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -11,6 +11,7 @@ import type { Wanted } from './screens/Playground.tsx';
 import Playground from './screens/Playground.tsx';
 import Providers from './screens/Providers.tsx';
 import SettingsScreen from './screens/Settings.tsx';
+import StatusScreen from './screens/Status.tsx';
 import Tools from './screens/Tools.tsx';
 import Usage from './screens/Usage.tsx';
 import Welcome from './screens/Welcome.tsx';
@@ -18,26 +19,27 @@ import { ABILITIES, can, choices, inUse, RARE, SERVICE_LABELS } from './logic.ts
 import type { Place } from './state.tsx';
 import { HubProvider, useHub } from './state.tsx';
 import Asking from './Asking.tsx';
+import { DoingNow } from './Doings.tsx';
 import Update from './Update.tsx';
 import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks]];
-const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['usage', 'Usage', ChartColumn], ['settings', 'Settings', Settings]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {
   return (
     <button type="button" aria-current={here ? 'page' : undefined} onClick={onClick}
-      className={cx('flex items-center gap-3 rounded-lg px-3 text-left transition', about === undefined ? 'py-2' : 'py-1.5', here ? 'bg-accent-soft text-accent' : 'hover:bg-raised')}>
-      <Icon size={17} aria-hidden className={cx('shrink-0', !here && 'text-muted')} />
-      <span className="min-w-0 flex-1"><span className={cx('block', here && 'font-semibold')}>{name}</span>
-        {about !== undefined && <span className={cx('block truncate text-[12px]', about ? 'text-muted' : 'text-muted/60')} title={about}>{about || 'Nothing chosen'}</span>}</span>
+      className={cx('flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition', here ? 'bg-accent-soft text-accent' : 'hover:bg-raised')}>
+      <Icon size={15} aria-hidden className={cx('shrink-0', !here && 'text-muted')} />
+      <span className={cx('shrink-0', here && 'font-semibold')}>{name}</span>
+      {about !== undefined && <span className={cx('min-w-0 flex-1 truncate text-right text-[11px]', about ? 'text-muted' : 'text-muted/60')} title={about || 'Nothing chosen'}>{about || '–'}</span>}
     </button>
   );
 }
 
-const Title = ({ children }: { children: ReactNode }) => <p className="px-3 pt-4 pb-1 text-[11px] font-semibold tracking-wider text-muted/80 uppercase">{children}</p>;
+const Title = ({ children }: { children: ReactNode }) => <p className="px-2.5 pt-3 pb-1 text-[10px] font-semibold tracking-wider text-muted/80 uppercase">{children}</p>;
 
 /** One menu for each thing a model can do, with the model that does it now. */
 function Abilities({ place, go }: { place: Place; go: (p: Place) => void }) {
@@ -55,7 +57,7 @@ function Abilities({ place, go }: { place: Place; go: (p: Place) => void }) {
     <div className="flex flex-col gap-0.5">
       <Title>Models in use</Title>
       {ABILITIES.map(item)}
-      {rare ? RARE.map(item) : <button type="button" className="flex items-center gap-3 px-3 py-1.5 text-left text-[13px] text-muted hover:text-ink" onClick={() => setMore(true)}><ChevronDown size={17} aria-hidden />More…</button>}
+      {rare ? RARE.map(item) : <button type="button" className="flex items-center h-8 shrink-0 gap-2.5 px-2.5 text-left text-[13px] text-muted hover:text-ink" onClick={() => setMore(true)}><ChevronDown size={15} aria-hidden />More…</button>}
     </div>
   );
 }
@@ -81,12 +83,13 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
   return (
     <div className="grid h-full grid-cols-[232px_minmax(0,1fr)]">
       <nav aria-label="Main" className="flex min-h-0 flex-col gap-0.5 overflow-auto border-r border-line bg-panel p-3">
-        <div className="flex items-center gap-2 px-2 pt-1 pb-4 text-[16px] font-bold"><img src={logo} alt="" className="size-7" />Omni AI Hub</div>
+        <div className="flex items-center gap-2 px-2 pt-0.5 pb-3 text-[15px] font-bold"><img src={logo} alt="" className="size-6" />Omni AI Hub</div>
         {FIRST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         <Title>Manage</Title>
         {LAST.map(([id, name, icon]) => <Item key={id} icon={icon} here={id === place} onClick={() => go(id)} name={name} />)}
         <div className="mt-auto pt-3"><Update /></div>
+        <DoingNow />
         <div className="px-2 text-[12px] text-muted">
           <span className={all.running ? 'text-good' : 'text-bad'} aria-hidden>● </span>
           {all.running ? `Running on port ${all.port}` : 'Not running'}
@@ -104,6 +107,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
           {place === 'connections' && <Connections />}
           {place === 'tools' && <Tools />}
           {place === 'usage' && <Usage />}
+          {place === 'status' && <StatusScreen />}
           {place === 'settings' && <SettingsScreen />}
         </Safe>
         {/* Stays alive: an answer that is being written goes on while you look elsewhere. */}

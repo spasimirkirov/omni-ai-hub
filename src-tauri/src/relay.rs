@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::calls::Call;
 use crate::config::Provider;
+use crate::room::Busy;
 use crate::routing::{find, try_targets, Need, Target};
 use crate::server::{error_answer, parse_object, purpose_for, AppState, Caller, Shared, PASS_HEADERS, PURPOSE_HEADER};
 use crate::upstream::{
@@ -66,7 +67,7 @@ impl Format {
                 provider,
                 match provider.preset.as_str() {
                     "openrouter" => "decisions",
-                    "typesafe" => "systemone",
+                    "typesafe" | "ollama-local" | "ollama-network" | "lmstudio-local" | "lmstudio-network" => "systemone",
                     _ => asked,
                 },
             ),
@@ -170,7 +171,7 @@ impl Tap {
 
 enum Answer {
     Whole(HeaderMap, Bytes),
-    Stream(HeaderMap, reqwest::Response, bool),
+    Stream(HeaderMap, reqwest::Response, bool, Option<Busy>),
 }
 
 /// Asks one target. A stream comes back once the provider agreed to answer.
@@ -195,6 +196,7 @@ async fn ask(
             options.insert("include_usage".into(), json!(true));
         }
     }
+    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service()).await };
     let mut request = state
         .client
         .post(format.url(provider))
@@ -222,7 +224,7 @@ async fn ask(
     }
     if stream {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-        return Ok(Answer::Stream(headers, upstream, hide));
+        return Ok(Answer::Stream(headers, upstream, hide, busy));
     }
     let raw = read_limited(upstream, MAX_ANSWER).await.map_err(|e| connection_error(provider, &e))?;
     if raw.len() >= MAX_ANSWER {
@@ -236,13 +238,15 @@ struct Streaming {
     tap: Tap,
     call: Call,
     over: bool,
+    /// Until the last word its model is not unloaded.
+    _busy: Option<Busy>,
 }
 
 /// Chunk by chunk, as they arrive. Once it has begun it is never moved to another provider.
-fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call) -> Body {
+fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Option<Busy>) -> Body {
     // Until the end is seen, a program that hangs up is what ended it.
     call.row.error = "stopped".into();
-    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false };
+    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false, _busy: busy };
     Body::from_stream(futures_util::stream::unfold(start, |mut s| async move {
         if s.over {
             return None;
@@ -315,11 +319,11 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
             }
             (headers, Err(raw))
         }
-        Ok(Answer::Stream(headers, upstream, hide)) => (headers, Ok((upstream, hide))),
+        Ok(Answer::Stream(headers, upstream, hide, busy)) => (headers, Ok((upstream, hide, busy))),
     };
     mark(&mut headers, &call);
     let body = match body {
-        Ok((upstream, hide)) => stream_body(upstream, hide, call),
+        Ok((upstream, hide, busy)) => stream_body(upstream, hide, call, busy),
         Err(raw) => Body::from(raw),
     };
     (headers, body).into_response()
