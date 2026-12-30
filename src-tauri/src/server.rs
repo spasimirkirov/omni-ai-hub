@@ -206,6 +206,31 @@ impl Caller {
         saved.map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
         Ok(self.now(&state.store.config()))
     }
+    /// Keeps settings of its own for an ability; None forgets them all.
+    pub fn set(&self, state: &AppState, ability: &str, new: Option<&crate::remembered::Settings>) -> Result<Caller, UpstreamError> {
+        // The same doors as for a model.
+        if !self.app.as_ref().is_some_and(|a| a.program.is_some()) {
+            return Err(UpstreamError::new(403, "Only a program that connected by itself can choose here. Choose in Omni AI Hub, Connections.", "not_a_program", "permission_error"));
+        }
+        if !self.allows_service(ability) {
+            return Err(UpstreamError::new(403, format!("{} may not use this. Change it in Omni AI Hub, Connections.", self.name), "not_allowed", "permission_error"));
+        }
+        let config = state.store.config();
+        let provider = self.chosen(&config, ability).first().and_then(|m| m.split_once('/')).map_or("", |(p, _)| p);
+        let old = self.app().and_then(|a| a.settings.get(ability));
+        let kept = new.map(|new| crate::remembered::change(ability, old, new, provider)).transpose().map_err(|why| bad_request(why, "invalid_setting"))?.unwrap_or_default();
+        let saved = state.store.update(|config| {
+            let app = config.apps.iter_mut().find(|a| a.id == self.id).ok_or("This program was disconnected")?;
+            if kept.is_empty() {
+                app.settings.remove(ability);
+            } else {
+                app.settings.insert(ability.into(), kept);
+            }
+            Ok(())
+        });
+        saved.map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
+        Ok(self.now(&state.store.config()))
+    }
     /// The models that answer this program for an ability: its own choice, or everybody's.
     pub fn chosen<'a>(&'a self, config: &'a Config, ability: &str) -> &'a [String] {
         let own = |ability: &str| self.app.as_ref().and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();

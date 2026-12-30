@@ -3,10 +3,12 @@ import { KeyRound, Link2 } from 'lucide-react';
 import * as api from '../api.ts';
 import { Sections } from '../Sections.tsx';
 import Connect from '../Connect.tsx';
-import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS } from '../logic.ts';
+import { ABILITIES, can, choices, dollarsToMicro, RARE, SERVICE_LABELS, settingsText } from '../logic.ts';
 import { useHub } from '../state.tsx';
 import type { AppEntry, Program, Service } from '../types.ts';
 import { Button, Card, Confirm, Copy, cx, Field, Input, Link, Mark, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
+
+const ABOUT_SET = [...ABILITIES, ...RARE];
 
 function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
   const { all, reload, go } = useHub();
@@ -86,6 +88,13 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
           })}
         </div>
       </Card>
+      {ABOUT_SET.some((a) => app.settings?.[a]) && <Card title={`What ${app.name} has set`}>
+        <p className="mb-2 text-muted">The program remembers this here. It is used when a request of {app.name} says nothing else.</p>
+        <ul className="divide-y divide-line">{ABOUT_SET.filter((a) => app.settings?.[a]).map((a) => (
+          <li key={a} className="flex items-center gap-3 py-2"><b className="w-40">{SERVICE_LABELS[a]}</b><span className="min-w-0 flex-1 break-words">{settingsText(app.settings![a]!)}</span>
+            <Button onClick={() => void api.forgetSettings(app.id, a).then(reload, (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Forget</Button></li>
+        ))}</ul>
+      </Card>}
       <Card>
         <details open={Object.keys(uses).length > 0}>
           <summary className="cursor-pointer font-semibold">More: other models only for {app.name}</summary>

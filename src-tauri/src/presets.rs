@@ -347,6 +347,18 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
+        id: "supertonic",
+        name: "Supertonic",
+        base_url: "http://127.0.0.1/supertonic",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Ten natural voices on this computer, and each speaks 31 languages, Bulgarian too: the same voice in all of them. Free, quick without a graphics card, works without internet. About 0.4 GB. Its licence (OpenRAIL-M) forbids harmful uses, such as posing as a real person without their consent.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
         id: "parakeet",
         name: "Parakeet",
         base_url: "http://127.0.0.1/parakeet",

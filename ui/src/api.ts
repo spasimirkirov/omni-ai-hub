@@ -5,12 +5,15 @@ import type { BasaltHere,
   Alias, AppEntry, Doing, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
+import type { Speaking } from './voices.ts';
 
 export const catalog = () => invoke<{ presets: Preset[]; default_port: number }>('catalog');
 export const load = () => invoke<Everything>('load');
 export const saveProvider = (draft: ProviderDraft, key: KeyChange) => invoke<Provider>('save_provider', { draft, key });
 export const deleteProvider = (id: string) => invoke<void>('delete_provider', { id });
 export const fetchModels = (draft: ProviderDraft, key: KeyChange) => invoke<OfferedModel[]>('fetch_models', { draft, key });
+/** Basalt with the key its own app keeps on this computer. */
+export const basaltAdd = () => invoke<Provider>('basalt_add');
 export const quickAdd = (preset: string, key: string) => invoke<Provider>('quick_add', { preset, key });
 /** Ends when the browser came back, after `cancelSignIn`, or when nobody did anything for long. */
 export const openrouterSignIn = () => invoke<Provider>('openrouter_sign_in');
@@ -51,6 +54,15 @@ export const speechView = (engine: string) => invoke<SpeechView>('speech_view', 
 /** Ends when it was tried there. */
 export const speechRunOn = (engine: string, device: string) => invoke<void>('speech_run_on', { engine, device });
 /** '' = found out from the recording. */
+/** `auto`: without a voice in the request the Hub finds one for the language. */
+export const voices = async (model: string): Promise<{ data: Speaking[]; auto: boolean }> => {
+  const answer = await ask({ path: `/audio/voices?model=${encodeURIComponent(model)}` });
+  const said = JSON.parse(answer.text) as { data?: Speaking[]; auto?: boolean };
+  if (!said.data) throw new Error(problemIn(answer.text) || 'The voices could not be read.');
+  return { data: said.data, auto: !!said.auto };
+};
+/** For everybody, in one language. '' = the Hub chooses. */
+export const setVoice = (provider: string, language: string, voice: string) => invoke<void>('set_voice', { provider, language, voice });
 export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
 export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */
@@ -87,6 +99,8 @@ export const deleteChat = (id: string) => invoke<void>('delete_chat', { id });
 export const openMade = (kind: 'images' | 'videos', session: string | null) => invoke<void>('open_made', { kind, session });
 export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
 export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });
+/** What the program has set for itself, for one ability. */
+export const forgetSettings = (id: string, ability: Service) => invoke<void>('forget_settings', { id, ability });
 export const deleteApp = (id: string) => invoke<void>('delete_app', { id });
 export const appKey = (id: string) => invoke<string>('app_key', { id });
 export const newKey = (id: string) => invoke<string>('new_key', { id });

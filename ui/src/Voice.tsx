@@ -53,21 +53,22 @@ export function Microphone({ label = 'Record', small, disabled, onDone, onError 
 /** `inline`: without a label above it, for a row of buttons. */
 export function VoiceSelect({ model, value, onChange, inline }: { inline?: boolean; model: string; value: string; onChange: (v: string) => void }) {
   const [voices, setVoices] = useState<Speaking[]>([]);
+  const [auto, setAuto] = useState(false);
   const now = useRef(value);
   now.current = value;
   useEffect(() => {
     let current = true;
     setVoices([]);
-    if (model) api.ask({ path: `/audio/voices?model=${encodeURIComponent(model)}` }).then((a) => {
-      const list = (JSON.parse(a.text) as { data: Speaking[] }).data;
+    if (model) api.voices(model).then(({ data: list, auto }) => {
       if (!current) return;
       setVoices(list);
-      if (!list.some((v) => v.id === now.current)) onChange(firstVoice(list, navigator.language));
+      setAuto(auto);
+      if (!list.some((v) => v.id === now.current)) onChange(auto ? '' : firstVoice(list, navigator.language));
     }, () => {});
     return () => { current = false; };
   }, [model, onChange]);
   const control = (id?: string) => (voices.length
-    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{byLanguage(voices, navigator.language).map(([language, some]) => {
+    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{auto && <option value="">By the language of the text</option>}{byLanguage(voices, navigator.language).map(([language, some]) => {
         const list = some.map((v) => <option key={v.id} value={v.id}>{v.name}{language && v.gender && `, ${v.gender}`}</option>);
         return language ? <optgroup key={language} label={language}>{list}</optgroup> : list;
       })}</Select>

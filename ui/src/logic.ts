@@ -55,6 +55,10 @@ export const ABILITIES: Service[] = ['chat', 'vision', 'images', 'tts', 'stt', '
 export const RARE: Service[] = ['embeddings', 'rerank', 'video'];
 
 /** The models that answer for an ability. Seeing and deciding are left to the chat model when nothing else was chosen. */
+/** What a program has set for itself, in words. */
+export const settingsText = (settings: Record<string, unknown>): string => Object.entries(settings).filter(([name]) => name !== 'voice_of')
+  .map(([name, value]) => `${name.replaceAll('_', ' ')}: ${value && typeof value === 'object' ? Object.entries(value).map(([k, v]) => `${k} ${v}`).join(', ') : value}`).join(' · ');
+
 export function inUse(uses: Uses, ability: Service): string[] {
   const own = uses[ability] ?? [];
   return own.length || (ability !== 'vision' && ability !== 'decision') ? own : uses.chat ?? [];

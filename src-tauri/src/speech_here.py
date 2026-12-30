@@ -1,5 +1,5 @@
 # Started by Omni AI Hub (speech.rs) as a program of its own: python speech_here.py ENGINE DEVICE FOLDER.
-# One JSON object a line, in and out: {"check": true}, {"text", "voice", "speed", "format"} or {"recording", "language"};
+# One JSON object a line, in and out: {"check": true}, {"text", "voice", "speed", "format", "language"} or {"recording", "language"};
 # the answer has "text" or "error". Sound comes as {"part": base64} after {"part"}, each followed by {"go": bool} from
 # the Hub, and {"done": true} at the end.
 import base64
@@ -100,7 +100,7 @@ if engine == "kokoro":
                 found.append(part)
         return found
 
-    def speak(text, voice, speed):
+    def speak(text, voice, speed, _):
         for n, part in enumerate(sentences(text)):
             audio, rate = kokoro.create(part, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
             yield (np.concatenate([np.zeros(int(rate * 0.25 / speed), np.float32), audio]) if n else audio), rate
@@ -110,7 +110,7 @@ elif engine == "piper":
 
     loaded = {}
 
-    def speak(text, voice, speed):
+    def speak(text, voice, speed, _):
         if voice not in loaded:
             while len(loaded) > 2:
                 loaded.pop(next(iter(loaded)))
@@ -121,6 +121,29 @@ elif engine == "piper":
         voice = loaded[voice]
         for part in voice.synthesize(text, SynthesisConfig(length_scale=(voice.config.length_scale or 1.0) / speed)):
             yield part.audio_float_array, part.sample_rate
+
+elif engine == "supertonic":
+    from supertonic.core import Supertonic
+    from supertonic.loader import load_configs, load_text_processor, load_voice_style_from_name
+    from supertonic.utils import chunk_text
+
+    letters = load_text_processor(folder)
+    parts = ("duration_predictor", "text_encoder", "vector_estimator", "vocoder")
+    tonic = Supertonic(load_configs(folder), letters, *(session(f"{folder}/onnx/{name}.onnx") for name in parts))
+
+    def speak(text, voice, speed, language):
+        style = load_voice_style_from_name(folder, voice)
+        # A letter it does not know would stop the whole text.
+        for letter in letters.validate_text(text)[1]:
+            text = text.replace(letter, " ")
+        # The first sentences alone, so that they are heard soon. Korean and Japanese need shorter parts.
+        size = 120 if language in ("ko", "ja") else 300
+        first, *rest = chunk_text("".join(c if ord(c) < 0x10000 else " " for c in text), 100) or [""]
+        said = [part for part in (first, *(chunk_text(" ".join(rest), size) if rest else [])) if any(c.isalnum() for c in part)]
+        for n, part in enumerate(said):
+            audio, length = tonic([part], style, 8, min(2.0, max(0.7, 1.05 * speed)), language or "na")
+            audio = audio[0][: int(length[0] * tonic.sample_rate)]
+            yield (np.concatenate([np.zeros(int(tonic.sample_rate * 0.3), np.float32), audio]) if n else audio), tonic.sample_rate
 
 else:
     import onnx_asr
@@ -168,7 +191,7 @@ def answer(ask):
             raise ValueError("this recording could not be read") from None
         return {"text": hear(recording, ask["language"])}
     made = False
-    for part in files(speak(ask["text"], ask["voice"], ask["speed"]), ask["format"]):
+    for part in files(speak(ask["text"], ask["voice"], ask["speed"], ask.get("language", "")), ask["format"]):
         if part:
             made = True
             say({"part": base64.b64encode(part).decode()})

@@ -101,6 +101,8 @@ pub enum KeyChange {
     Keep,
     Replace { key: String },
     Remove,
+    /// The one Basalt Desktop keeps on this computer: the user pressed "Use its key".
+    Basalt,
 }
 
 #[derive(Serialize)]
@@ -111,6 +113,7 @@ struct Everything {
     aliases: Vec<Alias>,
     /// For each ability the model in use, then its backups.
     uses: std::collections::BTreeMap<String, Vec<String>>,
+    voices: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     apps: Vec<AppEntry>,
     port: u16,
     welcomed: bool,
@@ -196,6 +199,14 @@ impl Hub {
             KeyChange::Replace { key } => clean_key(key)?,
             KeyChange::Keep => self.store.key(&provider.id),
             KeyChange::Remove => String::new(),
+            KeyChange::Basalt => {
+                // It is for the engine here and must not go anywhere else.
+                let here = url::Url::parse(&provider.base_url).is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost")));
+                if provider.preset != crate::basalt::PRESET || !here {
+                    return Err("This key is only for Basalt on this computer.".into());
+                }
+                clean_key(&crate::basalt::own_key().ok_or("Basalt Desktop has no key on this computer. Copy it from there.")?)?
+            }
         };
         if !key.is_empty() && provider.is_http_remote() && !provider.allow_key_over_http {
             return Err("This address uses plain http to another computer. Tick \"Send the key over my home network\", use https, or remove the key.".into());
@@ -210,7 +221,7 @@ impl Hub {
         // The key first: saving reads the keys again. When the setup is not saved, the old key comes back.
         let before = self.store.vault().get(&provider.id);
         match key {
-            KeyChange::Replace { .. } => self.store.vault().set(&provider.id, new_key)?,
+            KeyChange::Replace { .. } | KeyChange::Basalt => self.store.vault().set(&provider.id, new_key)?,
             KeyChange::Remove => self.store.vault().delete(&provider.id),
             KeyChange::Keep => {}
         }
@@ -377,6 +388,7 @@ fn load(app: AppHandle, hub: State<'_, Hub>) -> Everything {
         providers: config.providers.iter().map(|p| hub.view(p, &config.pending_keys)).collect(),
         aliases: config.aliases.clone(),
         uses: config.uses.clone(),
+        voices: config.voices.clone(),
         apps: config.apps.clone(),
         port: if gateway.stop.is_some() { gateway.port } else { config.settings.port },
         welcomed: config.settings.welcomed,
@@ -413,6 +425,7 @@ fn save_provider(hub: State<'_, Hub>, draft: ProviderDraft, key: KeyChange) -> A
 fn delete_provider(hub: State<'_, Hub>, id: String) -> Answer<()> {
     hub.store.update(|config| {
         config.providers.retain(|p| p.id != id);
+        config.voices.remove(&id);
         config.pending_keys.retain(|p| p != &id);
         config.prune_uses();
         Ok(())
@@ -435,7 +448,42 @@ async fn quick_add(hub: State<'_, Hub>, preset: String, key: String) -> Answer<P
     add_known(&hub, &preset, key).await
 }
 
+/// Basalt with the key of Basalt Desktop, which the user allowed by pressing the button.
+#[tauri::command]
+async fn basalt_add(hub: State<'_, Hub>) -> Answer<ProviderView> {
+    add_with(&hub, crate::basalt::PRESET, KeyChange::Basalt).await
+}
+
+/// Everybody's voice for a language; "" lets the Hub choose.
+#[tauri::command(async)]
+fn set_voice(hub: State<'_, Hub>, provider: String, language: String, voice: String) -> Answer<()> {
+    if !crate::language::is_code(&language) || voice.len() > 120 {
+        return Err("This is not the code of a language".into());
+    }
+    hub.store.update(|config| {
+        if config.provider(&provider).is_none() {
+            return Err("This provider was deleted".into());
+        }
+        let voices = config.voices.entry(provider.clone()).or_default();
+        if voice.is_empty() { voices.remove(&language) } else { voices.insert(language.clone(), voice.clone()) };
+        config.voices.retain(|_, v| !v.is_empty());
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn forget_settings(hub: State<'_, Hub>, id: String, ability: String) -> Answer<()> {
+    hub.store.update(|config| {
+        config.apps.iter_mut().find(|a| a.id == id).ok_or("This app was deleted")?.settings.remove(&ability);
+        Ok(())
+    })
+}
+
 async fn add_known(hub: &Hub, preset: &str, key: String) -> Answer<ProviderView> {
+    add_with(hub, preset, if key.trim().is_empty() { KeyChange::Keep } else { KeyChange::Replace { key } }).await
+}
+
+async fn add_with(hub: &Hub, preset: &str, change: KeyChange) -> Answer<ProviderView> {
     let preset = preset_for(preset).filter(|p| !p.base_url.is_empty()).ok_or("Unknown provider")?;
     let mut draft = ProviderDraft {
         id: None,
@@ -452,7 +500,6 @@ async fn add_known(hub: &Hub, preset: &str, key: String) -> Answer<ProviderView>
         }
         draft.base_url = here.base_url;
     }
-    let change = if key.trim().is_empty() { KeyChange::Keep } else { KeyChange::Replace { key } };
     let provider = hub.provider_from(&draft)?;
     let key = hub.draft_key(&provider, &change)?;
     let offered = hub.offered(&provider, &key).await?;
@@ -1052,7 +1099,7 @@ fn save_app(hub: State<'_, Hub>, app: AppEntry) -> Answer<AppEntry> {
     }
     hub.store.update(|config| {
         let slot = config.apps.iter_mut().find(|a| a.id == app.id).ok_or("This app was deleted")?;
-        *slot = AppEntry { key_sha256: slot.key_sha256.clone(), program: slot.program.clone(), ..app };
+        *slot = AppEntry { key_sha256: slot.key_sha256.clone(), program: slot.program.clone(), settings: slot.settings.clone(), ..app };
         Ok(slot.clone())
     })
 }
@@ -1558,7 +1605,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             }
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
+            catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
             speech_view, speech_run_on, speech_language, load_model, doings, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,

@@ -10,7 +10,7 @@ const same = (a: string, b: string) => a.replace('//localhost', '//127.0.0.1').r
 const onThisComputer = (url: string) => /^https?:\/\/(localhost|127\.)/.test(url);
 
 /** A new connection gets the right address by itself. One that was added is only told. */
-export function BasaltHere({ address, added, onAddress }: { address: string; added: boolean; onAddress: (url: string) => void }) {
+export function BasaltHere({ address, added, hasKey, ownKey, onOwnKey, onAddress }: { address: string; added: boolean; hasKey: boolean; ownKey: boolean; onOwnKey: () => void; onAddress: (url: string) => void }) {
   const [here, setHere] = useState<Here | null>(null);
   const now = useRef({ address, onAddress, given: address });
   now.current = { ...now.current, address, onAddress };
@@ -31,7 +31,8 @@ export function BasaltHere({ address, added, onAddress }: { address: string; add
   return (
     <div className="mb-4 min-h-[46px]">
       {here && (moved ? <Note tone="warn" side={<Button onClick={() => onAddress(here.base_url)}>Use this address</Button>}>Basalt answers at {here.base_url} now. Press Save after that.</Note>
-        : here.running ? <Note tone="good">Basalt is running on this computer.</Note>
+        : here.running ? <Note tone="good" side={here.needs_key && here.has_key && !hasKey && !ownKey && <Button onClick={onOwnKey}>Use its key</Button>}>
+          Basalt is running on this computer.{ownKey ? ' Its key is taken from Basalt Desktop.' : here.needs_key && !hasKey && ' It wants its key.'}</Note>
           : here.desktop ? <Note tone="warn">Basalt Desktop is installed, but its engine is not running. Download a model in it and press Start.</Note>
             : <Note side={<Link url="https://github.com/jesdga95/basalt-desktop/releases">Get Basalt Desktop</Link>}>Basalt was not found on this computer.</Note>)}
     </div>

@@ -372,6 +372,9 @@ pub struct AppEntry {
     /// Other models in use than everybody's, for each ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses: Option<BTreeMap<String, Vec<String>>>,
+    /// What it has set for itself, for each ability (remembered.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, crate::remembered::Settings>,
     /// The program that connected by itself (connect.rs), such as "pal-engine".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -482,6 +485,8 @@ pub struct Config {
     pub runs_on: crate::speech::RunsOn,
     /// What people speak to Whisper: "bg"; empty = found out from the recording.
     pub hearing_language: String,
+    /// For each provider the voice of a language: {"kokoro": {"en": "af_heart"}}.
+    pub voices: BTreeMap<String, BTreeMap<String, String>>,
     /// Models ComfyUI had when it was looked at; a new one is turned on by itself, one turned off stays off.
     pub comfy_seen: Vec<String>,
     /// Providers whose key could not be copied from the old place yet.
@@ -490,7 +495,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 14] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "comfy_seen", "pending_keys"];
+const KNOWN_FIELDS: [&str; 15] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -516,6 +521,7 @@ impl Config {
             comfy_places: list(data, "comfy_places"),
             runs_on: data.get("runs_on").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default(),
             hearing_language: data.get("hearing_language").and_then(Value::as_str).unwrap_or_default().into(),
+            voices: data.get("voices").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
             comfy_seen: list(data, "comfy_seen"),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
@@ -550,6 +556,9 @@ impl Config {
         }
         if !self.hearing_language.is_empty() {
             map.insert("hearing_language".into(), self.hearing_language.clone().into());
+        }
+        if !self.voices.is_empty() {
+            map.insert("voices".into(), serde_json::to_value(&self.voices).unwrap_or_default());
         }
         if !self.comfy_seen.is_empty() {
             map.insert("comfy_seen".into(), serde_json::to_value(&self.comfy_seen).unwrap_or_default());

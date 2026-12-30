@@ -4,6 +4,7 @@ import * as api from '../api.ts';
 import type { AbilityLine } from '../logic.ts';
 import { abilityLines, can, choices, inUse, SERVICE_LABELS, troublesHere } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
+import { LanguageVoices } from '../LanguageVoices.tsx';
 import { useLooking } from '../looking.ts';
 import { useHub } from '../state.tsx';
 import type { Offers, Service } from '../types.ts';
@@ -124,6 +125,7 @@ export default function Ability({ ability }: { ability: Service }) {
           <Button look="main" disabled={!lines.some((l) => l.on)} onClick={() => go('play', ability)}><Play size={15} aria-hidden />Try it</Button>
         </div>
       </Card>}
+      {ability === 'tts' && first && <LanguageVoices model={first.id} />}
       {!lines.length && !busy && (
         <section>
           <div className="mb-5 flex items-center gap-4">

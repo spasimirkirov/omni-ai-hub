@@ -16,7 +16,7 @@ export interface Provider {
 export interface ProviderDraft {
   id: string | null; name: string; preset: string; base_url: string; models: ModelEntry[]; allow_key_over_http: boolean;
 }
-export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } | { action: 'remove' };
+export type KeyChange = { action: 'keep' } | { action: 'replace'; key: string } | { action: 'remove' } | /** Its own app has it on this computer. */ { action: 'basalt' };
 export interface Preset {
   id: string; name: string; base_url: string; category: 'local' | 'cloud' | 'custom' | 'unofficial' | 'own' | 'legacy'; services: Service[];
   agents: string[]; key_prefix: string; key_optional: boolean; address_hint: string; description: string; key_url: string;
@@ -30,6 +30,8 @@ export interface AppEntry {
   id: string; name: string; enabled: boolean; key_sha256?: string; services?: Service[]; models?: string[]; monthly_limit?: number;
   /** Other models in use than everybody's. */
   uses?: Uses;
+  /** What it has set for itself, for each ability. */
+  settings?: Partial<Record<Service, Record<string, unknown>>>;
   /** Set when the program connected by itself. */
   program?: string;
   /** The shared tools it may use: by server, those that need no question. */
@@ -43,6 +45,8 @@ export interface Want {
 }
 export interface Everything {
   version: string; services: Service[]; providers: Provider[]; aliases: Alias[]; uses: Uses; apps: AppEntry[]; port: number;
+  /** By provider and language. */
+  voices: Record<string, Record<string, string>>;
   welcomed: boolean; running: boolean; gateway_problem: string | null; problems: string[];
   config_path: string; unknown: { model: string; app: string }[]; asking: { id: number; program: string; name: string }[];
   wishes: { id: number; app: string; server: string; tool: string; input: string; changed: boolean }[];
@@ -88,7 +92,7 @@ export interface ComfyView {
   jobs: Job[];
 }
 export interface Found { preset: string; name: string; /** null: it wants its key first. */ models: number | null }
-export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; base_url: string }
+export interface BasaltHere { desktop: boolean; running: boolean; needs_key: boolean; has_key: boolean; base_url: string }
 export interface Row {
   at: number; app: string; provider: string; model: string; alias: string | null; kind: Service; status: number; error: string;
   attempts: number; first_ms: number | null; total_ms: number; input: number | null; output: number | null; cached: number | null;

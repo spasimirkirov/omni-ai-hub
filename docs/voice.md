@@ -25,6 +25,7 @@ nothing you say or hear leaves the computer.
 |---|---|---|---|
 | **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi | 0.35 GB |
 | **Piper** | light, very quick voices | many, Bulgarian too | about 60 MB a voice, when it is first used |
+| **Supertonic** | ten natural voices, each the same person in every language; quick without a graphics card | 31, Bulgarian too, not Chinese | 0.4 GB |
 | **Parakeet** | understands speech, very quick | 25 European, Bulgarian too; it finds out which | 0.66 GB, for a graphics card 1.5 GB |
 | **Whisper** | understands speech, slower and more exact | nearly 100; say which one on its page | 1.1 GB, for a graphics card 1.6 GB |
 
@@ -44,9 +45,14 @@ Seconds for one or two sentences on one computer (RTX 5080), once started:
 |---|---|---|---|
 | Kokoro | 0.7 | 0.35 | 0.8 |
 | Piper | 0.1 | 0.1 | 0.05 |
+| Supertonic | 0.4 | not tried yet | not tried yet |
 | Parakeet | 0.1 | 0.05 | 0.15 |
 | Whisper | 2 | 0.1 | 0.4 |
 
+- The Hub sees in which language a text is and takes a voice that speaks it. Under **Voice** you can say whose voice each language
+  gets. When the model in use does not speak a language (Kokoro and Bulgarian), the one under "If it fails" speaks, if it can.
+- Supertonic reads long dates and numbers in Bulgarian badly (30.12.2026): write them in words. Its licence (OpenRAIL-M)
+  forbids harmful uses, such as posing as a real person without their consent.
 - Sound comes as mp3, wav, opus, flac or pcm, not as aac. Speed is from 0.5 to 2.
 - For a program that talks live: ask for mp3 or pcm (24 kHz, 16 bit, one channel) and play while you read. The first sentence
   arrives while the others are still being made. The other formats come whole. To interrupt, close the connection: the voice stops

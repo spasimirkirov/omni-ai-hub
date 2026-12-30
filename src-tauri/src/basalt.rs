@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::graphics::Loaded;
 
 pub const PRESET: &str = "basalt";
+const KEY_FILE: &str = "engine.key";
 const BY_HAND: u16 = 8080;
 const DESKTOP: u16 = 18080;
 const SOON: Duration = Duration::from_secs(2);
@@ -25,6 +26,8 @@ pub struct Here {
     /// Its engine answers.
     pub running: bool,
     pub needs_key: bool,
+    /// Basalt Desktop keeps it on this computer. It is read only when the user says so.
+    pub has_key: bool,
     /// With "/v1": where it answers, or will when it is started.
     pub base_url: String,
 }
@@ -56,7 +59,19 @@ pub async fn health(client: &reqwest::Client, root: &str) -> Option<Value> {
 }
 
 pub async fn here(client: &reqwest::Client) -> Here {
-    look(client, folder().as_deref().and_then(desktop_port), BY_HAND).await
+    let folder = folder();
+    let found = look(client, folder.as_deref().and_then(desktop_port), BY_HAND).await;
+    Here { has_key: folder.is_some_and(|f| f.join(KEY_FILE).is_file()), ..found }
+}
+
+/// The key Basalt Desktop made for its engine. For the user's press of a button only.
+pub fn own_key() -> Option<String> {
+    key_in(&folder()?)
+}
+
+fn key_in(folder: &Path) -> Option<String> {
+    let key = std::fs::read_to_string(folder.join(KEY_FILE)).ok()?;
+    Some(key.trim().to_string()).filter(|k| !k.is_empty())
 }
 
 async fn look(client: &reqwest::Client, desktop: Option<u16>, by_hand: u16) -> Here {
@@ -70,7 +85,7 @@ async fn look(client: &reqwest::Client, desktop: Option<u16>, by_hand: u16) -> H
         (None, Some(said)) => (by_hand, Some(said)),
         (said, _) => (first, said),
     };
-    Here { desktop: desktop.is_some(), running: said.is_some(), needs_key: said.is_some_and(|h| h["api_key"] == true), base_url: format!("{}/v1", root(port)) }
+    Here { desktop: desktop.is_some(), running: said.is_some(), needs_key: said.is_some_and(|h| h["api_key"] == true), has_key: false, base_url: format!("{}/v1", root(port)) }
 }
 
 fn with_key(request: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
@@ -178,16 +193,26 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    #[test]
+    fn its_key_is_one_line_of_a_file() {
+        let folder = std::env::temp_dir().join(format!("omni-basalt-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(key_in(&folder), None);
+        std::fs::write(folder.join(KEY_FILE), " abc\r\n").unwrap();
+        assert_eq!(key_in(&folder).as_deref(), Some("abc"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[tokio::test]
     async fn it_is_found_in_its_own_app_or_started_by_hand() {
         let client = reqwest::Client::new();
         let port = engine(Asked::default()).await;
         let other = serve(Router::new().route("/health", get(|| async { Json(json!({"status": "ok"})) }))).await;
         let at = |port: u16| format!("http://127.0.0.1:{port}/v1");
-        assert_eq!(look(&client, Some(port), other).await, Here { desktop: true, running: true, needs_key: true, base_url: at(port) });
-        assert_eq!(look(&client, None, port).await, Here { desktop: false, running: true, needs_key: true, base_url: at(port) });
+        assert_eq!(look(&client, Some(port), other).await, Here { desktop: true, running: true, needs_key: true, has_key: false, base_url: at(port) });
+        assert_eq!(look(&client, None, port).await, Here { desktop: false, running: true, needs_key: true, has_key: false, base_url: at(port) });
         assert_eq!(look(&client, Some(1), port).await.base_url, at(port));
-        assert_eq!(look(&client, Some(1), other).await, Here { desktop: true, running: false, needs_key: false, base_url: at(1) });
+        assert_eq!(look(&client, Some(1), other).await, Here { desktop: true, running: false, needs_key: false, has_key: false, base_url: at(1) });
         assert!(!look(&client, None, other).await.running);
     }
 

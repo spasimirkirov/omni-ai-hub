@@ -6,6 +6,10 @@ program, Omni AI Hub asks "Connect Your Program?", and after **Allow** your prog
 
 Everything happens on the user's computer, over `127.0.0.1`.
 
+**No program needs the Hub.** It is one provider your program can offer beside its own. Keep what your program has, let the user
+choose "Omni AI Hub" for each thing by itself (the chat, the voice, the hearing), and work on without it when it is not there.
+[Part 8](#8-voices-and-hearing-from-the-hub) shows this for voices.
+
 ## 1. Find Omni AI Hub
 
 It writes `hub.json` every time its gateway starts, and leaves it there when it closes:
@@ -92,7 +96,8 @@ your program may use:
 ```json
 {
   "object": "hub", "version": "0.9.2",
-  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null }],
+  "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null,
+    "settings": { "voice": "af_heart" }, "can_set": ["voice", "voices", "language", "speed", "response_format", "instructions"], "languages": ["en", "es"] }],
   "tools": [
     { "id": "web-search", "name": "Web search", "installed": true, "given": true, "status": "ready", "usable": true, "problem": "",
       "tools": [{ "name": "web-search__web_search_exa", "title": "", "about": "…", "input": {}, "asks_user": true }] },
@@ -109,6 +114,8 @@ your program may use:
   would answer: `usable` is false then. In 0.9.0 the field was missing and `usable` was true.
 - `own` is the model your program has for itself; null when everybody's choice answers. No such field: an older Hub, without the
   calls of the next part.
+- `settings` is what your program has set for itself, `can_set` what it may set (see the next part). `languages` are the short codes
+  a voice or a hearing model of this computer knows; null when the Hub does not know. No such fields: an older Hub.
 - `tools`: `status` is `ready`, `not_started` (it starts by itself with the first use), `starting`, `downloading`, `set_up` or
   `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
 - `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
@@ -125,6 +132,31 @@ PUT /v1/hub/abilities/chat
 It answers with that ability, as in the list. Only your program changes, never the others. The `id` is one of `GET /v1/models`
 with that ability in its `services`. Errors: `400 unknown_model`, `400 invalid_request`, `403 not_allowed` (the user limited your
 program), `403 not_a_program` (a key that several programs may share), `404 unknown_ability`. Let the user pick what costs money.
+
+### Settings the Hub remembers for your program
+
+```http
+PUT /v1/hub/abilities/tts
+{ "model": "supertonic/supertonic-3", "settings": { "voice": "F1", "voices": { "en": "F3" }, "speed": 1.1 } }
+```
+
+The Hub knows your program by its key. When a request of yours does not say something, what you have set is used; what the request
+says always wins. Nobody else gets your settings. `model` and `settings` can be sent alone or together: then both are kept, or none.
+Only what you name changes, `null` takes one away, and `"settings": null` forgets them all.
+
+| Ability | `settings` |
+|---|---|
+| `tts` | `voice`, `voices` (`{"bg": "…", "en": "…"}`), `language`, `speed`, `response_format`, `instructions` |
+| `stt` | `language`, `prompt` |
+| `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort` (in `/v1/chat/completions`) |
+| `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg` |
+| `video` | `size`, `seconds` |
+| `embeddings`, `rerank` | `dimensions`; `top_n` |
+
+`400 invalid_setting` says what is wrong. A voice is kept for the provider that was in use when you set it: with another one the Hub
+chooses again, and your voice is back when that provider is. The user sees all this under Connections and can make the Hub forget it.
+
+### Open the Hub
 
 `POST /v1/hub/open` brings the window of the Hub up, with `{ "page": "program" }` on the settings of your program. It takes the
 focus: call it only when the user asked for it.
@@ -165,6 +197,52 @@ it: `tools/list` gives the tools your program was given, `tools/call` uses one. 
 
 The Hub asks the user before a tool is used, unless they chose "Always allow this one" for your program: wait at least three
 minutes for an answer. Do not ask a second time yourself.
+
+## 8. Voices and hearing from the Hub
+
+Offer it as one more engine beside your own, one choice for the voice and one for the hearing.
+
+**Can it be used now?** `GET /v1/hub`, then `usable` of `tts` and `stt`. Ask when your program starts (in the background, two seconds
+at most), when the user opens your settings, and after a request failed. `local: false` means the text or the recording goes to
+the internet: say so, and do not switch to it by yourself.
+
+**Speak**
+
+```http
+POST /v1/audio/speech
+{ "model": "tts", "input": "Здравей! Как мина денят?", "response_format": "pcm" }
+```
+
+- Without `voice` (or with `"auto"`) the Hub sees the language of the text and takes, in this order: your voice for it, your `voice`
+  if it speaks it, the user's voice for it, any voice that speaks it. When the model in use does not speak the language and one of its
+  backups does, the backup speaks. This works for the voices of this computer, Edge and TikTok (`"auto": true` in
+  `GET /v1/audio/voices`); the others need a voice.
+- `language` (`"bg"`, `"pt-BR"`) says it for sure. Send it when you know it: two words are hard to tell.
+- A person with one voice in all languages: `supertonic/supertonic-3`, whose voices speak 31. A person with a voice of their own in a
+  request: name `model` and `voice`.
+- `pcm` is 24 kHz, 16 bit, one channel. `mp3` and `pcm` begin with the first sentence: play while you read. To interrupt, close the
+  connection.
+- Voices: `GET /v1/audio/voices?model=tts`. Each has `language`, or `languages` when it speaks many. Show `note`: it is a condition of
+  its licence.
+
+**Hear**
+
+`POST /v1/audio/transcriptions` with `file` and `model=stt`, as with OpenAI. The JSON answer also has `language`, the short code of
+what was spoken: `{ "text": "Как мина денят?", "language": "bg" }`. Use it for the answer and its voice. It is missing when the
+Hub could not tell.
+
+**When it does not answer, use your own engine**
+
+| What happened | What to do |
+|---|---|
+| No connection (allow one second for connecting), `502`, `503`, `504` | your own engine for this sentence, and ask `GET /v1/hub` again in a minute |
+| `401`, `403`, `402` | your own engine; show `error.message` once |
+| `400`, `404` | the request is wrong, or nothing is chosen: your own engine; show `error.message` once |
+| The sound stops in the middle | do not say the sentence again from the start |
+| Slow the first time | an engine is being downloaded or started. Wait 15 seconds for the first sound, then your own engine; the Hub goes on and is ready later |
+
+Your own engine means one on this computer, or one the user has chosen for this. Never hold your program back for the Hub, and never
+start or open it without a press of a button.
 
 ## Rules
 

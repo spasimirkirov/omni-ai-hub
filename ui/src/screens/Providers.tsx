@@ -173,6 +173,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
   const [key, setKey] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
+  const [ownKey, setOwnKey] = useState(false);
   const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
   const [offered, setOffered] = useState<OfferedModel[] | null>(null);
   const [search, setSearch] = useState('');
@@ -197,7 +198,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
   useEffect(() => { if (comfy) setModels((mine) => [...mine, ...comfy.filter((m) => !mine.some((x) => x.id === m.id))]); }, [comfy]);
   const { all: lines, shown, tabs: which } = useSwitched(useMemo(() => modelLines(models, offered, allowed), [models, offered, allowed]), offered,
     (l) => l.id.toLowerCase().includes(search.trim().toLowerCase()) && (!kind || l.services.includes(kind)));
-  const change: KeyChange = key.trim() ? { action: 'replace', key } : removeKey ? { action: 'remove' } : { action: 'keep' };
+  const change: KeyChange = key.trim() ? { action: 'replace', key } : ownKey ? { action: 'basalt' } : removeKey ? { action: 'remove' } : { action: 'keep' };
 
   const draft = (list = models): ProviderDraft | null => {
     if (!joined.ok) {
@@ -235,7 +236,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
 
   const connection = (
       <Card>
-        {preset.id === 'basalt' && <BasaltHere address={joined.ok ? joined.url : ''} added={!!provider} onAddress={(url) => setPlace(splitBaseUrl(url))} />}
+        {preset.id === 'basalt' && <BasaltHere address={joined.ok ? joined.url : ''} added={!!provider} hasKey={!!provider?.has_key || !!key.trim()} ownKey={ownKey && !key.trim()} onOwnKey={() => setOwnKey(true)} onAddress={(url) => setPlace(splitBaseUrl(url))} />}
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
           {!unofficial && !own && <Field label={preset.key_optional ? 'API key (if it needs one)' : 'API key'}

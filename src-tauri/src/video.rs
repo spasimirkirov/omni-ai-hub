@@ -155,7 +155,10 @@ fn view(job: &Job, data: &Value) -> Value {
 pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
     let need = Need { service: "video", ..Default::default() };
     let (body, route) = match parse_object(&raw)
-        .and_then(|body| find(&state, &caller, body.get("model").and_then(Value::as_str), need).map(|route| (body, route)))
+        .and_then(|mut body| {
+            crate::remembered::fill(caller.app(), "video", &mut body);
+            find(&state, &caller, body.get("model").and_then(Value::as_str), need).map(|route| (body, route))
+        })
     {
         Ok(found) => found,
         Err(error) => return error_answer(&error),

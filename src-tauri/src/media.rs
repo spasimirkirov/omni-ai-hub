@@ -17,6 +17,7 @@ use crate::config::Provider;
 use crate::elevenlabs;
 use crate::tiktok;
 use crate::relay::mark;
+use crate::remembered::{self, Chosen};
 use crate::sound::Sound;
 use crate::routing::{find, split_model, try_targets, Need, Target};
 use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
@@ -225,7 +226,8 @@ pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Valu
     }).collect()
 }
 
-async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
+async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
+    remembered::fill(caller.app(), "images", &mut body);
     let route = match find(&state, &caller, body.get("model").and_then(Value::as_str), need("images")) {
         Ok(route) => route,
         Err(error) => return error_answer(&error),
@@ -304,7 +306,8 @@ const AUDIO_FORMATS: [(&str, &str); 6] = [
 ];
 
 pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
-    let (body, route) = match parse_object(&raw).and_then(|body| {
+    let (body, mut route) = match parse_object(&raw).and_then(|mut body| {
+        remembered::fill(caller.app(), "tts", &mut body);
         let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("tts"))?;
         Ok((body, route))
     }) {
@@ -314,7 +317,17 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
     let Some(text) = body.get("input").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) else {
         return error_answer(&bad_request("The input text is missing.", "invalid_input"));
     };
-    let voice = body.get("voice").and_then(Value::as_str).unwrap_or("");
+    let named = body.get("voice").and_then(Value::as_str).filter(|v| *v != "auto").unwrap_or("");
+    let language = body.get("language").and_then(Value::as_str).filter(|l| crate::language::is_code(l));
+    // A voice that cannot say it leaves it to a backup that can: Kokoro for English, another for Bulgarian.
+    if named.is_empty() && !state.pal() && route.targets.len() > 1 {
+        let can: Vec<_> = route.targets.iter().map(|t| languages(&t.provider, "tts")).collect();
+        let among: Vec<String> = can.iter().flatten().flatten().cloned().collect();
+        let spoken = language.map(crate::language::short).or_else(|| if among.is_empty() { None } else { crate::language::of(text, &[], &among) });
+        if let Some(spoken) = spoken {
+            route.targets.sort_by_key(|t| languages(&t.provider, "tts").is_some_and(|l| !l.contains(&spoken)));
+        }
+    }
     let asked = body.get("response_format").and_then(Value::as_str).unwrap_or("mp3");
     let Some((asked, asked_type)) = AUDIO_FORMATS.iter().find(|(name, _)| *name == asked) else {
         return error_answer(&bad_request("The format is one of mp3, wav, opus, aac, flac and pcm.", "invalid_format"));
@@ -322,9 +335,11 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
     let instructions = body.get("instructions").and_then(Value::as_str);
     let speed = body.get("speed").and_then(Value::as_f64);
     let mut call = Call::new(&state, &caller, "tts", route.alias.clone());
-    let state_ref: &Arc<AppState> = &state;
+    let (state_ref, caller_ref): (&Arc<AppState>, _) = (&state, &caller);
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
+        let (voice, language) = speaker(state_ref, caller_ref, provider, named, language, text).await;
+        let voice = voice.as_str();
         // OpenRouter makes no wav.
         let (format, content_type) = if *asked == "wav" && provider.preset == "openrouter" { ("mp3", "audio/mpeg") } else { (*asked, *asked_type) };
         if provider.adapter() == "elevenlabs" {
@@ -343,7 +358,7 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             return Ok((edge(state_ref)?.speech(text, voice, speed).await?, "audio/mpeg"));
         }
         if provider.adapter() == "speech" {
-            return Ok((speech_here(state_ref)?.speech(&provider.preset, text, voice, speed, format).await?, content_type));
+            return Ok((speech_here(state_ref)?.speech(&provider.preset, text, voice, language.as_deref(), speed, format).await?, content_type));
         }
         if provider.adapter() == "tiktok" {
             if !["mp3", "wav"].contains(&format) {
@@ -439,6 +454,46 @@ struct Recording {
     format: Option<String>,
 }
 
+/// The languages an engine of this computer speaks or hears; None when it is not known here.
+pub fn languages(provider: &Provider, ability: &str) -> Option<Vec<String>> {
+    match (provider.adapter(), ability) {
+        ("speech", "tts" | "stt") => crate::speech::languages(&provider.preset),
+        ("tiktok", "tts") => Some(spoken_in(&tiktok::voices())),
+        _ => None,
+    }
+}
+
+/// The short codes of all these voices.
+pub fn spoken_in(voices: &[Value]) -> Vec<String> {
+    let all = voices.iter().flat_map(|v| v["languages"].as_array().into_iter().flatten().chain([&v["language"]])).filter_map(Value::as_str).map(crate::language::short);
+    all.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+}
+
+/// Who says this text, and in which language: what the request names, else what the program has set, what the user has
+/// set for the language, and a voice that speaks it.
+async fn speaker(state: &AppState, caller: &Caller, provider: &Provider, named: &str, language: Option<&str>, text: &str) -> (String, Option<String>) {
+    if state.pal() {
+        return (named.into(), None);
+    }
+    let config = state.store.config();
+    let chosen = Chosen::of(caller.app(), &config, &provider.id);
+    let known = match provider.adapter() {
+        "speech" => Some(crate::speech::voices(&provider.preset)),
+        "tiktok" => Some(tiktok::voices()),
+        "edge" if named.is_empty() => match state.edge.get() {
+            Some(edge) => edge.voices().await.ok(),
+            None => None,
+        },
+        _ => None,
+    };
+    let likely = chosen.languages();
+    let among = known.as_ref().map(|list| spoken_in(list)).unwrap_or_default();
+    // Nobody has a use for it when there is no choice by it.
+    let spoken = language.map(String::from).or_else(|| (!among.is_empty() || !likely.is_empty()).then(|| crate::language::of(text, &among, &likely)).flatten());
+    let voice = if named.is_empty() { chosen.voice(spoken.as_deref(), known.as_deref()) } else { named.into() };
+    (voice, spoken)
+}
+
 /// Two ways in: the usual OpenAI form (file, model, ...), or the recording itself as the body with
 /// ?model=&language=&prompt= (Pal Engine).
 async fn recording(request: Request) -> Result<Recording, UpstreamError> {
@@ -473,10 +528,16 @@ async fn recording(request: Request) -> Result<Recording, UpstreamError> {
 
 pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
     let incoming = request.headers().clone();
-    let recording = match recording(request).await {
+    let mut recording = match recording(request).await {
         Ok(recording) => recording,
         Err(error) => return error_answer(&error),
     };
+    for (name, value) in remembered::shown(caller.app(), "stt") {
+        let said = recording.fields.entry(name).or_default();
+        if said.trim().is_empty() {
+            *said = value.as_str().unwrap_or_default().into();
+        }
+    }
     let route = match find(&state, &caller, recording.fields.get("model").map(String::as_str), need("stt")) {
         Ok(route) => route,
         Err(error) => return error_answer(&error),
@@ -534,9 +595,18 @@ pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Exte
     })
     .await;
     match result {
-        Ok((content_type, body)) => {
-            if let Ok(data) = serde_json::from_slice::<Value>(&body) {
+        Ok((content_type, mut body)) => {
+            if let Ok(mut data) = serde_json::from_slice::<Value>(&body) {
                 call.tokens.observe(&data);
+                // In which language it was: said beforehand, or seen in the text.
+                if recording.format.is_none() && !state.pal() && data["language"].is_null() {
+                    let named = transcription_fields(&recording.fields).into_iter().find(|(name, _)| *name == "language").map(|(_, l)| crate::language::short(&l));
+                    let among = state.store.provider(&call.row.provider).and_then(|p| languages(&p, "stt")).unwrap_or_default();
+                    if let Some(language) = named.or_else(|| crate::language::of(data["text"].as_str()?, &among, &[])) {
+                        data["language"] = json!(language);
+                        body = Bytes::from(data.to_string());
+                    }
+                }
             }
             let mut headers = HeaderMap::new();
             mark(&mut headers, &call);
@@ -594,7 +664,9 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             fixed.iter().map(|name| json!({"id": name, "name": name})).collect()
         }
     };
-    Json(json!({ "data": voices })).into_response()
+    // Without a voice in the request the Hub finds one for the language.
+    let auto = matches!(provider.adapter(), "speech" | "edge" | "tiktok");
+    Json(json!({ "data": voices, "auto": auto })).into_response()
 }
 
 /// GET <base>/audio/voices of an own server, in any of the usual shapes; nothing on failure

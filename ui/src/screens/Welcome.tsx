@@ -35,11 +35,12 @@ export default function Welcome() {
   const online = presets.filter((p) => p.category === 'cloud');
   const cloud = way === 'cheap' ? online.filter((p) => p.free_start) : online;
   const preset = cloud.find((p) => p.id === chosen) ?? presetForKey(key, cloud);
-  const add = async (id: string, withKey: string) => {
+  /** null: the key its own app has here. */
+  const add = async (id: string, withKey: string | null) => {
     setBusy(id);
     setError('');
     try {
-      setAdded(await api.quickAdd(id, withKey));
+      setAdded(await (withKey === null ? api.basaltAdd() : api.quickAdd(id, withKey)));
       setKey('');
       await reload();
     } catch (e) {
@@ -119,6 +120,7 @@ export default function Welcome() {
             {found?.map((f) => (
               f.models === null ? (
                 <form key={f.preset} className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (key.trim() && !busy) void add(f.preset, key); }}>
+                  <Button className="mb-[26px]" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, null)}>Use its key</Button>
                   <div className="flex-1"><Field label={`${f.name} is running on this computer. Paste its key`} hint={BASALT_KEY}>{(id) => <Input id={id} type="password" value={key} onChange={(e) => setKey(e.target.value)} />}</Field></div>
                   <Button look="main" type="submit" className="mb-[26px]" busy={busy === f.preset} disabled={!!busy || !key.trim()}>Use it</Button>
                 </form>

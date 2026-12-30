@@ -1,4 +1,4 @@
-//! Voices and hearing on this computer: Kokoro and Piper speak, Parakeet and Whisper hear. All run on
+//! Voices and hearing on this computer: Kokoro, Piper and Supertonic speak, Parakeet and Whisper hear. All run on
 //! ONNX Runtime in a small program of their own (helper.rs); nothing of them is inside the Hub.
 
 use std::collections::BTreeMap;
@@ -18,7 +18,7 @@ use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
 /// The ids of their presets.
-pub const ENGINES: [&str; 4] = ["kokoro", "piper", "parakeet", "whisper"];
+pub const ENGINES: [&str; 5] = ["kokoro", "piper", "supertonic", "parakeet", "whisper"];
 /// What they need is taken as it was on this day.
 const AS_OF: &str = "2026-12-29T00:00:00Z";
 const SCRIPT: &str = include_str!("speech_here.py");
@@ -26,6 +26,10 @@ const KOKORO_FILES: &str = "https://github.com/thewh1teagle/kokoro-onnx/releases
 const PIPER_FILES: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593";
 const PARAKEET_FILES: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e";
 const WHISPER_FILES: &str = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0";
+const SUPERTONIC_FILES: &str = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323";
+/// Every voice of Supertonic speaks all of them.
+const SUPERTONIC_LANGUAGES: &str = "ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi";
+const PARAKEET_LANGUAGES: &str = "bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk";
 /// Public domain, so it can be the first one for everybody.
 const PIPER_FIRST: &str = "en_US-ljspeech-medium";
 /// Japanese and Chinese are left out: they need another way of reading letters.
@@ -81,6 +85,7 @@ fn header(engine: &str, device: &str) -> String {
     let library = match engine {
         "kokoro" => "kokoro-onnx==0.7.0",
         "piper" => "piper-tts==1.9.3",
+        "supertonic" => "supertonic==1.3.1",
         _ => "onnx-asr==0.13.0",
     };
     // The libraries ask for the plain runtime, which would lie over the chosen one.
@@ -101,6 +106,24 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
             let url = format!("{PIPER_FILES}/{}", v.file);
             [(format!("{voice}.onnx.json"), package(format!("{url}.json"), v.settings, &v.settings_sha256)), (format!("{voice}.onnx"), package(url, v.size, &v.sha256))]
         }).collect(),
+        "supertonic" => from(SUPERTONIC_FILES, &[
+            ("onnx/tts.json", 8253, "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"),
+            ("onnx/unicode_indexer.json", 277_676, "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"),
+            ("onnx/duration_predictor.onnx", 3_700_147, "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"),
+            ("onnx/text_encoder.onnx", 36_416_150, "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"),
+            ("onnx/vector_estimator.onnx", 256_534_781, "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"),
+            ("onnx/vocoder.onnx", 101_424_195, "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"),
+            ("voice_styles/F1.json", 292_046, "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2"),
+            ("voice_styles/F2.json", 292_423, "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6"),
+            ("voice_styles/F3.json", 290_794, "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab"),
+            ("voice_styles/F4.json", 291_808, "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b"),
+            ("voice_styles/F5.json", 291_479, "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d"),
+            ("voice_styles/M1.json", 291_748, "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b"),
+            ("voice_styles/M2.json", 292_055, "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50"),
+            ("voice_styles/M3.json", 290_198, "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b"),
+            ("voice_styles/M4.json", 291_522, "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303"),
+            ("voice_styles/M5.json", 291_469, "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2"),
+        ]),
         "whisper" => {
             let mut list = from(WHISPER_FILES, &[
                 ("config.json", 1332, "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1"),
@@ -146,6 +169,7 @@ pub fn models(engine: &str) -> Vec<OfferedModel> {
     let (id, service) = match engine {
         "kokoro" => ("kokoro-82m", "tts"),
         "piper" => ("piper", "tts"),
+        "supertonic" => ("supertonic-3", "tts"),
         "whisper" => ("whisper-large-v3-turbo", "stt"),
         _ => ("parakeet-tdt-0.6b-v3", "stt"),
     };
@@ -173,14 +197,32 @@ fn piper_voice(voice: &PiperVoice) -> Value {
     let language = parts.next().unwrap_or_default().replace('_', "-");
     let (name, quality) = parts.next().unwrap_or_default().rsplit_once('-').unwrap_or_default();
     let note = if voice.note.is_empty() { String::new() } else { format!(", {}", voice.note) };
-    json!({"id": voice.id, "name": format!("{} ({quality}{note})", name.replace('_', " ")), "language": language})
+    let mut made = json!({"id": voice.id, "name": format!("{} ({quality}{note})", name.replace('_', " ")), "language": language});
+    if !voice.note.is_empty() {
+        made["note"] = json!(voice.note);
+    }
+    made
 }
 
 pub fn voices(engine: &str) -> Vec<Value> {
     match engine {
         "kokoro" => KOKORO_VOICES.split_whitespace().map(kokoro_voice).collect(),
         "piper" => piper_voices().iter().map(piper_voice).collect(),
+        "supertonic" => {
+            let languages: Vec<&str> = SUPERTONIC_LANGUAGES.split(' ').collect();
+            let voice = |(kind, gender): (&str, &str), n: u8| json!({"id": format!("{kind}{n}"), "name": format!("{kind}{n}"), "languages": languages, "gender": gender});
+            [("F", "female"), ("M", "male")].into_iter().flat_map(|kind| (1..=5).map(move |n| (kind, n))).map(|(kind, n)| voice(kind, n)).collect()
+        }
         _ => vec![],
+    }
+}
+
+/// What it speaks or hears; None = nearly everything.
+pub fn languages(engine: &str) -> Option<Vec<String>> {
+    match engine {
+        "whisper" => None,
+        "parakeet" => Some(PARAKEET_LANGUAGES.split(' ').map(String::from).collect()),
+        _ => Some(crate::media::spoken_in(&voices(engine))),
     }
 }
 
@@ -221,13 +263,13 @@ pub struct Speech {
     dir: PathBuf,
     store: Arc<Store>,
     client: reqwest::Client,
-    engines: [One; 4],
+    engines: [One; ENGINES.len()],
 }
 
 impl Speech {
     pub fn new(tools: Arc<Tools>, store: Arc<Store>, dir: PathBuf) -> Speech {
         let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default() };
-        Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
+        Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
     }
 
     fn one(&self, engine: &str) -> &One {
@@ -291,7 +333,7 @@ impl Speech {
     pub async fn check(&self, engine: &str) -> Result<(), UpstreamError> {
         match engine {
             "parakeet" | "whisper" => self.ask(engine, "", json!({"check": true})).await.map(drop),
-            _ => self.speech(engine, "Hello!", "", None, "mp3").await?.all().await.map(drop).map_err(failed),
+            _ => self.speech(engine, "Hello!", "", Some("en"), None, "mp3").await?.all().await.map(drop).map_err(failed),
         }
     }
 
@@ -328,12 +370,13 @@ impl Speech {
         Ok(())
     }
 
-    pub async fn speech(&self, engine: &str, text: &str, voice: &str, speed: Option<f64>, format: &str) -> Result<Sound, UpstreamError> {
+    pub async fn speech(&self, engine: &str, text: &str, voice: &str, language: Option<&str>, speed: Option<f64>, format: &str) -> Result<Sound, UpstreamError> {
         if format == "aac" {
             return Err(UpstreamError::new(400, "These voices come as mp3, wav, opus, flac or pcm.", "invalid_format", "invalid_request_error"));
         }
         let voice = match voice {
             "" if engine == "kokoro" => "af_heart",
+            "" if engine == "supertonic" => "F1",
             "" => PIPER_FIRST,
             named => named,
         };
@@ -341,10 +384,12 @@ impl Speech {
             return Err(wrong(format!("There is no voice \"{voice}\" here. GET /v1/audio/voices lists them.")));
         }
         let speed = speed.unwrap_or(1.0).clamp(0.5, 2.0);
+        // The voices of the others know their one language.
+        let language = language.map(crate::language::short).filter(|l| SUPERTONIC_LANGUAGES.split(' ').any(|known| known == l)).unwrap_or_default();
         let (one, device) = (self.one(engine), self.runs_on(engine));
         let begun = async {
             let args = self.starts(one, &device, voice).await?;
-            Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format}))).await
+            Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format, "language": language}))).await
         };
         let begun = begun.await;
         *one.progress.lock().unwrap() = Progress::default();
@@ -389,7 +434,7 @@ mod tests {
 
     #[test]
     fn every_file_is_one_exact_file() {
-        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", 5), ("whisper", "cuda", "", 5)] {
+        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", 5), ("whisper", "cuda", "", 5)] {
             let files = files(engine, device, voice);
             assert_eq!(files.len(), count, "{engine}");
             assert!(files.iter().all(|(_, p)| p.url.starts_with("https://") && p.size > 0 && p.sha256.len() == 64));
@@ -416,6 +461,37 @@ mod tests {
         assert_eq!(voices("kokoro").len(), 41);
     }
 
+    /// By hand: SPEECH_ON=cpu cargo test real_supertonic -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "downloads Python, the libraries and the models, about 1 GB"]
+    async fn real_supertonic_speaks_many_languages() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/speech/home");
+        let store = Arc::new(Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
+        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone())), store, home.join("speech"));
+        let device = std::env::var("SPEECH_ON").unwrap_or_else(|_| "cpu".into());
+        let began = std::time::Instant::now();
+        speech.run_on("supertonic", &device).await.unwrap();
+        println!("ready after {:.1?}", began.elapsed());
+        for (voice, language, format, text) in [
+            ("F1", "bg", "mp3", "Днес времето е хубаво, затова отиваме на разходка в парка. Кучето идва с нас. После ще пием кафе край реката и ще четем книга. 😀𝕏"),
+            ("F1", "bg", "wav", "Срещата е на 30.12.2026 г. в 14:35 часа, в зала 7, и билетът струва 25,50 лева."),
+            ("F1", "bg", "mp3", "Отвори Google Chrome, после натисни Settings и избери Dark mode, за да не ти светят очите."),
+            ("F1", "bg", "mp3", "Добре. That sounds great! Хайде тогава, let's go."),
+            ("M2", "en", "wav", "The weather is nice today, so we go for a walk."),
+            ("F3", "de", "opus", "Das Wetter ist heute schön."),
+            ("F1", "zz", "pcm", "Днес времето е хубаво."),
+        ] {
+            let began = std::time::Instant::now();
+            let sound = speech.speech("supertonic", text, voice, Some(language), None, format).await.unwrap_or_else(|e| panic!("{}", e.message));
+            let first = began.elapsed();
+            let audio = sound.all().await.unwrap();
+            println!("{voice} {language} {format}: the first after {first:.2?}, all {} bytes after {:.2?}", audio.len(), began.elapsed());
+            if format != "pcm" {
+                println!("  {}", speech.hear("parakeet", &audio, None).await.unwrap_or_else(|e| panic!("{}", e.message)));
+            }
+        }
+    }
+
     /// By hand: SPEECH_ON=cpu cargo test real_speech -- --ignored --nocapture
     #[tokio::test]
     #[ignore = "downloads Python, the libraries and the models, up to 3 GB"]
@@ -434,7 +510,7 @@ mod tests {
         for (engine, voice, text) in [("kokoro", "", "The weather is nice today."), ("piper", "bg_BG-dimitar-medium", "Днес времето е хубаво.")] {
             for format in ["mp3", "wav", "opus", "flac", "pcm"] {
                 let began = std::time::Instant::now();
-                let audio = speech.speech(engine, text, voice, Some(1.1), format).await.unwrap_or_else(|e| panic!("{}", e.message));
+                let audio = speech.speech(engine, text, voice, Some("bg"), Some(1.1), format).await.unwrap_or_else(|e| panic!("{}", e.message));
                 let first = began.elapsed();
                 let audio = audio.all().await.unwrap();
                 println!("{engine} {format}: {} bytes, the first after {first:.2?}, all after {:.2?}", audio.len(), began.elapsed());
@@ -453,7 +529,7 @@ mod tests {
         for engine in ["kokoro", "piper"] {
             for format in ["mp3", "pcm"] {
                 let began = std::time::Instant::now();
-                let sound = speech.speech(engine, long, "", None, format).await.unwrap_or_else(|e| panic!("{}", e.message));
+                let sound = speech.speech(engine, long, "", None, None, format).await.unwrap_or_else(|e| panic!("{}", e.message));
                 let first = began.elapsed();
                 let audio = sound.all().await.unwrap();
                 println!("{engine} long {format}: the first after {first:.2?}, all {} bytes after {:.2?}", audio.len(), began.elapsed());
@@ -465,13 +541,13 @@ mod tests {
                 }
             }
             // Interrupted: the voice stops soon and stays in memory.
-            drop(speech.speech(engine, &long.repeat(20), "", None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)));
+            drop(speech.speech(engine, &long.repeat(20), "", None, None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)));
             let began = std::time::Instant::now();
-            speech.speech(engine, "Yes?", "", None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)).all().await.unwrap();
+            speech.speech(engine, "Yes?", "", None, None, "mp3").await.unwrap_or_else(|e| panic!("{}", e.message)).all().await.unwrap();
             println!("{engine} speaks again {:.2?} after it was interrupted", began.elapsed());
             assert!(speech.one(engine).helper.is_up() && began.elapsed().as_secs() < 8);
         }
-        println!("{}", speech.speech("kokoro", "x", "alloy", None, "mp3").await.err().unwrap().message);
+        println!("{}", speech.speech("kokoro", "x", "alloy", None, None, "mp3").await.err().unwrap().message);
         println!("{}", speech.hear("parakeet", b"not a recording", None).await.unwrap_err().message);
         assert_eq!(failures, 0);
     }

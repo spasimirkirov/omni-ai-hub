@@ -819,3 +819,63 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
     assert_eq!(hub.state.window.take(), [News::Open(None)]);
     assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
 }
+
+#[tokio::test]
+async fn what_a_program_has_set_is_remembered_for_it_alone() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("b", "tts-server", base, &[("say", "tts")]));
+        uses(c, "tts", &["b/say"]);
+        uses(c, "chat", &["a/ok"]);
+        uses(c, "stt", &["a/whisper"]);
+        c.voices.insert("b".into(), [("bg".to_string(), "everybody".to_string())].into());
+        c.apps.push(AppEntry { program: Some("nixri".into()), ..app("nixri", "omni-nixri") });
+    })
+    .await;
+    let put = |ability: &'static str, body: Value| {
+        let request = hub.client.put(format!("{}/v1/hub/abilities/{ability}", hub.url)).bearer_auth("omni-nixri").json(&body);
+        async move {
+            let answer = request.send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap())
+        }
+    };
+    let (status, now) = put("tts", json!({"settings": {"voice": "nixri", "speed": 1.2, "voices": {"de": "nixri-de"}}})).await;
+    assert_eq!((status, &now["settings"], &now["own"]), (200, &json!({"voice": "nixri", "speed": 1.2, "voices": {"de": "nixri-de"}}), &Value::Null));
+    assert!(now["can_set"].as_array().unwrap().contains(&json!("language")));
+    assert_eq!(put("chat", json!({"settings": {"temperature": 0.2}})).await.0, 200);
+    assert_eq!(put("stt", json!({"settings": {"language": "bg"}})).await.0, 200);
+
+    let said = |key: &'static str, body: Value| {
+        let hub = &hub;
+        async move {
+            hub.ask_as(key, "/v1/audio/speech", body).await;
+            let sent: Value = serde_json::from_slice(&hub.seen.last().2).unwrap();
+            (sent["voice"].as_str().unwrap_or("").to_string(), sent["speed"].clone())
+        }
+    };
+    assert_eq!(said("omni-nixri", json!({"input": "Hello there"})).await, ("nixri".into(), json!(1.2)));
+    assert_eq!(said("omni-nixri", json!({"input": "Hallo", "language": "de"})).await.0, "nixri-de");
+    assert_eq!(said("omni-nixri", json!({"input": "Hello", "voice": "other", "speed": 1})).await, ("other".into(), json!(1.0)), "the request has the last word");
+    assert_eq!(said(KEY, json!({"input": "Здравей, как си?"})).await, ("everybody".into(), Value::Null), "the voice for this language");
+    assert_eq!(said(KEY, json!({"input": "Hallo", "language": "de"})).await, (String::new(), Value::Null));
+
+    hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
+    assert_eq!(serde_json::from_slice::<Value>(&hub.seen.last().2).unwrap()["temperature"], 0.2);
+    let heard = |key: &'static str| hub.client.post(format!("{}/v1/audio/transcriptions", hub.url)).bearer_auth(key).header("content-type", "audio/wav").body("RIFF").send();
+    let answer: Value = heard("omni-nixri").await.unwrap().json().await.unwrap();
+    assert_eq!(answer["language"], "bg");
+    let answer: Value = heard(KEY).await.unwrap().json().await.unwrap();
+    assert_eq!(answer["language"], "en", "seen in the text");
+
+    // Another provider has other voices; the speed stays.
+    hub.state.store.update(|c| { c.providers.push(Provider { id: "c".into(), ..c.providers[1].clone() }); uses(c, "tts", &["c/say"]); Ok(()) }).unwrap();
+    assert_eq!(said("omni-nixri", json!({"input": "Hello there"})).await, (String::new(), json!(1.2)));
+
+    for wrong in [json!({"settings": {"speed": "quick"}}), json!({"settings": {"nothing": 1}}), json!({"model": "a/ok", "settings": {}}), json!({"settings": 5})] {
+        assert_eq!(put("tts", wrong.clone()).await.0, 400, "{wrong}");
+    }
+    // Both or none.
+    assert_eq!(put("tts", json!({"model": "b/say", "settings": {"speed": 99}})).await.0, 400);
+    assert_eq!(hub.state.store.config().apps[1].uses, None);
+    let (_, now) = put("tts", json!({"settings": null})).await;
+    assert_eq!(now["settings"], json!({}));
+}

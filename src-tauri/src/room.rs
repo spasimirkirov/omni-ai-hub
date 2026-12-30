@@ -249,10 +249,10 @@ pub async fn choose(state: Shared, ability: String, full: String) {
             step.end(comfy.make(&provider, &model, wish, &[]).await.is_ok());
         }
         // Piper is there in a second, and another voice of it may not be downloaded yet.
-        engine @ ("kokoro" | "whisper" | "parakeet") => {
+        engine @ ("kokoro" | "supertonic" | "whisper" | "parakeet") => {
             let Some(speech) = state.speech.get() else { return };
             if config.settings.make_room {
-                let other: &[&str] = if engine == "kokoro" { &["piper"] } else { &["whisper", "parakeet"] };
+                let other: &[&str] = if matches!(engine, "kokoro" | "supertonic") { &["kokoro", "piper", "supertonic"] } else { &["whisper", "parakeet"] };
                 for old in speech.up().into_iter().filter(|(id, ..)| *id != engine && other.contains(id)) {
                     let step = state.doings.begin("", format!("Unloading {}", old.1));
                     speech.unload(old.0).await;

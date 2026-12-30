@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::calls::Call;
 use crate::config::Provider;
+use crate::remembered;
 use crate::room::Busy;
 use crate::routing::{find, try_targets, Need, Target};
 use crate::server::{error_answer, parse_object, purpose_for, AppState, Caller, Shared, PASS_HEADERS, PURPOSE_HEADER};
@@ -295,7 +296,7 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
         }
         error_answer(&error)
     };
-    let body = match parse_object(&raw) {
+    let mut body = match parse_object(&raw) {
         Ok(body) => body,
         Err(error) => return answer_error(error),
     };
@@ -305,6 +306,13 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
         Ok(route) => route,
         Err(error) => return answer_error(error),
     };
+    // The formats of Codex and Claude Code have other names, and these programs always say what they want.
+    if format.agent().is_none() {
+        if vision {
+            remembered::fill(caller.app(), "vision", &mut body);
+        }
+        remembered::fill(caller.app(), format.service(), &mut body);
+    }
     let mut call = Call::new(&state, &caller, format.service(), route.alias.clone());
     call.silent = format == Format::CountTokens;
     let answer = try_targets(&state, &route, &mut call, |target| {

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::config::{abilities, Config};
 use crate::presets::{Preset, PRESETS};
+use crate::remembered;
 use crate::server::{bad_request, error_answer, parse_object, AppState, Caller, Shared};
 use crate::tool_specs::{self, Offer};
 use crate::upstream::UpstreamError;
@@ -204,6 +205,7 @@ fn does(state: &AppState, caller: &Caller, config: &Config, (ability, name): (&s
         !services.is_some_and(|s| s.iter().any(|s| s == ability))
     });
     json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "own": caller.own(ability), "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
+        "settings": remembered::shown(caller.app(), ability), "can_set": remembered::can_set(ability), "languages": provider.and_then(|p| crate::media::languages(p, ability)),
         "problem": model.and_then(|m| troubles.iter().find(|t| t.model == *m)).map(|t| &t.message)})
 }
 
@@ -211,16 +213,29 @@ async fn choose(State(state): State<Shared>, Extension(caller): Extension<Caller
     let Some(ability) = abilities().find(|(ability, _)| *ability == id) else {
         return error_answer(&UpstreamError::new(404, format!("There is no ability \"{id}\". GET /v1/hub lists them."), "unknown_ability", "invalid_request_error"));
     };
-    let chosen = parse_object(&raw).and_then(|body| match body.get("model") {
-        Some(Value::Null) => caller.choose(&state, ability.0, None),
-        Some(Value::String(model)) => caller.choose(&state, ability.0, Some(model)),
-        _ => Err(bad_request("Say {\"model\": \"provider/model\"}, or null for everybody's choice.", "invalid_request")),
+    let chosen = parse_object(&raw).and_then(|body| {
+        let wrong = || Err(bad_request("Say {\"model\": \"provider/model\"}, or null for everybody's choice, and {\"settings\": {…}}, or null to forget them.", "invalid_request"));
+        let (model, settings) = (body.get("model"), body.get("settings"));
+        if model.is_none() && settings.is_none() || model.is_some_and(|m| !m.is_null() && !m.is_string()) || settings.is_some_and(|s| !s.is_null() && !s.is_object()) {
+            return wrong();
+        }
+        let after = model.map(|m| caller.choose(&state, ability.0, m.as_str())).transpose()?.unwrap_or_else(|| caller.clone());
+        let after = match settings {
+            // Half of what was asked is worse than nothing.
+            Some(settings) => after.set(&state, ability.0, settings.as_object()).inspect_err(|_| {
+                if model.is_some() {
+                    let _ = caller.choose(&state, ability.0, caller.own(ability.0).map(String::as_str));
+                }
+            })?,
+            None => after,
+        };
+        Ok((after, model.is_some()))
     });
     match chosen {
-        Ok(caller) => {
+        Ok((caller, model_changed)) => {
             let config = state.store.config();
             state.window.tell(News::Changed);
-            if let Some(model) = caller.own(ability.0) {
+            if let Some(model) = caller.own(ability.0).filter(|_| model_changed) {
                 tokio::spawn(crate::room::choose(state.clone(), ability.0.into(), model.clone()));
             }
             Json(does(&state, &caller, &config, ability)).into_response()
