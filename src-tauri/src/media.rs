@@ -191,7 +191,7 @@ fn edit_form(model: &str, prompt: &str, n: u64, size: Option<&str>, asked: &Map<
 
 /// With the user's ComfyUI. Its own words beside OpenAI's: seed, steps, cfg, negative_prompt.
 async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
-    let comfy = comfy_with_room(state, target).await?;
+    let comfy = comfy_ready(state, target).await?;
     let mut made = Vec::new();
     for wish in wishes(prompt, n, size, asked) {
         made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
@@ -201,19 +201,15 @@ async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, siz
 
 /// A video made on this computer, as base64.
 pub async fn film(state: &AppState, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
-    let made = comfy_with_room(state, target).await?.make(&target.provider, &target.model, wish, first).await?;
+    let made = comfy_ready(state, target).await?.make(&target.provider, &target.model, wish, first).await?;
     made.into_iter().next().ok_or_else(|| UpstreamError::bad_answer("No video was made.".into()))
 }
 
-async fn comfy_with_room<'a>(state: &'a AppState, target: &Target) -> Result<&'a crate::comfy::Comfy, UpstreamError> {
+async fn comfy_ready<'a>(state: &'a AppState, target: &Target) -> Result<&'a crate::comfy::Comfy, UpstreamError> {
     let comfy = state.comfy.get().ok_or_else(|| {
         UpstreamError::new(503, "ComfyUI is used only while Omni AI Hub is open.", "comfyui_not_running", "api_error").failover(crate::upstream::Failover::Safe)
     })?;
     comfy.ready(&target.provider).await?;
-    // The language models of the Hub make room when they hold much of the card; they come back by themselves.
-    if let (Some(local), true) = (state.local.get(), comfy.is_crowded(&target.provider).await) {
-        let _ = local.unload(None).await;
-    }
     Ok(comfy)
 }
 

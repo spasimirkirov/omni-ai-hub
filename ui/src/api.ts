@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, Local, LocalSettings, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ChatEntry, AtAddress, ComfyView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 
@@ -24,18 +24,7 @@ export const useModel = (ability: Service, models: string[]) => invoke<void>('us
 export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
 export const offers = () => invoke<Offers[]>('offers');
 export const engineLive = (id: string, after: number | null) => invoke<Live>('engine_live', { id, after });
-export const localView = () => invoke<Local>('local_view');
 /** Reads the folders with models again. */
-export const localRefresh = () => invoke<void>('local_refresh');
-export const localLive = (after: number | null) => invoke<Live>('local_live', { after });
-/** These two begin a download and come back at once: `localView` tells how far it is. */
-export const localInstall = (build: string) => invoke<void>('local_install', { build });
-export const localGet = (model: string) => invoke<void>('local_get', { model });
-export const localCancel = (id: string) => invoke<void>('local_cancel', { id });
-export const localDelete = (model: string) => invoke<void>('local_delete', { model });
-export const localUnload = (model: string | null) => invoke<void>('local_unload', { model });
-export const localSave = (settings: LocalSettings) => invoke<void>('local_save', { settings });
-export const localOpenFolder = () => invoke<void>('local_open_folder');
 export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
 /** The download is called "address" in the view of ComfyUI. */
 export const addressGet = (address: string) => invoke<string>('address_get', { address });

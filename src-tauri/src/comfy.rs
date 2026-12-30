@@ -382,12 +382,6 @@ impl Comfy {
     }
 
     /// Is less than half of the graphics card free?
-    pub async fn is_crowded(&self, provider: &Provider) -> bool {
-        let stats = self.stats(base(provider)).await.unwrap_or_default();
-        let card = &stats["devices"][0];
-        matches!((card["vram_free"].as_u64(), card["vram_total"].as_u64()), (Some(free), Some(total)) if card["type"] != "cpu" && free < total / 2)
-    }
-
     /// Ends the copy the Hub started. One the user started is only asked to free its memory.
     pub async fn rest(&self, provider: Option<&Provider>) {
         if self.up.lock().await.take().is_none() {

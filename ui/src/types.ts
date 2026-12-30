@@ -43,23 +43,8 @@ export interface Everything {
 }
 /** Does it fit in the memory now: beside the rest, after another model leaves, partly outside the card, if other programs close. */
 export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
-export interface LocalSettings {
-  build: string; downloads: string; folders: string[]; keep_card: number; keep_ram: number; care: 'careful' | 'usual' | 'off';
-  context: number; contexts: Record<string, number>; rest_minutes: number; known: string[];
-}
-export interface LocalModel {
-  id: string; size: number; services: Service[]; state: string; need: number; fit: Fit; held: [number, number] | null;
-  context: number; context_most: number; ours: boolean;
-}
-export interface ReadyModel { id: string; name: string; about: string; licence: string; page: string; size: number; need: number; fit: Fit; sees: boolean }
-/** The models the Hub runs itself (src-tauri/src/local.rs). */
-export interface Local {
-  installed: string | null; old: boolean; running: boolean;
-  machine: { ram_total: number; ram_free: number; cards: { name: string; total: number; free: number | null }[]; shared: boolean };
-  room: [number, number]; builds: { id: string; size: number; suits: boolean }[]; models: LocalModel[]; ready: ReadyModel[];
-  jobs: { id: string; done: number; size: number; problem: string | null }[]; settings: LocalSettings; folder: string;
-  disk_free: number | null; others: [string, string][];
-}
+/** A download that goes on, or that ended with a problem. */
+export interface Job { id: string; done: number; size: number; problem: string | null }
 /** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
 export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
 /** Something that can be installed, with what to know before that. */
@@ -84,7 +69,7 @@ export interface ChatEntry { id: string; name: string; changed: number }
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; missing: [string, string][]; workflows: string[];
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
-  jobs: Local['jobs'];
+  jobs: Job[];
 }
 export interface Found { preset: string; name: string; models: number }
 export interface Row {

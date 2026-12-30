@@ -437,39 +437,6 @@ impl Default for Settings {
     }
 }
 
-/// How models run on this computer (local.rs).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LocalSettings {
-    /// The version of the engine the user chose: "cuda", "vulkan", "cpu", …
-    pub build: String,
-    /// Where downloaded models are saved; empty means the Hub's own folder.
-    pub downloads: String,
-    /// Other folders with models, such as LM Studio's.
-    pub folders: Vec<String>,
-    /// Megabytes that always stay free for other programs.
-    pub keep_card: u64,
-    pub keep_ram: u64,
-    /// Refuse what is too big: "careful", "usual" or "off".
-    pub care: String,
-    /// Tokens a model remembers at once, and models with a number of their own.
-    pub context: u64,
-    pub contexts: BTreeMap<String, u64>,
-    /// A model nobody asks for is unloaded after so many minutes; 0 means never.
-    pub rest_minutes: u64,
-    /// Models seen before: one that was turned off stays off.
-    pub known: Vec<String>,
-}
-
-impl Default for LocalSettings {
-    fn default() -> Self {
-        LocalSettings {
-            build: String::new(), downloads: String::new(), folders: vec![], keep_card: 1024, keep_ram: 2048, care: "usual".into(), context: 16384,
-            contexts: BTreeMap::new(), rest_minutes: 30, known: vec![],
-        }
-    }
-}
-
 /// Programs or addresses that give models tools (MCP). Added by a person in the window only.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -502,7 +469,6 @@ pub struct Config {
     /// For each ability the model that answers when a program names none, then its backups.
     pub uses: BTreeMap<String, Vec<String>>,
     pub settings: Settings,
-    pub local: LocalSettings,
     pub tools: Vec<ToolServer>,
     /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
     pub comfy_folder: String,
@@ -533,7 +499,6 @@ impl Config {
             aliases,
             apps: list(data, "apps"),
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
-            local: data.get("local").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
             comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
             pending_keys: list(data, "pending_keys"),
@@ -555,9 +520,6 @@ impl Config {
         map.insert("apps".into(), serde_json::to_value(&self.apps).unwrap_or_default());
         map.insert("uses".into(), serde_json::to_value(&self.uses).unwrap_or_default());
         map.insert("settings".into(), serde_json::to_value(&self.settings).unwrap_or_default());
-        if self.local != LocalSettings::default() {
-            map.insert("local".into(), serde_json::to_value(&self.local).unwrap_or_default());
-        }
         if !self.tools.is_empty() {
             map.insert("tools".into(), serde_json::to_value(&self.tools).unwrap_or_default());
         }

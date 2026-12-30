@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { abilityLines, allowedServices, downloaded, inUse, moment, suggested, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
+import { abilityLines, allowedServices, downloaded, inUse, moment, wav, choices, dollarsToMicro, everyDay, modelFor, modelLines, money, perMillion, presetForKey, pricesFrom, sumMoney, toggleService, trialModel } from './logic.ts';
 import { asCurl, snippets } from './snippets.ts';
 import type { Alias, OfferedModel, Preset, Provider, ReadyModel, Service, Uses } from './types.ts';
 
@@ -119,10 +119,3 @@ test('a recording becomes a wav file', () => {
   assert.deepEqual([...new Int16Array(file.buffer, 44)], [0, 32767, -32767]);
 });
 
-test('the model suggested for this computer is the biggest that runs well', () => {
-  const model = (id: string, need: number, fit: string) => ({ id, need, fit }) as ReadyModel;
-  assert.equal(suggested([model('s', 2, 'fits'), model('m', 5, 'swap'), model('l', 9, 'slower')], true), 'm');
-  assert.equal(suggested([model('m', 5, 'too_big'), model('s', 2, 'slower')], true), 's');
-  assert.equal(suggested([model('s', 2 ** 31, 'fits'), model('l', 2 ** 34, 'fits')], false), 's', 'the processor alone is slow');
-  assert.equal(suggested([], true), '');
-});

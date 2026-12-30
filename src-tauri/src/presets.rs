@@ -6,7 +6,6 @@ use serde::Serialize;
 pub const ALL_SERVICES: &[&str] = &crate::config::SERVICES;
 const CHAT: &[&str] = &["chat", "vision", "reasoning"];
 const CHAT_EMBED: &[&str] = &["chat", "vision", "reasoning", "embeddings"];
-const CHAT_EMBED_RANK: &[&str] = &["chat", "vision", "reasoning", "embeddings", "rerank"];
 const OPENAI_VOICES: &[&str] = &[
     "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar",
 ];
@@ -320,16 +319,6 @@ pub const PRESETS: &[Preset] = &[
         key_optional: true,
         address_hint: "http://127.0.0.1:8188",
         description: "Pictures with Stable Diffusion, Flux, Qwen Image and Z-Image. Your own copy, installed or portable: the Hub starts it when it is needed.",
-        ..BASE
-    },
-    // The engine the Hub runs itself (local.rs). It has a page of its own, so it is not in the list to add.
-    Preset {
-        id: "this-computer",
-        name: "This computer",
-        category: "own",
-        services: CHAT_EMBED_RANK,
-        key_optional: true,
-        description: "Models the Hub runs itself, with llama.cpp.",
         ..BASE
     },
     // The two below are not in the catalog any more ("legacy"): LM Studio and Ollama (Local)

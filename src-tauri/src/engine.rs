@@ -1,4 +1,4 @@
-//! Programs that run models on this computer (llama.cpp first). The Hub runs no model itself: it
+//! Programs the Hub gets or starts for the user: ComfyUI, and what tools need. It
 //! downloads a fixed version, checks it, starts it for itself only and ends it when it ends.
 
 use std::fs;
@@ -246,6 +246,7 @@ impl Running {
         })
     }
 
+    #[cfg(test)]
     pub fn id(&self) -> u32 {
         self.child.id()
     }
@@ -429,47 +430,5 @@ mod tests {
         assert!(!alive(pid));
         assert!(Running::start(Path::new("no-such-program-here"), &[], &[], &home.join("log.txt")).is_err());
         fs::remove_dir_all(home).unwrap();
-    }
-
-    /// The real llama.cpp on the processor, by hand, with a small model in .local/engine/models:
-    /// cargo test the_real_llama -- --ignored --nocapture
-    #[tokio::test]
-    #[ignore = "downloads llama.cpp and needs a model"]
-    async fn the_real_llama_serves_a_folder_of_models() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/engine");
-        let package = Package {
-            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13805/llama-b13805-bin-win-cpu-x64.zip".into(),
-            size: 27822940,
-            sha256: "af28a189f4e95251f042aae6cca8a7574164f8bab1f3884db5403ef808d5a1fd".into(),
-        };
-        let started = std::time::Instant::now();
-        let client = crate::upstream::download_client();
-        let program = install(&client, &[package], &home.join("llama-b13805-cpu"), "llama-server", &AtomicBool::new(false), |_| {}).await.unwrap();
-        println!("installed after {:?}: {}", started.elapsed(), program.display());
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let args: Vec<String> = ["--host", "127.0.0.1", "--port", &port.to_string(), "--models-max", "1", "--threads", "4", "--ctx-size", "2048", "--models-dir"]
-            .iter().map(|a| a.to_string()).chain([home.join("models").canonicalize().unwrap().display().to_string().replace(r"\\?\", "")]).collect();
-        let mut running = Running::start(&program, &args, &[("LLAMA_API_KEY", "test-key")], &home.join("llama.log")).unwrap();
-        let base = format!("http://127.0.0.1:{port}");
-        let client = reqwest::Client::new();
-        let started = std::time::Instant::now();
-        while !client.get(format!("{base}/health")).send().await.is_ok_and(|r| r.status() == 200) {
-            assert!(running.ended().is_none() && started.elapsed().as_secs() < 30, "see .local/engine/llama.log");
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        println!("ready after {:?}", started.elapsed());
-        let body = |model: &str| serde_json::json!({"model": model, "max_tokens": 24, "messages": [{"role": "user", "content": "Say hello."}]});
-        assert_eq!(client.post(format!("{base}/v1/chat/completions")).json(&body("x")).send().await.unwrap().status(), 401, "only the Hub may use it");
-        let models: serde_json::Value = client.get(format!("{base}/models")).bearer_auth("test-key").send().await.unwrap().json().await.unwrap();
-        println!("{models:#}");
-        let id = models["data"][0]["id"].as_str().unwrap();
-        let started = std::time::Instant::now();
-        let answer: serde_json::Value = client.post(format!("{base}/v1/chat/completions")).bearer_auth("test-key").json(&body(id)).send().await.unwrap().json().await.unwrap();
-        println!("loaded and answered after {:?}: {}", started.elapsed(), answer["choices"][0]["message"]["content"]);
-        assert!(!answer["choices"][0]["message"]["content"].as_str().unwrap().is_empty());
-        drop(running);
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let left = Command::new("tasklist").args(["/FI", "IMAGENAME eq llama-server.exe", "/NH"]).output().unwrap();
-        println!("left running: {}", String::from_utf8_lossy(&left.stdout).trim());
     }
 }

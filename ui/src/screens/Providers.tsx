@@ -14,6 +14,8 @@ const GROUPS: [Preset['category'], string][] = [
   ['unofficial', 'Free voices, no account, unofficial'],
 ];
 
+const KINDS: Service[] = ['chat', 'vision', 'images', 'video', 'tts', 'stt', 'decision', 'embeddings', 'rerank'];
+
 const NoKeyYet = ({ onAdded }: { onAdded: (p: Provider) => void }) => (
   <div className="flex items-start justify-between gap-4 rounded-xl border border-line bg-panel p-4">
     <span><b>No key yet?</b><span className="block text-[13px] text-muted">Sign in to OpenRouter in your browser. Its key comes by itself.</span></span>
@@ -25,7 +27,9 @@ function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void;
   const { presets } = useHub();
   const [key, setKey] = useState('');
   const [state, setState] = useState({ busy: false, error: '' });
+  const [able, setAble] = useState<Service | null>(null);
   const found = presetForKey(key, presets);
+  const shown = presets.filter((p) => !able || p.services.includes(able));
   const add = async () => {
     if (!found || state.busy) return;
     setState({ busy: true, error: '' });
@@ -43,14 +47,21 @@ function Choose({ onChoose, onAdded, onClose }: { onChoose: (p: Preset) => void;
       </form>
       {state.error && <div className="mb-4"><Note tone="bad">{state.error}</Note></div>}
       <div className="mb-5"><NoKeyYet onAdded={onAdded} /></div>
-      {GROUPS.map(([category, title]) => (
+      <div role="group" aria-label="What it should do" className="mb-4 flex flex-wrap items-center gap-1">
+        <span className="mr-1 font-semibold">What do you need?</span>
+        {[null, ...KINDS].map((s) => (
+          <button key={s ?? 'all'} type="button" aria-pressed={able === s} onClick={() => setAble(s)}
+            className={cx('rounded-lg px-2.5 py-1', able === s ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-raised')}>{s ? SERVICE_LABELS[s] : 'Everything'}</button>
+        ))}
+      </div>
+      {GROUPS.filter(([category]) => shown.some((p) => p.category === category)).map(([category, title]) => (
         <div key={category} className="mb-4">
           <h3 className="mb-2 font-semibold text-muted">{title}</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {presets.filter((p) => p.category === category).map((p) => (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-2">
+            {shown.filter((p) => p.category === category).map((p) => (
               <button key={p.id} type="button" onClick={() => onChoose(p)} className="flex items-start gap-3 rounded-lg border border-line p-3 text-left hover:border-accent">
                 <Mark name={p.name} />
-                <span className="min-w-0"><b>{p.name}</b><span className="block text-[13px] text-muted">{p.description}</span></span>
+                <span className="min-w-0"><b>{p.name}</b><span className="block text-[13px] text-muted">{p.description}</span><span className="mt-1 block"><Chips services={p.services} /></span></span>
               </button>
             ))}
           </div>
@@ -236,8 +247,7 @@ function Editor({ provider, preset, onAdded, onDone }:
 }
 
 export default function Providers() {
-  const { all, presets, reload, go } = useHub();
-  const own = all.providers.filter((p) => p.preset === 'this-computer');
+  const { all, presets, reload } = useHub();
   const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState<{ provider: Provider | null; preset: Preset } | null>(null);
   const presetOf = (id: string) => presets.find((p) => p.id === id) ?? presets.find((p) => p.id === (id.startsWith('ollama') ? 'ollama-local' : id.startsWith('lmstudio') ? 'lmstudio-local' : 'custom'))!;
@@ -245,17 +255,10 @@ export default function Providers() {
   if (open) return <Editor onAdded={added} key={open.provider?.id ?? 'new'} provider={open.provider} preset={open.preset} onDone={() => setOpen(null)} />;
   return (
     <Screen title="Providers" about="Where your models come from: online accounts, and servers on your own computers." side={<Button look="main" onClick={() => setChoosing(true)}>Add a provider</Button>}>
-      {([[true, 'Local'], [false, 'Cloud']] as const).map(([local, title]) => (local || all.providers.some((p) => !p.local)) && <section key={title}>
+      {([[true, 'Local'], [false, 'Cloud']] as const).map(([local, title]) => all.providers.some((p) => p.local === local) && <section key={title}>
       <h2 className="mb-2 font-semibold text-muted">{title}</h2>
-      <div className="grid grid-cols-2 gap-3">
-        {local && (
-          <button type="button" onClick={() => go('computer')} className="flex items-start gap-3 rounded-xl border border-line bg-panel p-4 text-left hover:border-accent">
-            <Mark name="This computer" />
-            <span className="min-w-0 flex-1"><b>This computer</b> {own.length > 0 && <span className="text-muted">· {own.reduce((n, p) => n + p.models.length, 0)} on</span>}
-              <span className="block text-[13px] text-muted">Models the Hub runs by itself: free, private, no other program needed.</span></span>
-          </button>
-        )}
-        {all.providers.filter((p) => p.local === local && !own.includes(p)).map((p) => {
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3">
+        {all.providers.filter((p) => p.local === local).map((p) => {
           const trouble = all.troubles.find((t) => t.model.startsWith(`${p.id}/`));
           const kinds = allowedServices([...new Set(p.models.flatMap((m) => m.services))]).filter((s) => p.models.some((m) => m.services.includes(s)));
           return (

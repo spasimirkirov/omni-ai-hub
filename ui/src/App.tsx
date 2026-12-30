@@ -5,7 +5,6 @@ import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
 import Home from './screens/Home.tsx';
 import Ability from './screens/Ability.tsx';
-import Computer from './screens/Computer.tsx';
 import type { Wanted } from './screens/Playground.tsx';
 import Playground from './screens/Playground.tsx';
 import Providers from './screens/Providers.tsx';
@@ -76,7 +75,7 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
     <div className="grid h-full grid-cols-[190px_1fr]">
       <nav aria-label="Main" className="flex min-h-0 flex-col gap-0.5 overflow-auto border-r border-line bg-panel p-3">
         <div className="flex items-center gap-2 px-2 pt-1 pb-3 text-[16px] font-bold"><img src={logo} alt="" className="size-6" />Omni AI Hub</div>
-        {FIRST.map(([id, name]) => <Item key={id} here={id === (place === 'computer' ? 'providers' : place)} onClick={() => go(id)} name={name} />)}
+        {FIRST.map(([id, name]) => <Item key={id} here={id === place} onClick={() => go(id)} name={name} />)}
         <Abilities place={place} go={go} />
         {LAST.map(([id, name]) => <Item key={id} here={id === place} onClick={() => go(id)} name={name} />)}
         <div className="mt-auto"><Update /></div>
@@ -92,7 +91,6 @@ function Frame({ place, wanted, go }: { place: Place; wanted: Wanted; go: (p: Pl
       <main className="min-h-0 overflow-auto">
         <Safe key={place}>
           {place === 'home' && <Home />}
-          {place === 'computer' && <Computer />}
           {place === 'providers' && <Providers />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections />}

@@ -75,8 +75,6 @@ pub struct AppState {
     pub download: reqwest::Client,
     pub usage: Option<Arc<Usage>>,
     pub health: Health,
-    /// The models the Hub runs itself. Not under Pal Engine.
-    pub local: OnceLock<Arc<crate::local::Local>>,
     /// The user's ComfyUI. Not under Pal Engine.
     pub comfy: OnceLock<Arc<crate::comfy::Comfy>>,
     pub films: video::Films,
@@ -102,7 +100,6 @@ impl AppState {
             download: crate::upstream::download_client(),
             usage,
             health: Health::default(),
-            local: OnceLock::new(),
             comfy: OnceLock::new(),
             films: Default::default(),
             unknown: Mutex::default(),
@@ -280,8 +277,7 @@ async fn given_models(state: &Shared, provider: &Provider) -> Result<Vec<GivenMo
 
 async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
     let config = state.store.config();
-    let there = config.providers.iter().filter(|p| !state.pal || p.preset != crate::local::PRESET);
-    let jobs = there.map(|p| async move { (p, given_models(state, p).await) });
+    let jobs = config.providers.iter().map(|p| async move { (p, given_models(state, p).await) });
     let (mut data, mut errors) = (Vec::new(), Vec::new());
     let allowed = |services: &[String]| -> Vec<String> {
         services.iter().filter(|s| caller.allows_service(s) && (!state.pal || PAL_SERVICES.contains(&s.as_str()))).cloned().collect()

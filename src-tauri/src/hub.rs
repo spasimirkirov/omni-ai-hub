@@ -22,11 +22,10 @@ use tower::ServiceExt;
 
 use crate::connect::Asking;
 use crate::config::{
-    key_hint, new_app_key, sha256_hex, unique_id, validate_alias, validate_provider, Alias, AppEntry, LocalSettings, ModelEntry, Provider,
+    key_hint, new_app_key, sha256_hex, unique_id, validate_alias, validate_provider, Alias, AppEntry, ModelEntry, Provider,
     DEFAULT_PORT, MAX_KEY_CHARS, SERVICES,
 };
 use crate::presets::{preset_for, CUSTOM, PRESETS};
-use crate::local::{self, Local};
 use crate::programs::{ProgramView, Starter};
 use crate::catalog;
 use crate::routing::{split_model, Trouble};
@@ -153,10 +152,6 @@ fn app_vault_id(id: &str) -> String {
 }
 
 impl Hub {
-    fn local(&self) -> &Arc<Local> {
-        self.state.local.get().expect("it is set before the window opens")
-    }
-
     fn view(&self, provider: &Provider, pending: &[String]) -> ProviderView {
         let key = self.store.key(&provider.id);
         ProviderView {
@@ -532,10 +527,7 @@ struct Offers {
 #[tauri::command]
 async fn offers(hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
     let config = hub.store.config();
-    let _ = hub.local().refresh();
-    let own = config.providers.iter().filter(|p| p.preset == local::PRESET).map(|p| Offers { provider: p.id.clone(), models: hub.local().offers(), problem: None });
-    let own: Vec<Offers> = own.collect();
-    let looks = config.providers.iter().filter(|p| p.preset != local::PRESET).map(|provider| {
+    let looks = config.providers.iter().map(|provider| {
         let (client, key) = (hub.state.client.clone(), hub.store.key(&provider.id));
         async move {
             let look = tokio::time::timeout(Duration::from_secs(12), list_models(&client, provider, &key)).await;
@@ -547,7 +539,7 @@ async fn offers(hub: State<'_, Hub>) -> Answer<Vec<Offers>> {
             Offers { provider: provider.id.clone(), models, problem }
         }
     });
-    Ok(own.into_iter().chain(futures_util::future::join_all(looks).await).collect())
+    Ok(futures_util::future::join_all(looks).await)
 }
 
 /// What a local engine is doing now (live.rs), and its log lines after `after`.
@@ -557,12 +549,6 @@ async fn engine_live(hub: State<'_, Hub>, id: String, after: Option<u64>) -> Ans
     crate::live::look(&hub.state.client, &provider, &hub.store.key(&id), after).await
 }
 
-/// The models the Hub runs itself: what is there, what fits, what is being downloaded.
-#[tauri::command]
-async fn local_view(hub: State<'_, Hub>) -> Answer<local::View> {
-    Ok(hub.local().view().await)
-}
-
 /// How many tokens a model, or the smallest one behind a name, can read. None when nobody says.
 #[tauri::command(async)]
 fn context_size(hub: State<'_, Hub>, model: String) -> Option<u64> {
@@ -570,56 +556,8 @@ fn context_size(hub: State<'_, Hub>, model: String) -> Option<u64> {
     let ids: Vec<String> = config.alias(&model).map_or_else(|| vec![model.clone()], |a| a.targets.iter().map(|t| t.model.clone()).collect());
     ids.iter().filter_map(|id| {
         let (provider, name) = split_model(id)?;
-        let provider = config.provider(provider)?;
-        if provider.preset == "this-computer" { hub.local().context(name) } else { catalog::context(provider, name) }
+        catalog::context(config.provider(provider)?, name)
     }).min()
-}
-
-/// Reads the folders again.
-#[tauri::command(async)]
-fn local_refresh(hub: State<'_, Hub>) -> Answer<()> {
-    hub.local().refresh()
-}
-
-#[tauri::command]
-async fn local_live(hub: State<'_, Hub>, after: Option<u64>) -> Answer<Value> {
-    hub.local().live(after).await
-}
-
-#[tauri::command(async)]
-fn local_install(hub: State<'_, Hub>, build: String) -> Answer<()> {
-    hub.local().install(&build)
-}
-
-#[tauri::command(async)]
-fn local_get(hub: State<'_, Hub>, model: String) -> Answer<()> {
-    hub.local().get(&model)
-}
-
-#[tauri::command(async)]
-fn local_cancel(hub: State<'_, Hub>, id: String) {
-    hub.local().cancel(&id);
-}
-
-#[tauri::command]
-async fn local_delete(hub: State<'_, Hub>, model: String) -> Answer<()> {
-    hub.local().delete(&model).await
-}
-
-#[tauri::command]
-async fn local_unload(hub: State<'_, Hub>, model: Option<String>) -> Answer<()> {
-    hub.local().unload(model.as_deref()).await
-}
-
-#[tauri::command]
-async fn local_save(hub: State<'_, Hub>, settings: LocalSettings) -> Answer<()> {
-    hub.local().save(settings).await?;
-    Ok(())
-}
-
-#[tauri::command(async)]
-fn local_open_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
-    app.opener().open_path(hub.local().open_folder()?.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Minutes after which a ComfyUI the Hub started ends when nobody asks for pictures.
@@ -1163,7 +1101,6 @@ fn quit(app: AppHandle) {
 fn leave(app: &AppHandle) {
     if let Some(hub) = app.try_state::<Hub>() {
         hub.usage.flush();
-        hub.local().end();
         hub.comfy().end();
         hub.tools.end();
     }
@@ -1229,11 +1166,6 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.comfy.set(comfy.clone());
     let made = local_dir.clone();
     let tools = Arc::new(Tools::new(local_dir.join("tools"), store.clone()));
-    let local = Arc::new(Local::new(local_dir, store.clone()));
-    if let Err(problem) = local.refresh() {
-        warn!("The models on this computer were not read: {problem}");
-    }
-    let _ = state.local.set(local);
     let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
@@ -1301,7 +1233,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         })
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
-            context_size, local_view, local_refresh, local_live, local_install, local_get, local_cancel, local_delete, local_unload, local_save, local_open_folder,
+            context_size,
             address_look, address_get,
             comfy_view, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             tools_view, tools_read, tools_add, tools_install, tools_bundle, tools_search, tools_remove, tools_switch, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,

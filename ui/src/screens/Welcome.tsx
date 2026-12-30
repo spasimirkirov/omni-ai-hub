@@ -48,7 +48,7 @@ export default function Welcome() {
   };
   const signedIn = (provider: Provider) => { setAdded(provider); void reload(); };
   const choose = (next: Way) => { setWay(next); setChosen(''); setError(''); };
-  const finish = async (to?: 'providers' | 'computer') => {
+  const finish = async (to?: 'providers') => {
     await api.saveSettings({ welcomed: true }).catch((e) => setError(api.errorText(e)));
     if (to) go(to);
     await reload();
@@ -91,7 +91,7 @@ export default function Welcome() {
       {all.problems.map((p) => <Note key={p} tone="bad">{p}</Note>)}
       {all.providers.length > 0 && (
         <Note tone="good" side={<Button look="main" onClick={() => void finish()}>Continue</Button>}>
-          Your {all.providers.length} providers from the earlier version are here: {all.providers.map((p) => p.name).join(', ')}.
+          Already here: {all.providers.map((p) => p.name).join(', ')}.
         </Note>
       )}
       <div role="group" aria-label="How to begin" className="grid grid-cols-2 gap-2">
@@ -115,7 +115,6 @@ export default function Welcome() {
       {way === 'local' && (
         <Card title="Models on this computer" side={<Button onClick={look} busy={!found}>Look again</Button>}>
           <div className="flex flex-col gap-3">
-            <Note side={<Button look="main" onClick={() => void finish('computer')}>Choose a model</Button>}><b>The Hub can run models by itself.</b> It looks at your computer and shows which ones fit. No other program is needed.</Note>
             {found?.map((f) => (
               <Note key={f.preset} tone="good" side={<Button look="main" busy={busy === f.preset} disabled={!!busy} onClick={() => void add(f.preset, '')}>Use it</Button>}>
                 {f.name} is running on this computer with {f.models} {f.models === 1 ? 'model' : 'models'}. No key needed.
@@ -123,7 +122,7 @@ export default function Welcome() {
             ))}
             {found && !found.length && (
               <>
-                <p className="text-muted">Or use another program: install one of these, download a model in it, start it and look again.</p>
+                <p className="text-muted">Install one of these, download a model in it, start it and look again.</p>
                 <div className="flex gap-4"><Link url="https://ollama.com/download">Get Ollama</Link><Link url="https://lmstudio.ai/download">Get LM Studio</Link></div>
                 <p className="text-[13px] text-muted">In LM Studio also turn on its server: Developer › Start Server.</p>
               </>

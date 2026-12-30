@@ -1,10 +1,10 @@
 import { gigabytes } from './live.ts';
-import type { Local } from './types.ts';
+import type { Job } from './types.ts';
 import { Button, Note } from './ui.tsx';
 
 export const download = (bytes: number) => (bytes < 2 ** 30 ? `${Math.round(bytes / 2 ** 20)} MB` : gigabytes(bytes));
 
-export function Progress({ job, onCancel }: { job: Local['jobs'][number]; onCancel: () => void }) {
+export function Progress({ job, onCancel }: { job: Job; onCancel: () => void }) {
   const name = job.id === 'engine' ? 'The engine' : job.id;
   if (job.problem) return <Note tone="bad" side={<Button onClick={onCancel}>OK</Button>}>{name}: {job.problem}</Note>;
   const part = job.size ? Math.min(100, (100 * job.done) / job.size) : 0;

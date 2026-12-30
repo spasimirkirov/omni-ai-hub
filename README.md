@@ -45,9 +45,7 @@ leaves it running in the tray.
   DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Ollama, LM Studio and Basalt on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
-- **Models that run on this computer, with nothing else to install:** the Hub downloads
-  [llama.cpp](https://github.com/ggml-org/llama.cpp) for your graphics card or processor, shows which models fit in your
-  memory, and loads one when a program asks for it. One loaded model serves every program. [Details](docs/local-models.md)
+- **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
   embeddings, reranking and decision.
 - **One menu for each thing a model can do:** Chat, Vision, Pictures, Voice, Hearing, Decisions. Choose who does it
@@ -115,8 +113,6 @@ on a model. A model that does not exist is an error, never quietly another one.
   which app and model, how many tokens, how long, what it cost.
 - Once a day the app downloads the public price list of [models.dev](https://models.dev), so that
   costs stay current. Nothing about you is sent, and Settings can turn it off.
-- An engine for local models is one exact version, checked by its SHA-256, and so are the models in our list. It listens on
-  `127.0.0.1` with a new random key at every start, and ends with the Hub.
 
 ## Development
 
