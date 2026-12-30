@@ -79,7 +79,8 @@ leaves it running in the tray.
 - **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
-- **A playground** for every kind of model, with two chat models side by side.
+- **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:
+  something new, or anything you made or uploaded. Your chat model corrects the prompt first. Programs can ask for the same. [How it works](docs/comfyui.md#from-the-playground)
 
 The full plan is in the
 [design document](docs/superpowers/specs/2026-12-28-omni-ai-hub-design.md).

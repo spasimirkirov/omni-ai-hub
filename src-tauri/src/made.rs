@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 fn folder(dir: &Path, kind: &str) -> Result<PathBuf, String> {
     match kind {
-        "images" | "videos" => Ok(dir.join("generated").join(kind)),
+        "images" | "videos" | "uploads" => Ok(dir.join("generated").join(kind)),
         _ => Err("Unknown kind".into()),
     }
 }
@@ -55,6 +55,16 @@ pub fn place(dir: &Path, kind: &str, session: Option<&str>) -> Result<PathBuf, S
     Ok(one.unwrap_or(all))
 }
 
+/// What was made and what the user gave, the newest first.
+pub fn list(dir: &Path, most: usize) -> Vec<String> {
+    let inside = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
+    let mut all: Vec<_> = ["images", "videos", "uploads"].iter().filter_map(|kind| folder(dir, kind).ok()).flat_map(inside).flat_map(inside)
+        .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "webp", "gif", "mp4", "webm"].contains(&e)))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).collect();
+    all.sort_by(|a, b| b.cmp(a));
+    all.into_iter().take(most).map(|(_, p)| p.display().to_string()).collect()
+}
+
 /// One of our own files, and nothing else on this computer.
 pub fn read(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
     let gone = "This file is not there any more";
@@ -85,6 +95,12 @@ mod tests {
             assert!(keep(&dir, "images", wrong, b"x").is_err());
         }
         assert!(keep(&dir, "../x", moment, b"x").is_err());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let given = keep(&dir, "uploads", moment, b"\x89PNG").unwrap();
+        std::fs::write(given.with_file_name("notes.txt"), "x").unwrap();
+        let all = list(&dir, 10);
+        assert_eq!((all.len(), all[0].as_str()), (4, given.to_str().unwrap()), "the newest first, only pictures and videos");
+        assert_eq!(list(&dir, 2).len(), 2);
         assert_eq!(place(&dir, "images", Some(moment)).unwrap(), dir.join("generated/images").join(moment));
         assert_eq!(place(&dir, "images", Some("2020-01-01_00-00-00")).unwrap(), dir.join("generated/images"));
         std::fs::remove_dir_all(dir).unwrap();

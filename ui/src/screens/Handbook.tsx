@@ -56,7 +56,7 @@ const CHAPTERS: Chapter[] = [
   {
     id: 'images',
     what: 'Makes a picture from words. Many can also change a picture: another background, other clothes, another style.',
-    when: 'For drawings, characters, posters and photos. In the Playground just say what you want to see.',
+    when: 'For drawings, characters, posters and photos. In the Playground, under Pictures or in the chat, just say what you want to see.',
     here: [
       { need: 'Quick, new pictures and changes', name: 'FLUX.2 Klein 4B', get: 'comfyui/flux2-klein-4b', why: 'Four steps. Takes several pictures at once.', size: '16 GB', from: ['comfyui'], best: true },
       { need: 'Photos and people', name: 'Z-Image Turbo', get: 'comfyui/z-image-turbo', why: 'Also text in the picture. Only new pictures.', size: '14.6 GB', from: ['comfyui'] },
@@ -69,7 +69,11 @@ const CHAPTERS: Chapter[] = [
       { need: 'Quick drafts', name: 'FLUX Klein', from: ['openrouter', 'deepinfra'] },
       { need: 'The best quality', name: 'GPT Image, Gemini image models, Seedream, FLUX', from: ['openrouter', 'openai'], best: true },
     ],
-    tips: ['The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
+    tips: [
+      'Playground, Pictures: press New for a new picture, or choose one you made or uploaded and say what should change. What was just made is chosen by itself, so you go on from it.',
+      'Write as you talk, in your own language and with typos: “Write my prompt better first” lets your chat model correct it before the picture is made. Under the picture you can read what it wrote.',
+      'A LoRA teaches a model a style or a character. New ones are under Providers, ComfyUI, Get LoRAs. Many need a sign-in to Civitai: Providers, LoRAs.',
+      'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
   },
   {
     id: 'tts',
@@ -79,14 +83,14 @@ const CHAPTERS: Chapter[] = [
       { need: 'Natural and simple', name: 'Kokoro', get: 'kokoro/kokoro-82m', why: 'English, Spanish, French, Italian, Portuguese, Hindi, Japanese, Chinese.', size: '0.35 GB', from: ['kokoro'], best: true },
       { need: 'One voice in every language', name: 'Supertonic', get: 'supertonic/supertonic-3', why: '31 languages, Bulgarian too.', size: '0.4 GB', from: ['supertonic'], best: true },
       { need: 'Characters', name: 'Kitten', get: 'kitten/kitten-tts-2-mini', why: '73 voices in 16 languages: a grandmother, an officer, a blues singer, a sports announcer.', size: '0.15 GB', from: ['kitten'] },
-      { need: 'A voice of your own', name: 'MOSS', get: 'moss/moss-tts-nano', why: 'Learns it from some seconds of recording. 20 languages.', size: '0.75 GB', from: ['moss'] },
+      { need: 'A copy of your own voice', name: 'MOSS', get: 'moss/moss-tts-nano', why: 'The only one here that learns a voice, from 5 to 20 seconds of recording. 20 languages. Slower than the others.', size: '0.75 GB', from: ['moss'] },
       { need: 'The lightest and quickest', name: 'Piper', why: 'Many languages. Sounds simpler.', size: '60 MB a voice', from: ['piper'] },
     ],
     online: [
       { need: 'Feeling and expression', name: 'ElevenLabs', from: ['elevenlabs'], best: true },
       { need: 'Free, over 300 voices', name: 'Edge voices', why: 'Unofficial: Microsoft can close them at any time.', from: ['edge'] },
     ],
-    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card.'],
+    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic and Kokoro get quicker. Piper is quick enough without it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
   },
   {
     id: 'stt',
@@ -137,7 +141,7 @@ const CHAPTERS: Chapter[] = [
     when: 'For a few seconds of movement. It is the heaviest thing a computer can be asked for.',
     here: [{ need: 'From words or from a picture', name: 'Wan 2.2 5B', get: 'comfyui/wan2.2-5b', why: 'A few seconds of video take minutes. Best with 12 GB or more on the card.', size: '18 GB', from: ['comfyui'], best: true }],
     online: [{ need: 'Better quality, no waiting for your card', name: 'The video models of OpenRouter', why: 'One video can cost a few dollars. The chat asks every time.', from: ['openrouter'], best: true }],
-    tips: ['In the Playground make a picture first, then say what should happen in it.'],
+    tips: ['Playground, Video: choose a picture and say what should happen in it. That works better than words alone.', 'Choose a video, and the new one goes on from its last moment.', 'Only the models on this computer start from a picture here.'],
   },
 ];
 
@@ -190,6 +194,12 @@ function How() {
           <div><p className="mb-2 font-medium">Online</p><List><li>The strongest models, on any computer.</li><li>Paid by use. The Hub counts it under Usage.</li><li>What you send goes to that provider.</li></List></div>
         </div>
         <p className="mt-4 max-w-[90ch] text-muted">You can mix them: a small model here for every day, and a large one online for hard questions.</p>
+      </Card>
+      <Card title="More than one computer" side={<Button onClick={() => go('providers')}>Open Providers</Button>}>
+        <List>
+          <li>Another computer at home can help: one model for Chat here, one for Vision there. Under Providers press “Another Ollama”, or LM Studio, ComfyUI or Basalt, and enter its address. The card says what to turn on there.</li>
+          <li>The Hub makes room, starts programs and downloads files only on this computer. The others are only asked.</li>
+        </List>
       </Card>
       <Card title="Memory of the graphics card" side={<Button onClick={() => go('status')}>Open Status</Button>}>
         <List>
@@ -382,8 +392,12 @@ const HELP: [string, ReactNode][] = [
   ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Status shows when it is ready.'],
   ['Every answer is slow', 'The model is probably too big for the card and a part of it works in the memory of the computer. Take a smaller one, or a smaller context.'],
   ['It forgets the beginning of a long chat', 'The chat is longer than the model can keep in mind. Type /compact in the Playground: the older part is summed up.'],
+  ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New.'],
+  ['A picture is not what I asked for', 'Under Playground, Pictures open “The prompt it got”. If your chat model changed your wish, turn off “Write my prompt better first”, or say it in shorter sentences.'],
   ['It says it cannot search or open files', 'Turn on the tool under the message. If it still does not use it, the model cannot call tools: take one from this book.'],
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],
+  ['The Edge voices closed the connection', 'Microsoft does that at times. The Hub tries five times by itself. Try again in a minute, or take another voice.'],
+  ['A LoRA cannot be downloaded', 'Its maker wants an account. Sign in to Civitai under Providers, LoRAs, and tick “Stay connected” there, or the sign-in lasts an hour.'],
   ['A download does not go on', 'Downloads shows how far each one is and what went wrong. There you can stop it. Start it again from where you began it.'],
   ['The window is closed, but programs still work', 'The ✕ only hides the window. “Close Omni AI Hub” at the bottom left ends it.'],
 ];

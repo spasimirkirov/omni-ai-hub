@@ -39,7 +39,7 @@ export function IconButton({ icon: Icon, name, on, className, children, ...rest 
 }
 
 /** Opens above its button and closes by a click beside it or Escape. */
-export function Popover({ button, children, className }: { button: (open: boolean, flip: () => void) => ReactNode; children: ReactNode; className?: string }) {
+export function Popover({ button, children, className }: { button: (open: boolean, flip: () => void) => ReactNode; children: ReactNode | ((close: () => void) => ReactNode); className?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,7 +53,7 @@ export function Popover({ button, children, className }: { button: (open: boolea
   return (
     <div ref={ref} className="relative">
       {button(open, () => setOpen(!open))}
-      {open && <div className={cx('absolute bottom-full left-0 z-20 mb-2 rounded-2xl border border-line bg-panel p-2 shadow-2xl', className)}>{children}</div>}
+      {open && <div className={cx('absolute bottom-full left-0 z-20 mb-2 rounded-2xl border border-line bg-panel p-2 shadow-2xl', className)}>{typeof children === 'function' ? children(() => setOpen(false)) : children}</div>}
     </div>
   );
 }

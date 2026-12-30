@@ -48,6 +48,7 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
                 Json(json!({"ok": true, "tries": tries})).into_response()
             }
         }
+        "/v1/chat/completions" if request["model"] == "writer" => Json(json!({"choices": [{"message": {"content": "Make the car red"}, "finish_reason": "stop"}]})).into_response(),
         "/v1/chat/completions" if request["model"] == "broken" => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "oops"}}))).into_response()
         }
@@ -130,8 +131,12 @@ async fn start_gateway(providers: Vec<Provider>, keys: &[(&str, &str)]) -> Gatew
 
 /// `pal`: as Pal Engine starts it.
 async fn gateway(providers: Vec<Provider>, keys: &[(&str, &str)], pal: bool) -> Gateway {
+    gateway_of(Config { providers, ..Config::default() }, keys, pal).await
+}
+
+async fn gateway_of(config: Config, keys: &[(&str, &str)], pal: bool) -> Gateway {
     let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
-    save_config(&Config { providers, ..Config::default() }, &path).unwrap();
+    save_config(&config, &path).unwrap();
     let vault: Arc<dyn Vault> = Arc::new(MemoryVault::with(keys));
     let state = AppState::new(Arc::new(Store::new(vault, path, vec![])), None, TOKEN.into(), pal).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -547,5 +552,38 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
         let _ = gateway.post("/v1/chat/completions", json!({"model": "far/a", "messages": []})).send().await.unwrap();
         let list = seen.lock().unwrap().join(", ");
         assert_eq!(list, if on { "load a, ask a, load small, ask small, unload a, load b, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
+    }
+}
+
+#[tokio::test]
+async fn a_program_can_have_its_words_improved_and_go_on_from_its_last_picture() {
+    let (fake_url, seen) = start_fake().await;
+    let all = || vec![provider("a", "openai", &format!("{fake_url}/v1"), &[("gpt-image-1", &["images"]), ("writer", &["chat"])])];
+    // Pal Engine gets what it always got.
+    let pal = start_gateway(all(), &[("a", KEY_A)]).await;
+    assert_eq!(pal.post("/v1/hub/improve", json!({"text": "x"})).send().await.unwrap().status(), 404);
+    let old: Value = pal.post("/v1/images/generations", json!({"model": "a/gpt-image-1", "prompt": "a kar", "improve": true})).send().await.unwrap().json().await.unwrap();
+    assert_eq!(old["data"], json!([{"b64_json": "aGk="}]));
+
+    let uses = [("chat", "a/writer"), ("images", "a/gpt-image-1")].map(|(ability, model)| (ability.to_string(), vec![model.to_string()])).into();
+    let gw = gateway_of(Config { providers: all(), uses, ..Config::default() }, &[("a", KEY_A)], false).await;
+    let said: Value = gw.post("/v1/hub/improve", json!({"text": "mak the car red", "for": "change"})).send().await.unwrap().json().await.unwrap();
+    assert_eq!((said["text"].as_str(), said["model"].as_str()), (Some("Make the car red"), Some("a/writer")), "{said}");
+    assert_eq!(gw.post("/v1/hub/improve", json!({"text": "x", "for": "cake"})).send().await.unwrap().status(), 400);
+
+    let ask = |path: &'static str, body: Value| { let request = gw.post(path, body); async move { let answer = request.send().await.unwrap(); (answer.status().as_u16(), answer.json::<Value>().await.unwrap()) } };
+    let early = ask("/v1/images/edits", json!({"prompt": "x", "images": ["last"]})).await;
+    assert_eq!((early.0, early.1["error"]["code"].as_str()), (404, Some("picture_not_found")));
+    // Without a word the prompt reaches the model as it was written.
+    let plain = ask("/v1/images/generations", json!({"prompt": "a kar"})).await.1;
+    assert!(plain["data"][0].get("revised_prompt").is_none());
+    assert!(String::from_utf8_lossy(&seen.last().2).contains("a kar"));
+
+    let id = plain["data"][0]["id"].as_str().unwrap().to_string();
+    for name in ["last", &id] {
+        let (status, made) = ask("/v1/images/edits", json!({"prompt": "mak the car red", "images": [name], "improve": true})).await;
+        assert_eq!((status, made["data"][0]["revised_prompt"].as_str()), (200, Some("Make the car red. Keep everything else exactly as it is in the picture.")));
+        let sent = String::from_utf8_lossy(&seen.last().2).to_string();
+        assert!(sent.contains("Make the car red. Keep") && !sent.contains("improve"), "{sent}");
     }
 }

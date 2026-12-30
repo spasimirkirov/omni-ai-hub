@@ -26,6 +26,7 @@ Your program needs no keys of providers and no list of models.
 | chat, and questions about pictures | `POST /v1/chat/completions` | [9](#9-chat-and-vision) |
 | a long conversation made shorter | `POST /v1/hub/compact` | [9](#make-a-long-conversation-shorter) |
 | to make and change pictures | `POST /v1/images/generations`, `/v1/images/edits` | [10](#10-pictures) |
+| to correct what the user wrote | `POST /v1/hub/improve`, `"improve": true` | [10](#10-pictures) |
 | to make videos | `POST /v1/videos` | [11](#11-videos) |
 | quick decisions, search by meaning | `POST /v1/decisions`, `/v1/embeddings`, `/v1/rerank` | [12](#12-decisions-embeddings-reranking) |
 | what an error means | | [13](#13-errors-and-limits) |
@@ -176,8 +177,8 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 | `stt` | `language`, `prompt` |
 | `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
 | `compact` | `keep_tokens`, `compact_threshold`, `target_tokens`, `language`, `instructions` |
-| `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg`, `loras` |
-| `video` | `size`, `seconds` |
+| `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg`, `loras`, `improve` |
+| `video` | `size`, `seconds`, `improve` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
 
 `400 invalid_setting` says what is wrong. A voice is kept for the provider that was in use when you set it: with another one the Hub
@@ -345,7 +346,7 @@ POST /v1/audio/speech
 
 ### A voice from a recording
 
-With MOSS (`moss/moss-tts-nano`, [install it](#download) if it is missing) your program can have voices of its own:
+Only MOSS copies a voice on this computer; Kokoro, Piper, Supertonic, Kitten, Edge and TikTok speak with their own voices. With MOSS (`moss/moss-tts-nano`, [install it](#download) if it is missing) your program can have voices of its own:
 
 ```http
 POST /v1/audio/voices            multipart: name, file (5 to 20 seconds of one person speaking), consent=true
@@ -469,6 +470,17 @@ The answer is always `{ "created": …, "data": [{ "b64_json": "…" }] }`, neve
   `loras` can also be [remembered](#5-see-what-the-hub-gives-you) with the other settings for `images`.
 - **Change a picture:** `POST /v1/images/edits` as OpenAI's form (`image`, or `image[]` up to ten, and `prompt`), or as JSON with
   `"images": ["data:image/png;base64,…"]` (or `[{ "image_url": "data:…" }]`). No links and no `mask`: say in words what to change. It needs a model that can do it.
+- **Go on from a picture:** each picture has an `id` in the answer. Instead of sending it again write `"images": ["pic_…"]`, or `["last"]` for the
+  newest one your program was given. They work for `image` of a video too. The Hub keeps about the last forty in its memory until it is
+  closed; then comes `404 picture_not_found`, so keep the picture and send it.
+- **New, or a change?** Do not let a model guess. Show the user what the next words work on: nothing (then `/v1/images/generations`), or one of the
+  pictures they made or gave you (then `/v1/images/edits`). After each picture take the new one, so that they can go on from it.
+- **Better prompts:** `"improve": true` lets the chat model in use correct the words and write them the way picture models like them, in English.
+  It works for new pictures, changes and videos. What the model got is in `revised_prompt`: show it. When it does not work, the words stay as
+  they were. Without `improve` your prompt is not touched. Offer it as a switch; it can be
+  [remembered](#5-see-what-the-hub-gives-you) for `images` and `video`. To show the words before anything is made: `POST /v1/hub/improve` with
+  `{ "text": "a lihgthouse in the foog", "for": "picture" }` answers `{ "text": "…", "model": "…" }`. `for` is `picture`, `change`, `video`,
+  `video_from_picture`, or `message` for a chat message, which stays in its language.
 - On this computer the first picture can take minutes while the model is loaded. Show that it works, and set no short time limit.
 
 ## 11. Videos
@@ -483,7 +495,8 @@ POST /v1/videos/vid_…/cancel    only one that is made on this computer
 ```
 
 `status` is `queued`, `pending` or `in_progress`, then `completed`, `failed` (see `error`) or `expired`. Treat a word you do not know as
-"not ready yet". What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
+"not ready yet". To begin from a picture send it as `image` (`data:image/png;base64,…`); this works with the models on this computer. To go on from an
+earlier video, send its last frame. A video cannot be changed. `"improve": true` corrects the prompt first, as for [pictures](#10-pictures). What else can be sent: [Videos](videos.md#for-programs). Online one can cost a few dollars: ask the user every time.
 
 ## 12. Decisions, embeddings, reranking
 

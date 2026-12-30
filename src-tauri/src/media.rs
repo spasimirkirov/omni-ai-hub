@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use crate::calls::Call;
 use crate::config::Provider;
 use crate::elevenlabs;
+use crate::improve::{self, Purpose};
 use crate::tiktok;
 use crate::relay::mark;
 use crate::remembered::{self, Chosen};
@@ -128,7 +129,7 @@ fn picture_in(value: &Value) -> Result<Vec<u8>, UpstreamError> {
 }
 
 /// The form of OpenAI (image or image[], prompt, ...), or JSON with "images".
-async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u8>>), UpstreamError> {
+async fn edit_request(state: &AppState, caller: &Caller, request: Request) -> Result<(Map<String, Value>, Vec<Vec<u8>>), UpstreamError> {
     let kind = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let broken = || bad_request("The request could not be read, or it is too big.", "invalid_input");
     let (mut body, mut pictures) = (Map::new(), Vec::new());
@@ -148,10 +149,11 @@ async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u
         }
     } else {
         body = parse_object(&Bytes::from_request(request, &()).await.map_err(|_| broken())?)?;
+        let picture_of = |value: &Value| crate::improve::named(state, caller, value).unwrap_or_else(|| picture_in(value));
         for name in ["images", "image"] {
             match body.remove(name) {
-                Some(Value::Array(list)) => pictures.extend(list.iter().map(picture_in).collect::<Result<Vec<_>, _>>()?),
-                Some(one) => pictures.push(picture_in(&one)?),
+                Some(Value::Array(list)) => pictures.extend(list.iter().map(picture_of).collect::<Result<Vec<_>, _>>()?),
+                Some(one) => pictures.push(picture_of(&one)?),
                 None => {}
             }
         }
@@ -166,7 +168,7 @@ async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u
 }
 
 pub async fn edits(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
-    match edit_request(request).await {
+    match edit_request(&state, &caller, request).await {
         Ok((body, pictures)) => make_pictures(state, caller, body, pictures).await,
         Err(error) => error_answer(&error),
     }
@@ -233,9 +235,11 @@ async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Valu
         Ok(route) => route,
         Err(error) => return error_answer(&error),
     };
-    let Some(prompt) = body.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
+    if body.get("prompt").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
         return error_answer(&bad_request("The prompt is missing.", "invalid_prompt"));
-    };
+    }
+    let better = improve::on_the_way(&state, &caller, &body, if sources.is_empty() { Purpose::Picture } else { Purpose::Change }).await;
+    let prompt = better.as_deref().or(body.get("prompt").and_then(Value::as_str)).unwrap_or_default();
     let n = body.get("n").and_then(Value::as_u64).filter(|n| (1..=10).contains(n)).unwrap_or(1);
     let size = body.get("size").and_then(Value::as_str);
     let mut call = Call::new(&state, &caller, "images", route.alias.clone());
@@ -281,8 +285,17 @@ async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Valu
     })
     .await;
     match result {
-        Ok((pictures, tokens)) => {
+        Ok((mut pictures, tokens)) => {
             call.tokens = tokens;
+            for picture in &mut pictures {
+                if let Some(better) = &better {
+                    picture["revised_prompt"] = json!(better);
+                }
+                let raw = picture["b64_json"].as_str().and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
+                if let Some(raw) = raw.filter(|_| !state.pal()) {
+                    picture["id"] = json!(state.pictures.keep(&caller.id, raw));
+                }
+            }
             call.units(pictures.len() as u64, "pictures");
             let created = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let mut headers = HeaderMap::new();

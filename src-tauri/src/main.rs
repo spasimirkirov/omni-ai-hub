@@ -31,6 +31,7 @@ mod lifecycle;
 mod live;
 mod logging;
 mod machine;
+mod improve;
 mod made;
 mod media;
 mod pal;

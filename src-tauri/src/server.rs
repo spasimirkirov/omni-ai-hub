@@ -82,6 +82,8 @@ pub struct AppState {
     /// Voices and hearing on this computer. Not under Pal Engine.
     pub speech: OnceLock<crate::speech::Speech>,
     pub films: video::Films,
+    /// What was made for programs, to go on from.
+    pub pictures: crate::improve::Pictures,
     /// Which models the Hub keeps on the graphics card.
     pub room: crate::room::Room,
     /// Entries of the Hub in Ollama with a size of context, made since the start.
@@ -119,6 +121,7 @@ impl AppState {
             edge: OnceLock::new(),
             speech: OnceLock::new(),
             films: Default::default(),
+            pictures: Default::default(),
             room: Default::default(),
             sized: Default::default(),
             doings: Default::default(),
@@ -495,7 +498,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::compact::routes()) };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::compact::routes()).merge(crate::improve::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))

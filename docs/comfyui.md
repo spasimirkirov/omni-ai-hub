@@ -42,12 +42,23 @@ Stable Diffusion checkpoints (1.5, XL), FLUX.1, FLUX.2 Klein 4B, FLUX.3 Klein, Z
 Edit and Anima. A model that lacks its text encoder or VAE is named on the page, with the file it needs. FLUX.3 Klein must be
 downloaded by hand: its licence has to be accepted on Hugging Face.
 
+## From the Playground
+
+**Pictures** makes a new picture, or changes one. Under **Works on** is everything you made or uploaded: press **New** for a new one, or choose a picture
+and say what should change. The little **+** on others takes several at once. What was just made is chosen by itself.
+
+**Write my prompt better first** lets the chat model in use correct your words and put them in the English that picture models understand. Under the
+picture you can read what it wrote. **Video** works the same way: it starts from the chosen picture, or goes on from the end of the chosen video.
+
 ## From the chat
 
 In the Playground say what you want to see, such as "draw my dog as an anime hero". The chat model looks at what is ready, and
 when something better is needed it proposes a model from the list. You see its size and licence, and nothing is downloaded
 before you press **Yes**. You can also give it the address of a `.safetensors` checkpoint of Stable Diffusion 1.5 or XL on
 Hugging Face; nobody at Omni AI Hub has checked such a model, and it says so. The chat model must be able to use tools; most of the newer ones are.
+
+Beside the message you see what it works on: the newest picture of the chat, another one you choose there, or **New picture**. The wand
+beside it writes your message better before you send it; press again and your own words are back.
 
 The pictures are kept in a folder for each chat: **Open Generated Images**. [Videos](videos.md) work the same way.
 

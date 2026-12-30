@@ -63,7 +63,7 @@ export const loraGet = (from: string, base: string, id: string) => invoke<string
 export const lorasFolder = () => invoke<void>('loras_folder');
 export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_workflow', { name });
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
-export const keepMade = (kind: 'images' | 'videos', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
+export const keepMade = (kind: 'images' | 'videos' | 'uploads', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
 export const speechView = (engine: string) => invoke<SpeechView>('speech_view', { engine });
 /** Ends when it was tried there. */
 export const speechRunOn = (engine: string, device: string) => invoke<void>('speech_run_on', { engine, device });
@@ -111,6 +111,8 @@ export const toolsSignIn = (id: string) => invoke<void>('tools_sign_in', { id })
 export const toolCall = (call: number, id: string, tool: string, input: unknown, allow: 'ask' | 'once' | 'always') => invoke<ToolSaid>('tool_call', { call, id, tool, input, allow });
 export const toolCallStop = (call: number) => invoke<void>('tool_call_stop', { call });
 /** A picture kept by the Hub, as base64. */
+/** Paths of the pictures and videos made in the Playground or given to it, the newest first. */
+export const madeList = () => invoke<string[]>('made_list');
 export const readMade = (path: string) => invoke<string>('read_made', { path });
 /** How many tokens the model can read, where somebody says. */
 export const contextSize = (model: string) => invoke<number | null>('context_size', { model });

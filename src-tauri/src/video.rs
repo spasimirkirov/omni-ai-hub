@@ -164,6 +164,20 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
         Err(error) => return error_answer(&error),
     };
     let Some(usage) = &state.usage else { return error_answer(&no_store(None)) };
+    let mut body = body;
+    // A picture made here before, by its name.
+    if let Some(picture) = body.get("image").and_then(|image| crate::improve::named(&state, &caller, image)) {
+        match picture {
+            Ok(raw) => body.insert("image".into(), json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(raw)))),
+            Err(error) => return error_answer(&error),
+        };
+    }
+    let from_picture = body.get("image").is_some_and(|i| !i.is_null());
+    let better = crate::improve::on_the_way(&state, &caller, &body, if from_picture { crate::improve::Purpose::VideoFromPicture } else { crate::improve::Purpose::Video }).await;
+    body.remove("improve");
+    if let Some(better) = &better {
+        body.insert("prompt".into(), json!(better));
+    }
     let mut call = Call::new(&state, &caller, "video", route.alias.clone());
     let (state_ref, body) = (&state, &body);
     let result = try_targets(&state, &route, &mut call, |target| async move {
@@ -205,7 +219,11 @@ pub async fn create(State(state): State<Shared>, Extension(caller): Extension<Ca
     }
     let mut headers = HeaderMap::new();
     mark(&mut headers, &call);
-    (headers, Json(view(&job, &data))).into_response()
+    let mut said = view(&job, &data);
+    if let Some(better) = better {
+        said["revised_prompt"] = json!(better);
+    }
+    (headers, Json(said)).into_response()
 }
 
 /// The job, if this app started it, and its provider.

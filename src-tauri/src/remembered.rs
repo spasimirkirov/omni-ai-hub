@@ -19,14 +19,15 @@ enum Kind {
     Voices,
     /// ["name", {"id": "name", "strength": 0.8}]
     Loras,
+    YesNo,
 }
 use Kind::*;
 
 fn names(ability: &str) -> &'static [(&'static str, Kind)] {
     match ability {
         "chat" | "vision" => &[("temperature", Number(0.0, 2.0)), ("top_p", Number(0.0, 1.0)), ("max_tokens", Number(1.0, 1e7)), ("reasoning_effort", Text(20)), ("context_length", Number(512.0, 2e6))],
-        "images" => &[("size", Text(20)), ("quality", Text(20)), ("style", Text(40)), ("background", Text(20)), ("output_format", Text(10)), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0)), ("loras", Loras)],
-        "video" => &[("size", Text(20)), ("seconds", Number(1.0, 60.0))],
+        "images" => &[("size", Text(20)), ("quality", Text(20)), ("style", Text(40)), ("background", Text(20)), ("output_format", Text(10)), ("negative_prompt", Text(2000)), ("steps", Number(1.0, 200.0)), ("cfg", Number(0.0, 30.0)), ("loras", Loras), ("improve", YesNo)],
+        "video" => &[("size", Text(20)), ("seconds", Number(1.0, 60.0)), ("improve", YesNo)],
         "tts" => &[("voice", Text(120)), ("voices", Voices), ("language", Language), ("speed", Number(0.25, 4.0)), ("response_format", Text(10)), ("instructions", Text(2000))],
         "stt" => &[("language", Language), ("prompt", Text(1000))],
         "embeddings" => &[("dimensions", Number(1.0, 65536.0))],
@@ -45,6 +46,7 @@ fn fits(kind: &Kind, value: &Value) -> bool {
     match kind {
         Number(least, most) => value.as_f64().is_some_and(|n| (*least..=*most).contains(&n)),
         Text(max) => text(*max),
+        YesNo => value.is_boolean(),
         Loras => value.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|l| l.as_str().or_else(|| l["id"].as_str()).is_some_and(|n| !n.is_empty() && n.len() <= 300))),
         Language => value.as_str().is_some_and(language::is_code),
         Voices => value.as_object().is_some_and(|m| m.len() <= 100 && m.iter().all(|(l, v)| language::is_code(l) && v.as_str().is_some_and(|v| !v.is_empty() && v.len() <= 120))),
