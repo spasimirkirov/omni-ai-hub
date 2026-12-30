@@ -1228,6 +1228,22 @@ async fn get_model(hub: &Hub, wish: &crate::control::Wish) -> Result<Option<Stri
     name(&id).map(Some)
 }
 
+/// Which of these models are on, with their full names. For the Handbook.
+#[tauri::command]
+fn models_ready(hub: State<'_, Hub>, ids: Vec<String>) -> BTreeMap<String, String> {
+    let config = hub.store.config();
+    ids.into_iter().filter_map(|id| crate::control::ready(&config, &id).map(|full| (id, full))).collect()
+}
+
+/// Downloads a model the user has pressed the button for, and turns it on. The full name it has then.
+#[tauri::command]
+async fn model_get(hub: State<'_, Hub>, id: String) -> Answer<String> {
+    match crate::control::wish(&hub.state, &id, "", "").await.map_err(|e| e.message)? {
+        crate::control::Found::Here(full) => Ok(full),
+        crate::control::Found::ToGet(wish) => get_model(&hub, &wish).await?.ok_or_else(|| "Show the Hub your ComfyUI first: Providers, ComfyUI.".into()),
+    }
+}
+
 /// Does what was allowed, and says how it ended.
 async fn carry_out(app: AppHandle, want: crate::offering::Want) {
     let hub = app.state::<Hub>();
@@ -1755,7 +1771,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

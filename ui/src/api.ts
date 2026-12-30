@@ -67,6 +67,9 @@ export const voices = async (model: string): Promise<{ data: Speaking[]; auto: b
 };
 /** For everybody, in one language. '' = the Hub chooses. */
 export const setVoice = (provider: string, language: string, voice: string) => invoke<void>('set_voice', { provider, language, voice });
+/** Those of `ids` that are on, with their full names. */
+export const modelsReady = (ids: string[]) => invoke<Record<string, string>>('models_ready', { ids });
+export const modelGet = (id: string) => invoke<string>('model_get', { id });
 export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });
 export const forgetVoice = (id: string) => invoke<void>('forget_voice', { id });

@@ -110,6 +110,16 @@ pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
     provider.models.iter().find(|m| same_name(preset, &m.id, model)).map(|m| format!("{}/{}", provider.id, m.id))
 }
 
+/// The same for a name as `wish` takes it, such as "comfyui/sdxl". Asks nobody.
+pub fn ready(config: &Config, asked: &str) -> Option<String> {
+    let (preset, name) = split_model(asked)?;
+    match preset {
+        comfy::PRESET => on(config, preset, &crate::comfy_recipes::id_of(&PACKS.iter().find(|p| p.id == name)?.files[0].name)),
+        OLLAMA => on(config, preset, &whole_name(name)?),
+        _ => on(config, preset, name),
+    }
+}
+
 /// None: the program does not answer.
 async fn there(state: &AppState, preset: &'static str) -> Option<Vec<crate::upstream::OfferedModel>> {
     let config = state.store.config();
@@ -593,4 +603,25 @@ async fn unload(State(state): State<Shared>, Extension(caller): Extension<Caller
 
 pub fn routes() -> Router<Shared> {
     Router::new().route("/v1/hub/models", get(models)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handbook_names_only_models_that_can_be_had() {
+        let book = include_str!("../../ui/src/screens/Handbook.tsx");
+        let ids: Vec<&str> = book.split(" get: '").skip(1).filter_map(|rest| rest.split('\'').next()).collect();
+        assert!(ids.len() > 20);
+        for id in ids {
+            let (engine, name) = split_model(id).unwrap();
+            let known = match engine {
+                OLLAMA => FROM_OLLAMA.iter().any(|(known, ..)| *known == name),
+                comfy::PRESET => PACKS.iter().any(|p| p.id == name),
+                _ => speech::ENGINES.contains(&engine) && speech::models(engine)[0].id == name,
+            };
+            assert!(known, "{id}");
+        }
+    }
 }

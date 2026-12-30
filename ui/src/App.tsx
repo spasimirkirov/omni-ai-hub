@@ -1,4 +1,4 @@
-import { Blocks, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
+import { Blocks, BookOpen, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { Component, useCallback, useEffect, useState } from 'react';
@@ -8,6 +8,7 @@ import logo from '../../src-tauri/icons/128x128.png';
 import Connections from './screens/Connections.tsx';
 import DownloadsScreen from './screens/Downloads.tsx';
 import { useDownloads } from './working.ts';
+import Handbook from './screens/Handbook.tsx';
 import Home from './screens/Home.tsx';
 import Ability from './screens/Ability.tsx';
 import type { Wanted } from './screens/Playground.tsx';
@@ -29,7 +30,7 @@ import { ABILITY_ICONS } from './icons.tsx';
 import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
-const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks]];
+const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['play', 'Playground', FlaskConical], ['providers', 'Providers', Blocks], ['handbook', 'Handbook', BookOpen]];
 const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
 
 function Item({ here, onClick, name, about, icon: Icon }: { here: boolean; onClick: () => void; name: string; about?: string; icon: LucideIcon }) {
@@ -117,6 +118,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
       <main className={cx('min-h-0 overflow-auto', place !== 'play' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
+          {place === 'handbook' && <Handbook />}
           {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}

@@ -76,6 +76,7 @@ leaves it running in the tray.
   and keeps the chat and the pictures on your computer.
 - **Tools (MCP) for the chat and for your programs:** web search, Blender, ComfyUI, Gmail, files and a browser with an Install button, or your own:
   [how it works](docs/tools.md).
+- **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side.
 
 The full plan is in the

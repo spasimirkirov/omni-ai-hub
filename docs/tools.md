@@ -4,7 +4,7 @@ With tools a model can do more than talk: search the web, work in Blender, read 
 [MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
 
 1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree. What it needs, such as a key or folders, is in its **Settings** afterwards.
-2. In a chat of the Playground turn the tool on, under the message. In a new chat all are off.
+2. In a chat of the Playground turn the tool on, under the message. A new chat goes on with the tools of the one before it.
 3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
    changes after you allowed it, you are asked again.
 
