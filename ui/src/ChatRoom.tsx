@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, Messag
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { nameOf, toMessages, turn } from './agent.ts';
-import type { Answer, Item, Reply, Result, Summary, Used } from './agent.ts';
+import type { With, Answer, Item, Reply, Result, Summary, Used } from './agent.ts';
 import * as api from './api.ts';
 import { chatReader } from './chat.ts';
 import type { Call } from './chat.ts';
@@ -11,7 +11,7 @@ import type { Message } from './context.ts';
 import { dataUrl, isFilm, lastFrame, readFile, urlOf } from './files.ts';
 import { gigabytes } from './live.ts';
 import { begun, choices, count, inUse, money, seconds } from './logic.ts';
-import SettingsBar, { asked, choseModel, modelsFor, remember } from './SettingsBar.tsx';
+import SettingsBar, { asked, choseModel, modelsFor, remember, withText } from './SettingsBar.tsx';
 import type { Making } from './SettingsBar.tsx';
 import { improve, makeFilm, makePictures, newJob } from './making.ts';
 import { ping } from './ping.ts';
@@ -84,6 +84,7 @@ function UsedTool({ call, note }: { call: Used; note: string }) {
       </details>
       {result?.trouble && <Note tone="bad"><b>{call.name === 'make_video' ? 'No video was made.' : 'No picture was made.'}</b> <span className="break-words select-text">{result.trouble}</span></Note>}
       {result?.made?.map((path) => <Made key={path} path={path} />)}
+      {result?.with && <p className="mb-1 text-[13px] break-words text-muted select-text">{withText(result.with)}</p>}
     </div>
   );
 }
@@ -114,6 +115,10 @@ function Line({ item, writing, note }: { item: Item; writing: boolean; note: str
     </div>
   );
 }
+
+/** The newest picture or video of a chat that says what it was made with. */
+const lastWith = (items: Item[], film: boolean): With | undefined =>
+  items.flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).findLast((c) => c.result?.with?.film === film)?.result?.with;
 
 /** The picture the next message works on, small. */
 function Aim({ path, url, fresh }: { path: string; url: string; fresh: boolean }) {
@@ -193,6 +198,8 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const [wantedKind, setMaking] = useState<Making>('images');
   const making = makes.includes(wantedKind) ? wantedKind : makes[0] ?? 'images';
   const [chooses, setChooses] = useState(() => localStorage.getItem('choose-chat') !== 'no');
+  /** What is being made now, or was tried last, and with what. */
+  const [nowWith, setNowWith] = useState<{ chat: string; with: With } | null>(null);
   const [betterFirst, setBetterFirst] = useState(() => localStorage.getItem('improve-chat') === 'yes');
   const tts = preferred('tts');
   // Said while an answer is still being written: it is sent after it.
@@ -380,8 +387,19 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       return modelsFor(all_, kind).map((m) => ({ id: m.id, local: local(m.id) }));
     };
     // What is set in the bar comes before what the chat model asks for.
-    const extra = async (kind: Making, { loras, ...body }: Record<string, unknown>, given: boolean) => ({ ...body, ...(await asked(kind, String(body.model), given, { ...body, loras: loras as Picked[] | undefined })), ...(localStorage.getItem('improve-chat') === 'yes' && { improve: true }) });
-    const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => usePictures(call.name, input, {
+    let made_with: With | undefined;
+    const extra = async (kind: Making, { loras, ...body }: Record<string, unknown>, given: boolean) => {
+      const picks = (loras as Picked[] | undefined) ?? [];
+      const model_ = String(body.model);
+      const set = await asked(kind, model_, given, { ...body, loras: picks });
+      // When the bar says nothing of LoRAs, the Hub takes those that are on.
+      const usual = async () => ((here ?? (await api.lorasView().catch(() => null)))?.loras ?? []).filter((l) => l.on && !l.helper && l.for === kindOf(model_) && !(given && l.adult)).map((l) => l.id);
+      const ids = Array.isArray(set.loras) ? (set.loras as { id: string }[]).map((l) => l.id) : await usual();
+      made_with = { film: kind === 'video', model: model_, loras: ids, ai: { model: chooses && (await readyFor(kind))[0]?.id !== model_, loras: picks.map((l) => l.id).filter((id) => ids.includes(id)) } };
+      setNowWith({ chat: now.id, with: made_with });
+      return { ...body, ...set, ...(localStorage.getItem('improve-chat') === 'yes' && { improve: true }) };
+    };
+    const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => { made_with = undefined; const result = await usePictures(call.name, input, {
       view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), makesNew: (id) => api.modelOptions(id).then((t) => t.makes_new, () => true), make: async (body, change) => {
         setNote('is being made…');
         try { const { paths: made, seeds } = await makePictures(now.id, await extra('images', body, change), change, work.current); remember('images', seeds); target = 'newest'; return made; } finally { setNote(''); }
@@ -401,7 +419,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       aimed: attached.length > 0 || typeof target !== 'string', takesPicture: (id) => api.modelOptions(id).then((t) => t.from_picture, () => false),
       loras: here?.loras ?? [], kindOf,
       see: (paths) => (can('vision') ? Promise.all(paths.map(async (p) => dataUrl(await api.readMade(p)))) : Promise.resolve([])),
-    });
+    }); return made_with && result.made ? { ...result, with: made_with } : result; };
     try {
       const there = await api.toolsView().catch(() => ({ servers: [] as ToolServer[], ready: [] as ToolOffer[] }));
       const { servers } = there;
@@ -583,6 +601,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
         </div>
       </div>
       {makes.length > 0 && <SettingsBar kind={making} place="chat" visible={visible} given={making === 'images' && !fresh_} like="" free
+        used={nowWith?.chat === chat.id && nowWith.with.film === (making === 'video') ? nowWith.with : lastWith(chat.items, making === 'video')}
         top={makes.length > 1 && <Tabs wide label="Settings for" tabs={[['images', 'Pictures'], ['video', 'Videos']]} value={making} onChange={setMaking} />}
         better={{ on: betterFirst, writer: chatModel(all), about: 'The chat model already writes the prompt. This has it written once more, the way the picture model likes it. Slower.', set: (on) => { setBetterFirst(on); localStorage.setItem('improve-chat', on ? 'yes' : 'no'); } }}
         chooses={{ on: chooses, set: (on) => { setChooses(on); localStorage.setItem('choose-chat', on ? 'yes' : 'no'); }, what: 'the model and LoRAs that fit', about: 'The chat model knows what your ComfyUI has and takes what fits what you ask for, with the trigger words. What you choose here yourself stays. Before a LoRA for adults it asks you each time.' }} />}

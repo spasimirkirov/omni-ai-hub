@@ -8,8 +8,10 @@ import type { Message, Sizes } from './context.ts';
 /** A tool as the model is told of it. */
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
 /** `made`: files that were made, by their paths. */
+/** What a picture or a video was made with. `ai`: the part of it that the chat model chose. */
+export interface With { film: boolean; model: string; loras: string[]; ai: { model: boolean; loras: string[] } }
 export interface Result {
-  text: string; failed?: boolean; made?: string[];
+  text: string; failed?: boolean; made?: string[]; with?: With;
   /** What went wrong, for the user: shown under the call, whatever the model says of it. */
   trouble?: string;
   /** So many pictures the model should see, and the pictures themselves; those are not kept with the chat. */

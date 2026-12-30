@@ -6,6 +6,7 @@ import { dataUrl, readFile } from './files.ts';
 import { choices, inUse, seconds } from './logic.ts';
 import type { Choice } from './logic.ts';
 import { useHub } from './state.tsx';
+import type { With } from './agent.ts';
 import type { Everything, Lora, LorasView, Range, Takes } from './types.ts';
 import { cx, Input, Mark, ModelSelect, Slider, Toggle } from './ui.tsx';
 import { FILMS, fitting, NOTHING, planOf, planText, QUALITY, readWishes, SHAPES, stateOf, tooMuch, wanted, withPick } from './wishes.ts';
@@ -210,8 +211,14 @@ function Face({ lora, name }: { lora: Lora; name: string }) {
   );
 }
 
+const short = (model: string) => model.slice(model.lastIndexOf('/') + 1);
+/** "qwen-image-edit · LoRA: ink style" */
+export const withText = ({ model, loras, ai }: With) => [`${short(model)}${ai.model ? ' (chosen by the AI)' : ''}`, loras.length && `${loras.length > 1 ? 'LoRAs' : 'LoRA'}: ${loras.map((id) => `${id.replaceAll(/[-_]+/g, ' ')}${ai.loras.includes(id) ? ' (chosen by the AI)' : ''}`).join(', ')}`].filter(Boolean).join(' · ');
+
+const ByAi = () => <span title="The AI chose it for the last one. Turn it on to keep it" className="rounded bg-accent px-1 text-[10px] leading-4 font-bold text-on-accent">AI</span>;
+
 /** As high on as off, so that a press moves nothing; its trigger words open below it. */
-function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; given: boolean; set: (change: Pick) => void }) {
+function LoraLine({ lora, wishes, given, ai, set }: { lora: Lora; wishes: Wishes; given: boolean; ai: boolean; set: (change: Pick) => void }) {
   const is = stateOf(lora, wishes);
   const name = lora.id.replaceAll(/[-_]+/g, ' ');
   const barred = given && lora.adult;
@@ -223,6 +230,7 @@ function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; gi
         <Face lora={lora} name={name} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2"><span className={cx('min-w-0 flex-1 truncate text-[13px]', on ? 'font-semibold' : 'text-muted')} title={lora.id}>{name}</span>
+            {ai && !on && <ByAi />}
             {lora.adult && <span className="rounded border border-line px-1 text-[10px] leading-4 text-muted">18+</span>}
             <Toggle label={`Use ${name}`} on={on} disabled={barred} onChange={(next) => set({ on: next })} /></div>
           <div className="mt-1 flex h-5 items-center gap-2 text-[12px] text-muted">
@@ -245,21 +253,22 @@ function LoraLine({ lora, wishes, given, set }: { lora: Lora; wishes: Wishes; gi
 
 const FIRST = 5;
 /** Those that are on come first when the list opens; after that none changes its place. */
-function LoraList({ loras, wishes, given, set }: { loras: Lora[]; wishes: Wishes; given: boolean; set: (lora: Lora, change: Pick) => void }) {
+function LoraList({ loras, wishes, given, ai, set }: { loras: Lora[]; wishes: Wishes; given: boolean; ai: string[]; set: (lora: Lora, change: Pick) => void }) {
   const [first] = useState(() => loras.filter((l) => stateOf(l, wishes).on).map((l) => l.id));
   const [whole, setWhole] = useState(false);
   const sorted = [...loras].sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)));
   const shown = Math.max(FIRST, first.length);
   return (
     <>
-      <ul aria-label="LoRAs for this model" className="-my-1 divide-y divide-line">{(whole ? sorted : sorted.slice(0, shown)).map((l) => <LoraLine key={l.id} lora={l} wishes={wishes} given={given} set={(change) => set(l, change)} />)}</ul>
+      <ul aria-label="LoRAs for this model" className="-my-1 divide-y divide-line">{(whole ? sorted : sorted.slice(0, shown)).map((l) => <LoraLine key={l.id} lora={l} wishes={wishes} given={given} ai={ai.includes(l.id)} set={(change) => set(l, change)} />)}</ul>
       {loras.length > shown && <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className="h-8 rounded-lg border border-line text-[12px] text-muted hover:border-muted hover:text-ink">{whole ? 'Show fewer' : `Show all ${loras.length}`}</button>}
     </>
   );
 }
 
 /** What the next picture or video is made with: only what this model takes. It folds to a narrow strip. */
-export default function SettingsBar({ kind, place, visible, given, like, free, top, better, chooses }: {
+export default function SettingsBar({ kind, place, visible, given, like, free, top, better, chooses, used }: {
+  /** What the last one was made with, where a chat model chooses. */ used?: With;
   kind: Making; /** It remembers for each place whether it is folded. */ place: string; visible: boolean; given: boolean;
   /** The size of what it starts from, or ''. */ like: string; /** What is not chosen is said in the chat. */ free?: boolean; top?: ReactNode;
   better: { on: boolean; set: (on: boolean) => void; writer: string; about?: string };
@@ -303,7 +312,8 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
           <div className="flex items-center gap-2 text-[13px]" title={chooses.about}>
             <span className="min-w-0 flex-1">Let the AI choose<span className="block truncate text-[12px] text-muted">{better.writer ? chooses.what : 'needs a chat model'}</span></span>
             <Toggle label="Let the AI choose" disabled={!better.writer} on={chooses.on && !!better.writer} onChange={chooses.set} />
-          </div></Part>
+          </div>
+          {chooses.on && free && <p className="line-clamp-2 h-9 text-[12px] leading-[18px] text-muted" title={used && withText(used)}>{used && (used.ai.model || used.ai.loras.length) ? <><ByAi /> {[used.ai.model && short(used.model), ...used.ai.loras.map((id) => id.replaceAll(/[-_]+/g, ' '))].filter(Boolean).join(' · ')}</> : 'What the AI chooses is shown here. Your own switches stay as they are.'}</p>}</Part>
         {takes && <>
           {(kind === 'video' ? !!takes.seconds : true) && <Part title={kind === 'video' ? 'What to make' : 'Format'}>
             {kind === 'video' ? <Films takes={takes} wishes={wishes} set={set} like={like} /> : <Shapes takes={takes} wishes={wishes} set={set} given={given} />}
@@ -313,7 +323,7 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
           </Part>}
           {takes.n > 1 && <Part title="How many" side={<Count value={Math.min(wishes.n, takes.n, 10)} most={Math.min(10, takes.n)} onChange={(n) => set({ n })} />} />}
           {takes.loras && <Part title={<>LoRAs{using > 0 && <span className="ml-1.5 font-normal text-accent">{using} on</span>}</>} side={<span className="flex gap-3"><Small title="Those that are on under Providers, ComfyUI, LoRAs" disabled={!wishes.loras[takes.loras]} onClick={() => { const { [takes.loras!]: _, ...rest } = wishes.loras; set({ loras: rest }); }}><RotateCcw size={12} aria-hidden />Usual</Small><Small onClick={() => go('providers', kind, 'comfyui')}>Get more</Small></span>}>
-            {loras.length ? <LoraList key={takes.loras} loras={loras} wishes={wishes} given={given} set={(l, change) => put(kind, withPick(kept[kind], l, change))} />
+            {loras.length ? <LoraList key={takes.loras} loras={loras} wishes={wishes} given={given} ai={used?.ai.loras ?? []} set={(l, change) => put(kind, withPick(kept[kind], l, change))} />
               : <p className="text-[13px] text-muted">None for this model yet.</p>}
           </Part>}
           {takes.seed && <Part title="Seed">
