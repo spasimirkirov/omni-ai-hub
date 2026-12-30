@@ -147,7 +147,9 @@ else:
     def hear(audio, language=""):
         how = {"language": language.split("-")[0]} if language and engine == "whisper" else {}
         parts = (np.concatenate([SILENCE, p, SILENCE]) for p in pieces(audio))
-        return " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+        text = " ".join(filter(None, (model.recognize(p, sample_rate=RATE, **how).strip() for p in parts)))
+        # Quiet noise is heard as ".".
+        return text if any(c.isalnum() for c in text) else ""
 
 
 def say(what):
