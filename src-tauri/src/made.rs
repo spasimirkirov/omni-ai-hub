@@ -101,9 +101,46 @@ pub fn read(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(ours(dir, path)?).map_err(|_| GONE.into())
 }
 
-/// With the folder of its session, once that is empty.
-pub fn delete(dir: &Path, path: &str) -> Result<(), String> {
+/// What lies in the folders of ComfyUI, by its size: it keeps its own file of what it made and of what it was given.
+#[derive(Default)]
+pub struct Copies(std::collections::HashMap<u64, Vec<PathBuf>>);
+
+impl Copies {
+    pub fn look(places: &[PathBuf]) -> Copies {
+        let (mut all, mut open) = (Copies::default(), places.to_vec());
+        while let Some(place) = open.pop() {
+            for entry in std::fs::read_dir(place).into_iter().flatten().flatten() {
+                // A link to elsewhere is neither.
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => open.push(entry.path()),
+                    Ok(kind) if kind.is_file() => if let Ok(about) = entry.metadata() { all.0.entry(about.len()).or_default().push(entry.path()) },
+                    _ => {}
+                }
+            }
+        }
+        all
+    }
+
+    /// Only files that are the same to the last byte. `given`: a picture of the user, whose own file may lie in `output`,
+    /// so only what the Hub itself put in `input/omni-ai-hub` goes.
+    pub fn delete(&self, raw: &[u8], given: bool) -> Result<(), String> {
+        let ours = |p: &PathBuf| p.parent().is_some_and(|p| p.ends_with("input/omni-ai-hub"));
+        for path in self.0.get(&(raw.len() as u64)).into_iter().flatten().filter(|p| !raw.is_empty() && (!given || ours(p))) {
+            if std::fs::read(path).is_ok_and(|there| there == raw) {
+                std::fs::remove_file(path).map_err(|e| format!("The file of ComfyUI could not be deleted: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// With the same file in ComfyUI, and with the folder of its session, once that is empty.
+pub fn delete(dir: &Path, path: &str, copies: &Copies) -> Result<(), String> {
     let path = ours(dir, path)?;
+    if !copies.0.is_empty() {
+        let given = path.ancestors().nth(2).is_some_and(|p| p.ends_with("uploads"));
+        copies.delete(&std::fs::read(&path).map_err(|_| GONE)?, given)?;
+    }
     std::fs::remove_file(&path).map_err(|e| format!("The file could not be deleted: {e}"))?;
     if let Some(session) = path.parent().filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_moment)) {
         let _ = std::fs::remove_dir(session);
@@ -114,6 +151,26 @@ pub fn delete(dir: &Path, path: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_file_in_comfyui_goes_too_and_no_other() {
+        let dir = std::env::temp_dir().join(format!("omni-copies-{}", rand::random::<u64>()));
+        let output = dir.join("output");
+        std::fs::create_dir_all(output.join("omni-ai-hub")).unwrap();
+        let (same, other) = (output.join("omni-ai-hub/a.png"), output.join("b.png"));
+        std::fs::write(&same, b"\x89PNG1").unwrap();
+        std::fs::write(&other, b"\x89PNG2").unwrap();
+        let made = keep(&dir, "images", "261230140512", b"\x89PNG1").unwrap();
+        delete(&dir, made.to_str().unwrap(), &Copies::look(&[output, dir.join("missing")])).unwrap();
+        assert_eq!((made.exists(), same.exists(), other.exists()), (false, false, true));
+        let sent = dir.join("input/omni-ai-hub/c.png");
+        std::fs::create_dir_all(sent.parent().unwrap()).unwrap();
+        std::fs::write(&sent, b"\x89PNG2").unwrap();
+        let given = keep(&dir, "uploads", "261230140512", b"\x89PNG2").unwrap();
+        delete(&dir, given.to_str().unwrap(), &Copies::look(&[dir.join("output"), dir.join("input/omni-ai-hub")])).unwrap();
+        assert_eq!((given.exists(), sent.exists(), other.exists()), (false, false, true), "the user's own file stays");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn what_is_made_goes_in_the_folder_of_its_session() {
@@ -142,11 +199,12 @@ mod tests {
         assert_eq!(list(&dir, 2).len(), 2);
         assert_eq!(place(&dir, "images", Some(moment)).unwrap(), dir.join("generated/images").join(moment));
         assert_eq!(place(&dir, "images", Some("2020-01-01_00-00-00")).unwrap(), dir.join("generated/images"));
-        assert!(delete(&dir, dir.join("generated/../secret.txt").to_str().unwrap()).is_err() && delete(&dir, dir.join("generated/images").to_str().unwrap()).is_err());
+        let none = Copies::default();
+        assert!(delete(&dir, dir.join("generated/../secret.txt").to_str().unwrap(), &none).is_err() && delete(&dir, dir.join("generated/images").to_str().unwrap(), &none).is_err());
         assert!(dir.join("secret.txt").is_file());
-        delete(&dir, first.to_str().unwrap()).unwrap();
+        delete(&dir, first.to_str().unwrap(), &none).unwrap();
         assert!(!first.exists() && second.is_file(), "only this one");
-        delete(&dir, second.to_str().unwrap()).unwrap();
+        delete(&dir, second.to_str().unwrap(), &none).unwrap();
         assert!(!first.parent().unwrap().exists() && given.is_file());
         assert_ne!(keep(&dir, "images", moment, b"\x89PNG").unwrap(), first, "the name of a deleted one is not given again");
         std::fs::remove_dir_all(dir).unwrap();

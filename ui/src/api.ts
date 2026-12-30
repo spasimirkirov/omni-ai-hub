@@ -142,7 +142,7 @@ export const deleteSession = (id: string) => invoke<void>('delete_session', { id
 export const chats = () => invoke<ChatEntry[]>('chats');
 export const readChat = <T,>(id: string) => invoke<T>('read_chat', { id });
 export const saveChat = (id: string, chat: object) => invoke<void>('save_chat', { id, chat });
-export const deleteChat = (id: string) => invoke<void>('delete_chat', { id });
+export const deleteChat = (id: string) => invoke<string[]>('delete_chat', { id });
 export const openMade = (kind: 'images' | 'videos', session: string | null) => invoke<void>('open_made', { kind, session });
 export const forgetUnknown = (model: string) => invoke<void>('forget_unknown', { model });
 export const saveApp = (app: AppEntry) => invoke<AppEntry>('save_app', { app });

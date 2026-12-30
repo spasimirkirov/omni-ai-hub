@@ -161,7 +161,7 @@ export default function Studio({ film, visible, studio }: { film: boolean; visib
   return (
     <div className="grid h-full grid-cols-[168px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[216px_minmax(0,1fr)_auto]" onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) void upload(f); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload([...e.dataTransfer.files]); }}>
       <SessionList label="Sessions" add="New session" one="session" foot="Pictures and videos of a session stay together, on this computer." list={studio.list} here={session} busy={false} news={studio.news}
-        gone="Everything made in it is deleted from this computer, with the pictures you gave. This cannot be undone." onNew={() => void studio.begin()} onOpen={(id) => void studio.open(id).catch((e) => setError(api.errorText(e)))}
+        gone="Everything made in it is deleted from this computer, with the pictures you gave, also from the folders of ComfyUI. This cannot be undone." onNew={() => void studio.begin()} onOpen={(id) => void studio.open(id).catch((e) => setError(api.errorText(e)))}
         onRename={(id, name) => void studio.rename(id, name).catch((e) => setError(api.errorText(e)))} onDelete={studio.remove} />
       <div className="flex min-h-0 min-w-0 flex-col gap-2 p-3">
         <div className="relative flex min-h-0 flex-1 flex-col" aria-live="polite">

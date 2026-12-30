@@ -63,6 +63,13 @@ impl Copy {
         [self.models(), self.main.with_file_name("models")]
     }
 
+    /// Where it puts what it makes, and what the Hub gave it. The user's own pictures in `input` are not in it.
+    fn made(&self) -> Vec<PathBuf> {
+        let mut homes: Vec<PathBuf> = [self.models(), self.main.clone()].iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+        homes.dedup();
+        homes.iter().flat_map(|h| ["output", "temp", "input/omni-ai-hub"].map(|d| h.join(d))).collect()
+    }
+
     fn settings(&self) -> Vec<PathBuf> {
         let mut settings = vec![self.main.with_file_name("extra_model_paths.yaml")];
         settings.extend(self.args.iter().skip_while(|a| *a != "--extra-model-paths-config").nth(1).map(PathBuf::from));
@@ -696,6 +703,12 @@ impl Comfy {
     }
 
     /// The chosen copy; one from Comfy Desktop also knows where its models are.
+    /// Its own files of what was made with it.
+    pub async fn copies_made(&self) -> crate::made::Copies {
+        let places = self.chosen().await.map(|c| c.made()).unwrap_or_default();
+        tokio::task::spawn_blocking(move || crate::made::Copies::look(&places)).await.unwrap_or_default()
+    }
+
     async fn chosen(&self) -> Option<Copy> {
         let folder = PathBuf::from(&self.store.config().comfy_folder);
         if folder.as_os_str().is_empty() {

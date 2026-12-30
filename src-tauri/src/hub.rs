@@ -1358,9 +1358,9 @@ fn read_made(hub: State<'_, Hub>, path: String) -> Answer<String> {
     crate::made::read(&hub.made, &path).map(|raw| base64::engine::general_purpose::STANDARD.encode(raw))
 }
 
-#[tauri::command(async)]
-fn delete_made(hub: State<'_, Hub>, path: String) -> Answer<()> {
-    crate::made::delete(&hub.made, &path)
+#[tauri::command]
+async fn delete_made(hub: State<'_, Hub>, path: String) -> Answer<()> {
+    crate::made::delete(&hub.made, &path, &hub.comfy().copies_made().await)
 }
 
 /// In the program of the user for such files, or in its folder.
@@ -1392,9 +1392,9 @@ fn save_session(hub: State<'_, Hub>, id: String, kept: Value) -> Answer<()> {
     crate::sessions::save(&hub.made, &id, &kept)
 }
 
-#[tauri::command(async)]
-fn delete_session(hub: State<'_, Hub>, id: String) -> Answer<()> {
-    crate::sessions::delete(&hub.made, &id)
+#[tauri::command]
+async fn delete_session(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    crate::sessions::delete(&hub.made, &id, &hub.comfy().copies_made().await)
 }
 
 #[tauri::command(async)]
@@ -1412,9 +1412,9 @@ fn save_chat(hub: State<'_, Hub>, id: String, chat: Value) -> Answer<()> {
     crate::chats::save(&hub.made, &id, &chat)
 }
 
-#[tauri::command(async)]
-fn delete_chat(hub: State<'_, Hub>, id: String) -> Answer<()> {
-    crate::chats::delete(&hub.made, &id)
+#[tauri::command]
+async fn delete_chat(hub: State<'_, Hub>, id: String) -> Answer<Vec<String>> {
+    crate::sessions::delete_chat(&hub.made, &id, &hub.comfy().copies_made().await)
 }
 
 #[tauri::command(async)]

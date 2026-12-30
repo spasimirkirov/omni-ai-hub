@@ -4,11 +4,12 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::chats::{self, Entry};
-use crate::made::{self, is_moment, KINDS};
+use crate::made::{self, is_moment, Copies, KINDS};
 
 const SHELF: &str = "studio";
 
@@ -50,13 +51,30 @@ pub fn save(dir: &Path, id: &str, kept: &Value) -> Result<(), String> {
     chats::save_in(dir, SHELF, id, kept)
 }
 
+/// A chat with everything made in it, and the pictures it was given as ComfyUI has them. Says which files are gone.
+pub fn delete_chat(dir: &Path, id: &str, copies: &Copies) -> Result<Vec<String>, String> {
+    let chat = chats::read(dir, id).unwrap_or(Value::Null);
+    let gone = made::of(dir, id);
+    for path in &gone {
+        made::delete(dir, path, copies)?;
+    }
+    let items = chat["items"].as_array().into_iter().flatten();
+    for picture in items.flat_map(|i| ["images", "unseen"].map(|k| &i[k])).filter_map(Value::as_array).flatten().filter_map(Value::as_str) {
+        if let Some(raw) = picture.split_once(";base64,").and_then(|(_, code)| base64::engine::general_purpose::STANDARD.decode(code).ok()) {
+            copies.delete(&raw, true)?;
+        }
+    }
+    chats::delete(dir, id)?;
+    Ok(gone)
+}
+
 /// With everything made in it.
-pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
+pub fn delete(dir: &Path, id: &str, copies: &Copies) -> Result<(), String> {
     if !is_moment(id) || is_of_a_chat(dir, id) {
         return Err("There is no such session".into());
     }
     for path in made::of(dir, id) {
-        made::delete(dir, &path)?;
+        made::delete(dir, &path, copies)?;
     }
     chats::delete_in(dir, SHELF, id)
 }
@@ -80,10 +98,13 @@ mod tests {
         let one = read(&dir, named).unwrap();
         assert_eq!((one.paths.len(), one.kept["name"].as_str()), (2, Some("A fox")));
         assert!(read(&dir, old).unwrap().kept.is_null() && read(&dir, "../x").is_err());
-        assert!(delete(&dir, chat).is_err() && delete(&dir, "..").is_err());
-        delete(&dir, named).unwrap();
+        let none = Copies::default();
+        assert!(delete(&dir, chat, &none).is_err() && delete(&dir, "..", &none).is_err());
+        delete(&dir, named, &none).unwrap();
         assert_eq!(seen(&dir), [(old.to_string(), String::new())]);
         assert_eq!(made::of(&dir, chat).len(), 1);
+        assert_eq!((delete_chat(&dir, chat, &none).unwrap().len(), made::of(&dir, chat).len()), (1, 0));
+        assert!(chats::read(&dir, chat).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -25,7 +25,7 @@ import { chatModel } from './Studio.tsx';
 import { Words } from './Words.tsx';
 import { trouble } from './trouble.ts';
 import { useWork, Works } from './Works.tsx';
-import { useDeleted } from './WorkMenu.tsx';
+import { tellDeleted, useDeleted } from './WorkMenu.tsx';
 import SessionList from './Sessions.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
 import type { ChatEntry, Doing, Service, ToolOffer, ToolServer } from './types.ts';
@@ -479,9 +479,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     <Enlarge value={setBig}>
     <div className="grid h-full grid-cols-[168px_minmax(0,1fr)_auto] min-[1300px]:grid-cols-[216px_minmax(0,1fr)_auto]">
       <SessionList label="Chats" add="New chat" one="chat" foot="Your chats are kept on this computer." list={list} here={chat.id} busy={busy} onNew={begin} onOpen={(id) => void open(id)}
-        gone="The chat is deleted from this computer. The pictures made in it stay in their folder."
+        gone="The chat is deleted from this computer with every picture and video made in it, also from the folders of ComfyUI. This cannot be undone."
         onRename={(id, name) => { if (id === chat.id) setChat({ ...chat, name }); void api.readChat<Chat>(id).then((c) => keep({ ...c, name }), (e) => setError(api.errorText(e))); }}
-        onDelete={async (id) => { await api.deleteChat(id); if (id === chat.id) begin(); await refresh(); }} />
+        onDelete={async (id) => { (await api.deleteChat(id)).forEach(tellDeleted); if (id === chat.id) begin(); await refresh(); }} />
       <div className="relative flex min-h-0 min-w-0 flex-col">
         {big && <Viewer key={big} path={big} onClose={() => setBig('')} />}
         <div className="flex items-center gap-2 px-5 py-2.5">

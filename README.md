@@ -79,7 +79,7 @@ leaves it running in the tray.
 - **A catalogue of ComfyUI workflows:** the official ones, those of the community, GitHub and Civitai, with previews and what runs on your card. The Hub shows what one needs, downloads the files and makes a model of it.
   [How it works](docs/comfyui.md#get-workflows)
 - **Quick clips for AI companions**: from one picture, a small video of two seconds in which the character waves or makes a heart with its hands. Programs ask with [`"quick": true`](docs/connect.md#a-quick-clip-from-a-picture).
-- **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it.
+- **A studio for pictures and videos**, in sessions as the chats: a video can start from any picture of its session. The right button opens a file, shows its folder or deletes it, also from ComfyUI. Deleting a session or a chat deletes all that was made in it.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
 - **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Mail (Gmail and others, with an app password) or Blender:

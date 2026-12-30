@@ -65,7 +65,7 @@ export function WorkMenu() {
           <button type="button" role="menuitem" className={`${item} text-bad`} onClick={() => { setAsked(at.path); setAt(null); }}><Trash2 size={15} aria-hidden />Delete</button>
         </div>
       )}
-      {asked && <Confirm title={`Delete this ${what}?`} text="Its file is deleted from this computer. This cannot be undone." action="Delete" onClose={() => setAsked('')}
+      {asked && <Confirm title={`Delete this ${what}?`} text="Its file is deleted from this computer, also from the folders of ComfyUI. This cannot be undone." action="Delete" onClose={() => setAsked('')}
         onConfirm={async () => { await api.deleteMade(asked); tellDeleted(asked); }} />}
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
     </>
