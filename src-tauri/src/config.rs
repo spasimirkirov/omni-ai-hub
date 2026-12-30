@@ -457,8 +457,6 @@ pub struct LocalSettings {
     pub contexts: BTreeMap<String, u64>,
     /// A model nobody asks for is unloaded after so many minutes; 0 means never.
     pub rest_minutes: u64,
-    /// Gaming mode: nothing is loaded.
-    pub paused: bool,
     /// Models seen before: one that was turned off stays off.
     pub known: Vec<String>,
 }
@@ -467,7 +465,7 @@ impl Default for LocalSettings {
     fn default() -> Self {
         LocalSettings {
             build: String::new(), downloads: String::new(), folders: vec![], keep_card: 1024, keep_ram: 2048, care: "usual".into(), context: 16384,
-            contexts: BTreeMap::new(), rest_minutes: 30, paused: false, known: vec![],
+            contexts: BTreeMap::new(), rest_minutes: 30, known: vec![],
         }
     }
 }

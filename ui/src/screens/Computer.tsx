@@ -73,7 +73,7 @@ function Settings({ local, onSave, onInstall }: { local: Local; onSave: (s: Loca
   const mb = (text: string) => Math.max(0, Math.round((Number(text.replace(',', '.')) || 0) * 1024));
   const save = async () => {
     setBusy(true);
-    await onSave({ ...saved, ...draft, contexts: saved.contexts, paused: saved.paused, folders: folders.split('\n') });
+    await onSave({ ...saved, ...draft, contexts: saved.contexts, folders: folders.split('\n') });
     setBusy(false);
   };
   return (
@@ -149,9 +149,8 @@ export default function Computer() {
   const refused = (fit: Fit) => settings.care !== 'off' && (fit === 'too_big' || fit === 'busy');
   return (
     <Screen title="This computer" about="Models that run here: free, private, and without the internet. No other program is needed."
-      side={<><span className="text-[13px] text-muted">Gaming mode</span><Toggle label="Gaming mode" on={settings.paused} onChange={(paused) => void run(() => api.localSave({ ...settings, paused }))} /><Button onClick={() => go('providers')}>Back</Button></>}>
+      side={<><Button onClick={() => go('providers')}>Back</Button></>}>
       {error && <Note tone="bad">{error}</Note>}
-      {settings.paused && <Note tone="warn">Gaming mode is on: no model runs here and all the memory is free. Programs get the backup you chose, or an error.</Note>}
       {local.jobs.length > 0 && <Card title="Downloads"><div className="flex flex-col gap-2">{local.jobs.map((j) => <Progress key={j.id} job={j} onCancel={() => void run(() => api.localCancel(j.id))} />)}</div></Card>}
       {!local.installed && !job('engine') && (
         <Card title="First, the engine">

@@ -45,7 +45,7 @@ export interface Everything {
 export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 export interface LocalSettings {
   build: string; downloads: string; folders: string[]; keep_card: number; keep_ram: number; care: 'careful' | 'usual' | 'off';
-  context: number; contexts: Record<string, number>; rest_minutes: number; paused: boolean; known: string[];
+  context: number; contexts: Record<string, number>; rest_minutes: number; known: string[];
 }
 export interface LocalModel {
   id: string; size: number; services: Service[]; state: string; need: number; fit: Fit; held: [number, number] | null;

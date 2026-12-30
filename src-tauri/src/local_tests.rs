@@ -146,8 +146,6 @@ async fn a_request_goes_to_the_engine_unless_the_model_is_too_big() {
     local.store.update(|c| { c.local.care = "off".into(); Ok(()) }).unwrap();
     local.ready(&mut target(&local, "new")).await.expect("the user said so");
 
-    local.store.update(|c| { c.local.paused = true; Ok(()) }).unwrap();
-    assert_eq!(local.ready(&mut target(&local, "old")).await.unwrap_err().code, "local_paused");
 }
 
 #[tokio::test]

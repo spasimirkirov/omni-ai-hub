@@ -954,9 +954,6 @@ pub async fn prepare(state: &AppState, target: &mut Target) -> Result<(), Upstre
 impl Local {
     async fn ready(&self, target: &mut Target) -> Result<(), UpstreamError> {
         let settings = self.settings();
-        if settings.paused {
-            return Err(no("Gaming mode is on: no model runs on this computer. Turn it off in Omni AI Hub, Providers, This computer.", "local_paused"));
-        }
         let model = self.models.lock().unwrap().iter().find(|m| m.id == target.model).cloned();
         let model = model.ok_or_else(|| no(format!("The file of \"{}\" is not on this computer any more.", target.model), "model_not_found"))?;
         let mut guard = self.up.lock().await;

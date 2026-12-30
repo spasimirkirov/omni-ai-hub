@@ -613,12 +613,7 @@ async fn local_unload(hub: State<'_, Hub>, model: Option<String>) -> Answer<()> 
 
 #[tauri::command]
 async fn local_save(hub: State<'_, Hub>, settings: LocalSettings) -> Answer<()> {
-    let paused = settings.paused;
     hub.local().save(settings).await?;
-    // Gaming mode: the card is free of pictures too.
-    if paused && hub.store.config().providers.iter().any(|p| p.preset == comfy::PRESET) {
-        hub.comfy().rest(Some(&hub.comfy_provider())).await;
-    }
     Ok(())
 }
 

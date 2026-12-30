@@ -353,9 +353,6 @@ impl Comfy {
         if host_kind(&url) != HostKind::Loopback {
             return Err(no("The ComfyUI on the other computer does not answer.", "comfyui_not_running"));
         }
-        if self.store.config().local.paused {
-            return Err(no("Gaming mode is on, so ComfyUI is not started.", "local_paused"));
-        }
         // One from Comfy Desktop also knows where its models are.
         let named = PathBuf::from(&folder);
         let copy = tokio::task::spawn_blocking(move || find_copies().into_iter().find(|c| c.folder == named).or_else(|| recognise(&named))).await.ok().flatten();

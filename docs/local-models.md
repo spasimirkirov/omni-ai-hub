@@ -33,8 +33,7 @@ your backup answers if you chose one. The numbers are estimates until the engine
 that are too big* makes the Hub stricter, or turns the refusing off. On Windows the Hub also looks at the memory that is
 promised to programs ("commit"): a model may fail to load for it while memory looks free.
 
-**Keep free** (Settings) is what the Hub never takes. **Gaming mode** unloads everything and loads nothing until you turn it
-off: first the answers being written end, at most a minute.
+**Keep free** (Settings) is what the Hub never takes.
 
 ## Your own files
 
@@ -47,5 +46,5 @@ Models are in `%LOCALAPPDATA%\OmniAIHub\models` on Windows, and in `local/models
 ## For programs
 
 Nothing is special: the provider is `this-computer`, a model is `this-computer/<file name without .gguf>`. The first request
-after a pause waits until the model is loaded, from a second to about a minute. Errors: `model_too_big`, `local_paused`
-(gaming mode) and `local_not_running`, all with status 503.
+after a pause waits until the model is loaded, from a second to about a minute. Errors: `model_too_big`
+and `local_not_running`, both with status 503.
