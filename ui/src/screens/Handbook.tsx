@@ -398,7 +398,7 @@ const HELP: [string, ReactNode][] = [
   ['It says it cannot search or open files', 'Turn on the tool under the message. If it still does not use it, the model cannot call tools: take one from this book.'],
   ['The voice has the wrong accent', 'The voice does not speak that language. Under Voice choose whose voice each language gets.'],
   ['The Edge voices closed the connection', 'Microsoft does that at times. The Hub tries five times by itself. Try again in a minute, or take another voice.'],
-  ['A LoRA cannot be downloaded', 'Its maker wants an account. Sign in to Civitai under Providers, LoRAs, and tick “Stay connected” there, or the sign-in lasts an hour.'],
+  ['A LoRA cannot be downloaded', 'Its maker wants an account. Sign in to Civitai or Hugging Face under Providers, LoRAs. For Civitai tick “Stay connected” there, or the sign-in lasts an hour. On Hugging Face you may also have to agree to the terms on the page of the LoRA.'],
   ['A download does not go on', 'Downloads shows how far each one is and what went wrong. There you can stop it. Start it again from where you began it.'],
   ['The window is closed, but programs still work', 'The ✕ only hides the window. “Close Omni AI Hub” at the bottom left ends it.'],
 ];

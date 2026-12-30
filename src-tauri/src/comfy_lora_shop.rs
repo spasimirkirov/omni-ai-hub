@@ -48,6 +48,8 @@ pub struct Found {
     pub downloads: u64,
     pub license: String,
     pub adult: bool,
+    /// Its maker gives it only to people who agreed to something on its page.
+    pub gated: bool,
     /// What its maker says about it, without their HTML; "" = nothing.
     pub about: String,
     /// What it is filed under there.
@@ -206,7 +208,7 @@ fn civitai(model: &Value, names: &[&str]) -> Option<Found> {
     (!files.is_empty() && !(adult && young)).then(|| Found {
         from: "civitai", by: text(&model["creator"]["username"]), page: format!("https://civitai.com/models/{}", model["id"]), downloads: model["stats"]["downloadCount"].as_u64().unwrap_or(0),
         license: if sells { "Its pictures may be sold" } else { "Not for selling its pictures" }.into(),
-        adult, pictures, words: words_of(first), files, name, about, terms: terms(model),
+        adult, pictures, words: words_of(first), files, name, about, gated: false, terms: terms(model),
         tags: tags.iter().filter(|t| t.len() <= 40).take(10).map(|t| t.to_string()).collect(),
     })
 }
@@ -227,7 +229,7 @@ fn terms(model: &Value) -> Vec<&'static str> {
 fn hugging_face(model: &Value) -> Option<Found> {
     let id = text(&model["id"]);
     let tags: Vec<&str> = model["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if is_refused(&id) || tags.iter().any(|t| is_refused(t)) || !tags.contains(&"lora") || model["gated"] == true || model["gated"].is_string() {
+    if is_refused(&id) || tags.iter().any(|t| is_refused(t)) || !tags.contains(&"lora") {
         return None;
     }
     let files: Vec<_> = model["siblings"].as_array().into_iter().flatten().filter_map(|f| f["rfilename"].as_str()).filter(|f| f.ends_with(".safetensors") && !f.contains('/') && !is_refused(f))
@@ -238,7 +240,7 @@ fn hugging_face(model: &Value) -> Option<Found> {
     (!files.is_empty() && !(adult && is_about_the_young(&id))).then(|| Found {
         from: "huggingface", name: name.replace(['-', '_'], " "), by: by.into(), page: format!("{HUGGING_FACE}/{id}"), downloads: model["downloads"].as_u64().unwrap_or(0),
         license: tags.iter().find_map(|t| t.strip_prefix("license:")).unwrap_or("licence not said").into(),
-        adult, about: String::new(), tags: vec![], terms: vec![], pictures: vec![], words, files,
+        adult, gated: model["gated"] == true || model["gated"].is_string(), about: String::new(), tags: vec![], terms: vec![], pictures: vec![], words, files,
     })
 }
 
@@ -338,7 +340,7 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
     let (_, civitai_names, _) = shelf(base)?;
     let (found, mut files) = if from == "huggingface" {
         let (repo, file) = id.rsplit_once('/').filter(|(repo, _)| repo.split('/').count() == 2 && repo.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !repo.contains("..")).ok_or("Unknown LoRA")?;
-        let model = ask(client, &format!("{HUGGING_FACE}/api/models/{repo}"), &[("blobs", "true".into())], None).await?;
+        let model = ask(client, &format!("{HUGGING_FACE}/api/models/{repo}"), &[("blobs", "true".into())], site.key.as_deref()).await?;
         let found = hugging_face(&model).ok_or("This one cannot be downloaded here.")?;
         let one = model["siblings"].as_array().into_iter().flatten().find(|f| f["rfilename"] == file).ok_or("This file is not there any more.")?;
         let whole = File {
@@ -360,6 +362,11 @@ pub async fn choose(client: &Client, site: &Site, from: &str, base: &str, id: &s
     }
     if files.is_empty() || files.iter().any(|f| f.sha256.len() != 64 || f.size > BIGGEST) {
         return Err("This file cannot be checked, so it is not downloaded.".into());
+    }
+    if from == "huggingface" && found.gated {
+        for file in &mut files {
+            file.url = open_place(&file.url, site.key.as_deref()).await?;
+        }
     }
     if from != "huggingface" {
         for file in &mut files {
@@ -395,6 +402,33 @@ async fn place_of(client: &Client, site: &Site, address: &str) -> Result<(String
         return Err("This file is too big for a LoRA.".into());
     }
     Ok((place, whole))
+}
+
+/// Where Hugging Face keeps a file whose maker asks for something first. That address needs no token.
+pub async fn open_place(address: &str, key: Option<&str>) -> Result<String, String> {
+    let Some(key) = key else { return Err(HF_NEEDS_YOU.into()) };
+    let still = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("OmniAiHub").timeout(std::time::Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
+    let answer = still.head(address).bearer_auth(key).send().await.map_err(|_| "Hugging Face does not answer. Look at your internet connection.")?;
+    let place = answer.headers().get("location").and_then(|l| l.to_str().ok()).filter(|l| l.starts_with("https://"));
+    match (answer.status().as_u16(), place) {
+        (300..=399, Some(place)) => Ok(place.into()),
+        (401, _) => Err(HF_NOT_ACCEPTED.into()),
+        (403, _) => Err(HF_AGREE.into()),
+        (other, _) => Err(format!("Hugging Face did not give the file ({other}).")),
+    }
+}
+
+/// The place of its key in the store for keys.
+pub const HF_KEY: &str = "site/huggingface";
+/// The window knows what to open by these three.
+pub const HF_NEEDS_YOU: &str = "Its maker wants you to be signed in on Hugging Face.";
+pub const HF_NOT_ACCEPTED: &str = "Hugging Face does not accept your key any more. Sign in again, or paste a new key.";
+pub const HF_AGREE: &str = "Its maker wants you to agree to something first. Open its page on Hugging Face, agree there, then press Download again.";
+
+/// Whose key it is.
+pub async fn hugging_face_check(client: &Client, key: &str) -> Result<String, String> {
+    let me = ask(client, &format!("{HUGGING_FACE}/api/whoami-v2"), &[], Some(key)).await.map_err(|_| "Hugging Face does not accept this key.")?;
+    Ok(format!("It works. The key is of {}.", me["name"].as_str().unwrap_or("your account")))
 }
 
 pub const NOT_ACCEPTED: &str = "Civitai does not accept your key any more. Sign in again, or paste a new key.";
@@ -460,6 +494,12 @@ mod tests {
         assert!(site.takes_key("https://civitai.com/api/download/models/1") && site.takes_key("https://a.example/x"));
         assert!(!Site { signed_in: true, ..site.clone() }.takes_key("https://a.example/x"));
         assert!(!site.takes_key("https://civitai.com.evil.example/x") && !site.takes_key("http://civitai.com/x"));
+    }
+
+    #[test]
+    fn one_that_asks_for_something_is_shown_and_told() {
+        let one = |gated: Value| hugging_face(&json!({"id": "a/b", "gated": gated, "tags": ["lora"], "siblings": [{"rfilename": "b.safetensors"}]})).unwrap().gated;
+        assert_eq!((one(json!("auto")), one(json!(false)), one(Value::Null)), (true, false, false));
     }
 
     #[test]

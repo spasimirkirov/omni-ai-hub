@@ -2,6 +2,7 @@ import { Check, Download, Eye, EyeOff, ImageOff, Settings, Square } from 'lucide
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { CivitaiCard } from './Civitai.tsx';
+import { HuggingFaceCard } from './HuggingFace.tsx';
 import { AdultsAsk } from './Loras.tsx';
 import { gigabytes } from './live.ts';
 import { partOf } from './downloads.ts';
@@ -37,6 +38,8 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   const [busy, setBusy] = useState(true);
   const [said, setSaid] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [key, setKey] = useState(false);
+  const [face, setFace] = useState(false);
+  const [agree, setAgree] = useState('');
   const [ended, setEnded] = useState(false);
   useEffect(() => { void api.civitaiView().then((v) => setEnded(v.ended && !v.key_hint), () => {}); }, [key]);
   const asked = useRef(0);
@@ -65,7 +68,9 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
       await look();
     } catch (e) {
       const text = api.errorText(e);
-      if (text.includes('Civitai key') || text.includes('Sign in again')) setKey(true);
+      if (text.includes('signed in on Hugging Face') || text.startsWith('Hugging Face does not accept')) setFace(true);
+      else if (text.includes('agree to something')) setAgree(lora.page);
+      else if (text.includes('Civitai key') || text.includes('Sign in again')) setKey(true);
       else if (text !== 'Stopped.') setSaid({ tone: 'bad', text });
     }
   };
@@ -101,6 +106,8 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
       {!busy && page && !page.found.length && <p className="py-6 text-center text-muted">Nothing found. Try other words, or the other place.</p>}
       {!busy && page?.next && <Button className="self-center" onClick={() => void search(page.next)}>Show more</Button>}
       {asking && <AdultsAsk account={!!view?.account} onClose={() => setAsking(false)} onOn={async () => { await look(); setAdult(true); }} />}
+      {face && <Modal title="This one needs your Hugging Face account" onClose={() => setFace(false)}><HuggingFaceCard onSaved={() => { setFace(false); setSaid({ tone: 'good', text: 'Good. Press Download again.' }); }} /></Modal>}
+      {agree && <Modal title="Its maker asks for your agreement" onClose={() => setAgree('')}><p className="mb-4 text-muted">Open the page of the model on Hugging Face, read the terms and agree there. Some makers answer at once, others look at each request. Then press Download again.</p><Link url={agree}>Open its page</Link></Modal>}
       {key && <Modal title="This one needs your Civitai account" onClose={() => setKey(false)}><CivitaiCard onSaved={() => { setKey(false); setSaid({ tone: 'good', text: 'Good. Press Download again.' }); }} /></Modal>}
     </div>
   );
@@ -167,7 +174,7 @@ function Found({ lora, have, onGet, onMine, onTag, folder, blur }: { blur: boole
         <button type="button" className="truncate text-left text-[15px] font-bold hover:text-accent" title={lora.name} onClick={() => setOpen(true)}>{lora.name}</button>
         <p className="line-clamp-3 min-h-[60px] text-[13px] leading-5 break-words text-muted" title={about}>{about}</p>
         <p className="mt-auto truncate text-[12px] text-muted" title={`${lora.by}. ${lora.license}.`}>{[file[2] > 0 && size(file[2]), `${many(lora.downloads)} downloads`, lora.by].filter(Boolean).join(' · ')}</p>
-        <p className="flex justify-between gap-2 text-[12px]"><span className="truncate text-muted" title={lora.license}>{lora.license}</span><span className="shrink-0"><Link url={lora.page}>Its page</Link></span></p>
+        <p className="flex justify-between gap-2 text-[12px]"><span className="truncate text-muted" title={lora.license}>{lora.gated ? 'Needs your account' : lora.license}</span><span className="shrink-0"><Link url={lora.page}>Its page</Link></span></p>
       </div>
       <div className="relative flex h-12 items-center justify-between gap-2 border-t border-line px-3">
         {job && <span className="absolute -top-px left-0 h-0.5 bg-accent" style={{ width: `${part ?? 0}%` }} aria-hidden />}

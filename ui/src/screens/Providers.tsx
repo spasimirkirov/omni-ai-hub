@@ -6,6 +6,7 @@ import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
 import GetLoras from '../GetLoras.tsx';
 import { CivitaiCard } from '../Civitai.tsx';
+import { HuggingFaceCard } from '../HuggingFace.tsx';
 import EngineLive from '../EngineLive.tsx';
 import { isHttpRemote, joinBaseUrl, splitBaseUrl } from '../endpoint.ts';
 import { allowedServices, dollarsToMicro, inUse, modelLines, perMillion, presetForKey, SERVICE_LABELS, toggleService } from '../logic.ts';
@@ -409,7 +410,7 @@ export default function Providers({ wanted, chosen }: { wanted: Service | null; 
     <Screen title="Providers" about="Where your models come from: online accounts, and programs on your own computers.">
       <Tabs label="What do you need?" open={tab} onOpen={setTab}
         tabs={[{ id: 'yours', title: 'Yours', icon: Blocks, count: all.providers.length }, { id: 'key', title: 'BYOK', icon: KeyRound }, ...KINDS.map((s) => ({ id: s, title: SERVICE_LABELS[s], icon: ABILITY_ICONS[s] })), { id: 'loras', title: 'LoRAs', icon: Blend }]}>
-        {tab === 'loras' ? <CivitaiCard /> : tab === 'yours' ? (all.providers.length > 0
+        {tab === 'loras' ? <div className="flex flex-col gap-4"><HuggingFaceCard /><CivitaiCard /></div> : tab === 'yours' ? (all.providers.length > 0
           ? <div className="flex flex-col gap-6 pt-3">{byUse(all.providers, presetOf).map(([title, list]) => (
             <section key={title}>
               <h2 className="mb-2 font-semibold text-muted">{title}</h2>

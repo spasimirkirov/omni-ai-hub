@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BasaltHere,
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, LoraWanted, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, CivitaiView, ComfyView, FoundLora, LoraWanted, HuggingFaceView, LorasView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
@@ -57,6 +57,10 @@ export const lorasAdults = (on: boolean) => invoke<void>('loras_adults', { on })
 export const civitaiView = () => invoke<CivitaiView>('civitai_view');
 export const civitaiSave = (address: string, key: string, remove = false) => invoke<string>('civitai_save', { address, key, remove });
 export const civitaiSignIn = () => invoke<void>('civitai_sign_in');
+export const hfView = () => invoke<HuggingFaceView>('hugging_face_view');
+export const hfSave = (key: string) => invoke<string>('hugging_face_save', { key });
+export const hfSignIn = () => invoke<void>('hugging_face_sign_in');
+export const hfSignOut = () => invoke<void>('hugging_face_sign_out');
 export const civitaiSignOut = () => invoke<void>('civitai_sign_out');
 export const loraSearch = (wanted: LoraWanted) => invoke<{ found: FoundLora[]; next: string }>('lora_search', { wanted });
 export const loraGet = (from: string, base: string, id: string) => invoke<string>('lora_get', { from, base, id });

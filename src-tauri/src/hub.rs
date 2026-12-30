@@ -1078,7 +1078,7 @@ fn loras_adults(hub: State<'_, Hub>, on: bool) -> Answer<()> {
 /// Whether the user has an account at Civitai here: signed in, or with a key. One whose sign-in ran out still has it.
 fn at_civitai(hub: &Hub) -> bool {
     let vault = hub.store.vault();
-    vault.get(crate::comfy_lora_shop::KEY).is_some() || crate::civitai_login::who(vault).is_some() || crate::civitai_login::has_ended(vault)
+    vault.get(crate::comfy_lora_shop::KEY).is_some() || crate::site_login::CIVITAI.who(vault).is_some() || crate::site_login::CIVITAI.has_ended(vault)
 }
 
 /// Those for adults: only for who said they are 18 and has an account at Civitai. Without the account they go off for everything.
@@ -1113,10 +1113,10 @@ struct CivitaiView {
 #[tauri::command]
 async fn civitai_view(hub: State<'_, Hub>) -> Answer<CivitaiView> {
     // Renews one that has run out, so that the window tells the truth. Without internet it says what it knew.
-    let _ = crate::civitai_login::token(&crate::engine::client(), hub.store.vault()).await;
+    let _ = crate::site_login::CIVITAI.token(&crate::engine::client(), hub.store.vault()).await;
     let site = civitai(&hub);
     let vault = hub.store.vault();
-    Ok(CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default(), who: crate::civitai_login::who(vault), ended: crate::civitai_login::has_ended(vault) })
+    Ok(CivitaiView { address: site.address, own_address: crate::comfy_lora_shop::CIVITAI, key_hint: site.key.map(|k| key_hint(&k)).unwrap_or_default(), who: crate::site_login::CIVITAI.who(vault), ended: crate::site_login::CIVITAI.has_ended(vault) })
 }
 
 /// `key`: "" keeps the one there is. Saved only when the site takes it; says what the site said.
@@ -1151,7 +1151,59 @@ async fn lora_search(hub: State<'_, Hub>, mut wanted: crate::comfy_lora_shop::Wa
 /// The user signs in in the browser: nothing to copy.
 #[tauri::command]
 async fn civitai_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
-    let login = crate::civitai_login::Login::begin().await?;
+    sign_in_at(&crate::site_login::CIVITAI, app, hub).await
+}
+
+#[derive(serde::Serialize)]
+struct HuggingFaceView {
+    key_hint: String,
+    who: Option<String>,
+    ended: bool,
+}
+
+#[tauri::command]
+async fn hugging_face_view(hub: State<'_, Hub>) -> Answer<HuggingFaceView> {
+    let (vault, place) = (hub.store.vault(), &crate::site_login::HUGGING_FACE);
+    let _ = place.token(&crate::engine::client(), vault).await;
+    Ok(HuggingFaceView { key_hint: vault.get(crate::comfy_lora_shop::HF_KEY).map(|k| key_hint(&k)).unwrap_or_default(), who: place.who(vault), ended: place.has_ended(vault) })
+}
+
+/// "" takes the key away. Saved only when Hugging Face takes it.
+#[tauri::command]
+async fn hugging_face_save(hub: State<'_, Hub>, key: String) -> Answer<String> {
+    use crate::comfy_lora_shop::{hugging_face_check, HF_KEY};
+    let key = key.trim();
+    if key.is_empty() {
+        hub.store.vault().delete(HF_KEY);
+        return Ok("The key is gone from this computer.".into());
+    }
+    if key.len() > 500 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The key contains spaces or line breaks: paste only the key".into());
+    }
+    let said = hugging_face_check(&crate::engine::client(), key).await?;
+    hub.store.vault().set(HF_KEY, key)?;
+    Ok(said)
+}
+
+#[tauri::command]
+async fn hugging_face_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
+    sign_in_at(&crate::site_login::HUGGING_FACE, app, hub).await
+}
+
+#[tauri::command(async)]
+fn hugging_face_sign_out(hub: State<'_, Hub>) {
+    crate::site_login::HUGGING_FACE.forget(hub.store.vault());
+}
+
+/// The sign-in when there is one, else the key. Neither: only what is open to everybody.
+async fn hugging_face_key(hub: &Hub) -> Option<String> {
+    let vault = hub.store.vault();
+    let token = crate::site_login::HUGGING_FACE.token(&crate::engine::client(), vault).await.ok().flatten();
+    token.or_else(|| vault.get(crate::comfy_lora_shop::HF_KEY))
+}
+
+async fn sign_in_at(place: &'static crate::site_login::Place, app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
+    let login = crate::site_login::Login::begin(place).await?;
     let (stop, stopped) = oneshot::channel();
     *hub.signing.lock().unwrap() = Some(stop);
     app.opener().open_url(login.url.as_str(), None::<&str>).map_err(|e| format!("Your browser could not be opened: {e}"))?;
@@ -1165,7 +1217,7 @@ async fn civitai_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
 
 #[tauri::command(async)]
 fn civitai_sign_out(hub: State<'_, Hub>) {
-    crate::civitai_login::forget(hub.store.vault());
+    crate::site_login::CIVITAI.forget(hub.store.vault());
     let _ = adult_loras(&hub);
 }
 
@@ -1177,17 +1229,20 @@ async fn lora_get(hub: State<'_, Hub>, from: String, base: String, id: String) -
     let mut site = civitai(&hub);
     // Who is signed in needs no key. When both are there the key is kept for the day the sign-in ends.
     if from == "civitai" {
-        match crate::civitai_login::token(&client, hub.store.vault()).await {
+        match crate::site_login::CIVITAI.token(&client, hub.store.vault()).await {
             Ok(Some(token)) => (site.key, site.signed_in) = (Some(token), true),
             Err(problem) if site.key.is_none() => return Err(problem),
             _ => {}
         }
     }
+    if from == "huggingface" {
+        (site.key, site.signed_in) = (hugging_face_key(&hub).await, false);
+    }
     let chosen = match crate::comfy_lora_shop::choose(&client, &site, &from, &base, &id, adults).await {
         // Taken back on the page of Civitai before its time: the window must know.
         Err(problem) if problem == crate::comfy_lora_shop::NOT_ACCEPTED && site.signed_in => {
-            crate::civitai_login::end(hub.store.vault());
-            return Err(crate::civitai_login::AGAIN.into());
+            crate::site_login::CIVITAI.end(hub.store.vault());
+            return Err(crate::site_login::CIVITAI.again.into());
         }
         chosen => chosen?,
     };
@@ -1241,15 +1296,15 @@ async fn get_set(hub: &Hub, id: &str) -> Answer<String> {
 
 /// What is at an address on Hugging Face, before the user is asked.
 #[tauri::command]
-async fn address_look(address: String) -> Answer<crate::address::Found> {
+async fn address_look(hub: State<'_, Hub>, address: String) -> Answer<crate::address::Found> {
     let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
-    crate::address::look(&crate::engine::client(), &address, &machine).await
+    crate::address::look(&crate::engine::client(), &address, &machine, hugging_face_key(&hub).await.as_deref()).await
 }
 
 /// Downloads it for ComfyUI. Looked at again: the page is not believed.
 #[tauri::command]
 async fn address_get(hub: State<'_, Hub>, address: String) -> Answer<String> {
-    let found = address_look(address).await?;
+    let found = address_look(hub.clone(), address).await?;
     if found.fit == "too_big" {
         return Err("It is too big for this computer.".into());
     }
@@ -1959,7 +2014,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            models_ready, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, loras_view, lora_set, loras_adults, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

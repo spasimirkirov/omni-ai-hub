@@ -33,6 +33,10 @@ young people with pictures for adults are never shown. The pictures of those for
 this off until the Hub is started again); a press
 on any picture shows it bigger, with the others of its maker.
 
+Some makers on Hugging Face give a model only to people who signed in and agreed to their terms. Press **Sign in with Hugging Face** under
+**Providers › LoRAs** (or paste a key that may only read), open the page of the model, agree there, and download it again. The same
+sign-in is used when you give the chat the address of such a model. The Hub may only read public models with it, nothing private.
+
 ## When it runs
 
 ComfyUI does not have to run: the Hub starts it without a window at the first picture and ends it after 15 quiet minutes. One

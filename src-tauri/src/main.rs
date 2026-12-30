@@ -5,7 +5,6 @@
 mod basalt;
 mod calls;
 mod catalog;
-mod civitai_login;
 mod chats;
 mod comfy;
 mod compact;
@@ -47,6 +46,7 @@ mod routing;
 mod server;
 mod short;
 mod signin;
+mod site_login;
 mod sound;
 mod speech;
 mod store;
