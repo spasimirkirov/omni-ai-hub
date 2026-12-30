@@ -35,7 +35,7 @@ pub const SIZED: &str = "omni-context/";
 const SOON: Duration = Duration::from_millis(2500);
 
 /// Good ones to begin with; every other name of Ollama's library works too. (name, megabytes, abilities, about)
-const FROM_OLLAMA: [(&str, u64, &str, &str); 12] = [
+const FROM_OLLAMA: [(&str, u64, &str, &str); 15] = [
     ("qwen3.5:2b", 2680, "chat vision reasoning", "Small and quick. Sees pictures and uses tools."),
     ("qwen3.5:4b", 3320, "chat vision reasoning", "Small, and good for its size. Sees pictures and uses tools."),
     ("qwen3.5:9b", 6550, "chat vision reasoning", "For a card with 12 GB. Sees pictures and uses tools."),
@@ -43,9 +43,12 @@ const FROM_OLLAMA: [(&str, u64, &str, &str); 12] = [
     ("gemma4:e4b", 6580, "chat vision reasoning", "Google's middle one. Sees pictures and uses tools."),
     ("gemma4:12b", 8020, "chat vision reasoning", "Google's bigger one, for a card with 12 GB or more. Sees pictures and uses tools."),
     ("ministral-3:8b", 6020, "chat vision", "By Mistral. Sees pictures and uses tools."),
+    ("qwen3:4b-instruct-2507-q4_K_M", 2498, "chat", "Small and quick text model that answers without thinking first. Good for shortening long chats."),
     ("tev1:0.8b-q8_0", 830, "decision", "Very quick decisions, on every computer."),
     ("tev1:latest", 4610, "decision reasoning", "Decisions, bigger and more exact."),
     ("embeddinggemma:300m", 620, "embeddings", "Search by meaning, small, by Google."),
+    ("embeddinggemma-2:270m", 304, "embeddings", "Search by meaning, by Google. The newer one, for text only."),
+    ("embeddinggemma-2:740m", 1285, "embeddings", "Search by meaning, by Google. The newer one, bigger."),
     ("qwen3-embedding:0.6b", 640, "embeddings", "Search by meaning, small."),
     ("bge-m3:latest", 1160, "embeddings", "Search by meaning, in many languages."),
 ];
@@ -220,7 +223,7 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
     match engine.as_str() {
         e if speech::ENGINES.contains(&e) => {
             let preset = preset_for(e).expect("each engine has one");
-            let voices = speech::voices(e);
+            let voices = state.speech.get().map_or_else(|| speech::voices(e), |s| s.voices(e, None));
             let speaks = speech::languages(e);
             if !language.is_empty() && speaks.as_ref().is_some_and(|l| !l.contains(&crate::language::short(language))) {
                 return Err(wrong(format!("{} does not know \"{language}\". GET /v1/hub/models?language={language} lists those that do.", preset.name), "unknown_language"));

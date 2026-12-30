@@ -24,6 +24,7 @@ Your program needs no keys of providers and no list of models.
 | web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
 | to speak and to hear | `POST /v1/audio/speech`, `/v1/audio/transcriptions` | [8](#8-voices-and-hearing-from-the-hub) |
 | chat, and questions about pictures | `POST /v1/chat/completions` | [9](#9-chat-and-vision) |
+| a long conversation made shorter | `POST /v1/hub/compact` | [9](#make-a-long-conversation-shorter) |
 | to make and change pictures | `POST /v1/images/generations`, `/v1/images/edits` | [10](#10-pictures) |
 | to make videos | `POST /v1/videos` | [11](#11-videos) |
 | quick decisions, search by meaning | `POST /v1/decisions`, `/v1/embeddings`, `/v1/rerank` | [12](#12-decisions-embeddings-reranking) |
@@ -174,6 +175,7 @@ Only what you name changes, `null` takes one away, and `"settings": null` forget
 | `tts` | `voice`, `voices` (`{"bg": "…", "en": "…"}`), `language`, `speed`, `response_format`, `instructions` |
 | `stt` | `language`, `prompt` |
 | `chat`, `vision` | `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, [`context_length`](#how-much-a-model-reads-context_length) (in `/v1/chat/completions`) |
+| `compact` | `keep_tokens`, `compact_threshold`, `target_tokens`, `language`, `instructions` |
 | `images` | `size`, `quality`, `style`, `background`, `output_format`, `negative_prompt`, `steps`, `cfg` |
 | `video` | `size`, `seconds` |
 | `embeddings`, `rerank` | `dimensions`; `top_n` |
@@ -332,14 +334,29 @@ POST /v1/audio/speech
   backups does, the backup speaks. This works for the voices of this computer, Edge and TikTok (`"auto": true` in
   `GET /v1/audio/voices`); the others need a voice.
 - `language` (`"bg"`, `"pt-BR"`) says it for sure. Send it when you know it: two words are hard to tell.
-- A person with one voice in all languages: `supertonic/supertonic-3`, whose voices speak 31. A person with a voice of their own in a
-  request: name `model` and `voice`.
+- A person with one voice in all languages: `supertonic/supertonic-3`, whose voices speak 31. Characters: `kitten/kitten-tts-2-mini`, with a
+  grandmother, an officer, a blues singer and others. A person with a voice of their own in a request: name `model` and `voice`.
 - `pcm` is 24 kHz, 16 bit, one channel. `mp3` and `pcm` begin with the first sentence: play while you read. To interrupt, close the
   connection.
 - Voices: `GET /v1/audio/voices?model=tts`. Each has `language`, or `languages` when it speaks many. Show `note`: it is a condition of
   its licence.
 
-**Hear**
+### A voice from a recording
+
+With MOSS (`moss/moss-tts-nano`, [install it](#download) if it is missing) your program can have voices of its own:
+
+```http
+POST /v1/audio/voices            multipart: name, file (5 to 20 seconds of one person speaking), consent=true
+→ { "id": "own-1a2b3c4d", "name": "Mira", … }
+
+DELETE /v1/audio/voices/own-1a2b3c4d
+```
+
+- Only your program sees and uses it. It speaks the 20 languages of MOSS.
+- **`consent=true` means that the person whose voice it is agrees.** Ask your user for that each time; never send it by yourself.
+- The recording is not kept. `400` when it is no sound or the consent is missing, `409 not_installed` without MOSS.
+
+### Hear
 
 `POST /v1/audio/transcriptions` with `file` and `model=stt`, as with OpenAI. The JSON answer also has `language`, the short code of
 what was spoken: `{ "text": "Как мина денят?", "language": "bg" }`. Use it for the answer and its voice. It is missing when the
@@ -390,10 +407,47 @@ POST /v1/chat/completions
   { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/4AAQ…" } }] }] }
 ```
 
-- The Hub remembers no conversation: send the earlier messages each time.
+- The Hub remembers no conversation: send the earlier messages each time. When there are too many, [make them shorter](#make-a-long-conversation-shorter).
 - `POST /generate` is for one question: `{ "prompt": "…", "system": "…" }` gives `{ "text": "…", "model": "…" }`.
 - `POST /v1/responses` (Codex) and `/v1/messages` (Claude Code) work only with providers that speak them; others answer
   `400 unsupported_format`. For your own program use chat completions.
+
+### Make a long conversation shorter
+
+A model can read only so much. Before the conversation is too long, let the Hub sum up its older part:
+
+```http
+POST /v1/hub/compact
+{ "messages": [ … all of them … ], "context_length": 32768 }
+```
+
+```json
+{ "object": "hub.compaction", "compacted": true, "messages": [ … ], "summary": "…", "summarized_messages": 84,
+  "tokens_before": 24100, "tokens_after": 14200, "model": "ollama-local/qwen3:4b-instruct-2507-q4_K_M", "usage": { … } }
+```
+
+Go on with `messages` in place of yours. System messages and the newest ones stay word for word; between them there is one message with
+the summary. **You can send this before every question:** below the threshold it comes back at once as it was, with `"compacted": false`,
+and no model is asked.
+
+| Field | |
+|---|---|
+| `messages` | the whole conversation, as for chat |
+| `context_length` | how much the model you chat with reads. Then the Hub begins at 70 % of it and leaves about half |
+| `compact_threshold` | begin only from so many tokens. Without it and without `context_length`: always |
+| `keep_tokens` | how much of the newest stays word for word. Without `context_length`: 8000 |
+| `target_tokens` | about how long the summary may be |
+| `previous_summary` | a summary you keep yourself, outside of the messages. What is new is joined to it |
+| `instructions` | what matters to you: `"Keep promises and feelings between the characters."` |
+| `language` | of the summary, `"en"`. Without it: the language of the conversation |
+| `model` | without it the one the user chose for this, else the one for chat |
+
+- Tokens are estimated, without the tokenizer of the model: leave some room.
+- A summary from before is found in the messages and joined, so do not take it out.
+- **Nothing is lost on an error:** you get an error and no messages; go on with yours. Keep the originals if your user may want to read them.
+- The Hub keeps nothing. It is not a memory: facts to remember for other conversations are your program's to store.
+- **Room on the graphics card:** when the model for this does not fit beside those that are loaded, the Hub unloads what it must, never one
+  that is answering, and loads them again afterwards, also after an error. With a small model there is room for both, and nothing moves.
 
 ## 10. Pictures
 
@@ -451,7 +505,7 @@ numbers of two models cannot be compared, and the user may change the model. Nam
 
 These two have no model until the user chooses one: look at `usable` in `GET /v1/hub`.
 
-**Short addresses**, the same requests with the same key: `/chat`, `/vision`, `/decision`, `/image`, `/tts`, `/stt`, `/generate`.
+**Short addresses**, the same requests with the same key: `/chat`, `/vision`, `/decision`, `/embed`, `/compact`, `/image`, `/tts`, `/stt`, `/generate`.
 
 ## 13. Errors and limits
 

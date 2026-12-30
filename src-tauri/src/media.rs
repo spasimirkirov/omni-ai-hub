@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::{FromRequest, Multipart, Query, Request, State};
+use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderName};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -478,7 +478,7 @@ async fn speaker(state: &AppState, caller: &Caller, provider: &Provider, named: 
     let config = state.store.config();
     let chosen = Chosen::of(caller.app(), &config, &provider.id);
     let known = match provider.adapter() {
-        "speech" => Some(crate::speech::voices(&provider.preset)),
+        "speech" => state.speech.get().map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))),
         "tiktok" => Some(tiktok::voices()),
         "edge" if named.is_empty() => match state.edge.get() {
             Some(edge) => edge.voices().await.ok(),
@@ -652,7 +652,7 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             Err(error) => return error_answer(&error),
         }
     } else if provider.adapter() == "speech" {
-        crate::speech::voices(&provider.preset)
+        speech_here(&state).map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))).unwrap_or_else(|_| crate::speech::voices(&provider.preset))
     } else if provider.adapter() == "tiktok" {
         tiktok::voices()
     } else {
@@ -667,6 +667,34 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
     // Without a voice in the request the Hub finds one for the language.
     let auto = matches!(provider.adapter(), "speech" | "edge" | "tiktok");
     Json(json!({ "data": voices, "auto": auto })).into_response()
+}
+
+/// POST /v1/audio/voices, a form with `name`, `file` and `consent=true`: a new voice for this program alone.
+pub async fn make_voice(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
+    let made = async {
+        let Some(app) = caller.app() else { return Err(bad_request("Only a program with a key of its own can make a voice.", "not_a_program")) };
+        if !caller.allows_service("tts") {
+            return Err(UpstreamError::new(403, format!("{} may not use voices. Change it in Omni AI Hub, Connections.", caller.name), "not_allowed", "permission_error"));
+        }
+        if !state.store.config().providers.iter().any(|p| p.preset == "moss") {
+            return Err(UpstreamError::new(409, "MOSS is not there yet. Ask for it: POST /v1/hub/requests {\"model\": \"moss/moss-tts-nano\"}.", "not_installed", "api_error"));
+        }
+        let form = recording(request).await?;
+        if form.fields.get("consent").map(|c| c.trim()) != Some("true") {
+            return Err(bad_request("Send consent=true when the person who speaks has agreed, or when it is nobody's voice.", "consent_required"));
+        }
+        speech_here(&state)?.learn(form.fields.get("name").map_or("", String::as_str), &app.id, &form.audio).await
+    };
+    match made.await {
+        Ok(own) => Json(json!({"id": own.id, "object": "audio.voice", "name": own.name})).into_response(),
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// Only one this program has made.
+pub async fn delete_voice(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
+    let gone = caller.app().is_some_and(|a| speech_here(&state).is_ok_and(|s| s.forget(&id, Some(&a.id))));
+    if gone { Json(json!({"id": id, "deleted": true})).into_response() } else { error_answer(&UpstreamError::new(404, format!("There is no voice \"{id}\" of yours."), "voice_not_found", "invalid_request_error")) }
 }
 
 /// GET <base>/audio/voices of an own server, in any of the usual shapes; nothing on failure

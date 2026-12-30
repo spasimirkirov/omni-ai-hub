@@ -330,7 +330,7 @@ pub const PRESETS: &[Preset] = &[
         services: &["tts"],
         adapter: "speech",
         key_optional: true,
-        description: "Natural voices on this computer: English, Spanish, French, Italian, Portuguese and Hindi. Free, works without internet. About 0.4 GB.",
+        description: "Natural voices on this computer: English, Spanish, French, Italian, Portuguese, Hindi, Japanese and Chinese. Free, works without internet. About 0.4 GB.",
         stream_usage: false,
         ..BASE
     },
@@ -355,6 +355,30 @@ pub const PRESETS: &[Preset] = &[
         adapter: "speech",
         key_optional: true,
         description: "Ten natural voices on this computer, and each speaks 31 languages, Bulgarian too: the same voice in all of them. Free, quick without a graphics card, works without internet. About 0.4 GB. Its licence (OpenRAIL-M) forbids harmful uses, such as posing as a real person without their consent.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "moss",
+        name: "MOSS",
+        base_url: "http://127.0.0.1/moss",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Voices on this computer in 20 languages, Chinese, Japanese and Korean too, and voices of your own: it learns one from some seconds of a recording. Starts to speak at once, without a graphics card. Free, works without internet. About 0.8 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "kitten",
+        name: "Kitten",
+        base_url: "http://127.0.0.1/kitten",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "73 voices on this computer in 16 languages, eleven of them characters: a grandmother, an officer, a blues singer, a sports announcer. Small and quick without a graphics card. Free, works without internet. About 0.3 GB.",
         stream_usage: false,
         ..BASE
     },

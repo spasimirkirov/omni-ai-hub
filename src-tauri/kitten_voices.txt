@@ -1,0 +1,73 @@
+Eleanor|female|en de es it pt ru|somber historian
+Martha|female|en de es it pt ru|weathered radio journalist
+Serena|female|en de es it pt ru|gentle yoga instructor
+Iris|female|en de es it pt ru|hushed museum guide
+Grace|female|en de es it pt ru|soothing nurse
+Edith|female|en de es it pt ru|soft grandmother
+Diana|female|en de es it pt ru|stern military officer
+Otis|male|en de es it pt ru|rumbling blues musician
+Vincent|male|en de es it pt ru|hushed museum guide
+Max|male|en|energetic sports announcer
+Danny|male|en|cheerful podcast host
+Lena|female|de|
+Greta|female|de|
+Jonas|male|de|
+Felix|male|de|
+Lucia|female|es|
+Carmen|female|es|
+Javier|male|es|
+Diego|male|es|
+Giulia|female|it|
+Chiara|female|it|
+Marco|male|it|
+Luca|male|it|
+Beatriz|female|pt|
+Camila|female|pt|
+Rafael|male|pt|
+Thiago|male|pt|
+Anastasia|female|ru|
+Natasha|female|ru|
+Dmitri|male|ru|
+Ivan|male|ru|
+Priya|female|hi|
+Ananya|female|hi|
+Arjun|male|hi|
+Vikram|male|hi|
+Freja|female|da|
+Mads|male|da|
+Rasmus|male|da|
+Aino|female|fi|
+Helmi|female|fi|
+Eero|male|fi|
+Juho|male|fi|
+Ville|male|fi|
+Camille|female|fr|
+Chloe|female|fr|
+Manon|female|fr|
+Louis|male|fr|
+Antoine|male|fr|
+Julien|male|fr|
+Mathis|male|fr|
+Etienne|male|fr|
+Yuki|female|ja|
+Sakura|female|ja|
+Haruka|female|ja|
+Aoi|female|ja|
+Haruto|male|ja|
+Seoyeon|female|ko|
+Minjun|male|ko|
+Jihoon|male|ko|
+Sanne|female|nl|
+Fenna|female|nl|
+Daan|male|nl|
+Bram|male|nl|
+Joris|male|nl|
+Astrid|female|sv|
+Elsa|female|sv|
+Oskar|male|sv|
+Zawadi|female|sw|
+Neema|female|sw|
+Baraka|male|sw|
+Juma|male|sw|
+Elif|female|tr|
+Zeynep|female|tr|

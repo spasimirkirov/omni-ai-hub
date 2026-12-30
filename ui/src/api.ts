@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BasaltHere,
-  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, ComfyView, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, Doing, Download, Status, ChatEntry, AtAddress, ComfyView, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Offers, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Live } from './live.ts';
 import type { Speaking } from './voices.ts';
@@ -23,7 +23,7 @@ export const basaltHere = () => invoke<BasaltHere>('basalt_here');
 export const saveAlias = (oldName: string | null, alias: Alias) => invoke<void>('save_alias', { oldName, alias });
 export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name });
 /** The model in use for an ability, then its backups. */
-export const useModel = (ability: Service, models: string[]) => invoke<void>('use_model', { ability, models });
+export const useModel = (ability: Service | 'compact', models: string[]) => invoke<void>('use_model', { ability, models });
 /** `offers`: all it can do, for one that was off altogether. */
 export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
 export const offers = () => invoke<Offers[]>('offers');
@@ -67,6 +67,9 @@ export const voices = async (model: string): Promise<{ data: Speaking[]; auto: b
 };
 /** For everybody, in one language. '' = the Hub chooses. */
 export const setVoice = (provider: string, language: string, voice: string) => invoke<void>('set_voice', { provider, language, voice });
+export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
+export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });
+export const forgetVoice = (id: string) => invoke<void>('forget_voice', { id });
 export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
 export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */

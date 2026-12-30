@@ -23,9 +23,11 @@ nothing you say or hear leaves the computer.
 
 | | Does | Languages | Download |
 |---|---|---|---|
-| **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi | 0.35 GB |
+| **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi, Japanese, Chinese | 0.35 GB |
 | **Piper** | light, very quick voices | many, Bulgarian too | about 60 MB a voice, when it is first used |
 | **Supertonic** | ten natural voices, each the same person in every language; quick without a graphics card | 31, Bulgarian too, not Chinese | 0.4 GB |
+| **MOSS** | nine voices, and [your own](#a-voice-of-your-own), each the same person in every language | 20, also Chinese, Japanese, Korean and Arabic; not Bulgarian | 0.75 GB |
+| **Kitten** | 73 voices, eleven of them characters: a grandmother, an officer, a blues singer, a sports announcer; quick without a graphics card | 16: English, German, Spanish, Italian, Portuguese, Russian, French, Hindi, Danish, Finnish, Japanese, Korean, Dutch, Swedish, Swahili, Turkish | 0.15 GB |
 | **Parakeet** | understands speech, very quick | 25 European, Bulgarian too; it finds out which | 0.66 GB, for a graphics card 1.5 GB |
 | **Whisper** | understands speech, slower and more exact | nearly 100; say which one on its page | 1.1 GB, for a graphics card 1.6 GB |
 
@@ -46,6 +48,8 @@ Seconds for one or two sentences on one computer (RTX 5080), once started:
 | Kokoro | 0.7 | 0.35 | 0.8 |
 | Piper | 0.1 | 0.1 | 0.05 |
 | Supertonic | 0.4 | not tried yet | not tried yet |
+| MOSS | 0.5 to the first sound | not tried yet | not tried yet |
+| Kitten | 0.5 | not tried yet | not tried yet |
 | Parakeet | 0.1 | 0.05 | 0.15 |
 | Whisper | 2 | 0.1 | 0.4 |
 
@@ -57,7 +61,15 @@ Seconds for one or two sentences on one computer (RTX 5080), once started:
 - For a program that talks live: ask for mp3 or pcm (24 kHz, 16 bit, one channel) and play while you read. The first sentence
   arrives while the others are still being made. The other formats come whole. To interrupt, close the connection: the voice stops
   after the sentence it is making and stays ready.
+- MOSS sometimes says the first word of a sentence unclearly, mostly in Portuguese and Chinese.
 - Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.
 - They stay in memory for the next question and leave it after 15 idle minutes.
 - Voices of Piper have different licences. "Not for commercial use" and "licence unclear" are written beside their names, as
   their makers' pages say it.
+
+## A voice of your own
+
+On the page of **MOSS** under Providers, "Your own voices": record some seconds or choose a file, give it a name, and say that the voice
+is yours or that its owner agrees. It speaks all 20 languages of MOSS. The recording is not kept, only what the model needs of it, on
+this computer. A program can [do the same](connect.md#a-voice-from-a-recording) for its own characters; you do not see its voices in
+your lists, nor do other programs.

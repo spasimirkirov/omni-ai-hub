@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 
-use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Config, Provider, PAL_SERVICES, SERVICES};
+use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Config, Provider, COMPACT, PAL_SERVICES, SERVICES};
 use crate::routing::Health;
 use crate::store::Store;
 use crate::upstream::{provider_models, GivenModel, UpstreamError};
@@ -239,8 +239,8 @@ impl Caller {
         let own = |ability: &str| self.app.as_ref().and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
         let every = |ability: &str| config.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
         let mut lists = vec![own(ability), every(ability)];
-        // Seeing and deciding are left to the chat model when nothing else was chosen.
-        if matches!(ability, "vision" | "decision") {
+        // Seeing, deciding and shortening are left to the chat model when nothing else was chosen.
+        if matches!(ability, "vision" | "decision" | COMPACT) {
             lists.extend([own("chat"), every("chat")]);
         }
         lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default()
@@ -391,7 +391,7 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
             }
         }
         // "chat" and the like: whatever is in use for it.
-        for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
+        for (ability, name) in abilities().filter(|(ability, name)| *ability != COMPACT && config.alias(name).is_none()) {
             if caller.allows_service(ability) && caller.chosen(&config, ability).iter().any(|m| caller.allows_model(m)) {
                 let title = if ability == "chat" { "Omni AI Hub Default".into() } else { format!("Omni AI Hub Default ({name})") };
                 data.push(json!({"id": name, "name": title, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
@@ -399,7 +399,7 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         }
     }
     let in_use = |id: &str| -> Vec<&str> {
-        abilities().filter(|(ability, _)| caller.chosen(&config, ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
+        abilities().filter(|(ability, _)| *ability != COMPACT && caller.chosen(&config, ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
     };
     for (provider, result) in futures_util::future::join_all(jobs).await {
         match result {
@@ -495,7 +495,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()) };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::compact::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))
@@ -515,7 +515,8 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/images/generations", post(media::images))
         .route("/v1/images/edits", post(media::edits))
         .route("/v1/audio/speech", post(media::speech))
-        .route("/v1/audio/voices", get(media::voices))
+        .route("/v1/audio/voices", get(media::voices).post(media::make_voice).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)))
+        .route("/v1/audio/voices/{id}", axum::routing::delete(media::delete_voice))
         .route("/v1/audio/transcriptions", post(media::transcriptions).layer(recordings))
         .route("/v1/videos", post(video::create))
         .route("/v1/videos/{id}", get(video::status))

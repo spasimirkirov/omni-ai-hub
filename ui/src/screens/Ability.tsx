@@ -126,6 +126,13 @@ export default function Ability({ ability }: { ability: Service }) {
         </div>
       </Card>}
       {ability === 'tts' && first && <LanguageVoices model={first.id} />}
+      {ability === 'chat' && first && <Card>
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="compact" className="min-w-[240px] flex-1"><b className="block">Who shortens long chats</b><span className="text-[13px] text-muted">When a chat gets too long, its older part is summed up. A small, quick model is enough.</span></label>
+          <div className="w-72"><ModelSelect id="compact" label="Who shortens long chats" empty="The same as for Chat" value={all.uses.compact?.[0] ?? ''} onChange={(next) => void run(() => api.useModel('compact', next ? [next] : []))}
+            options={choices(all.providers, []).filter((c) => can(c.services, 'chat'))} /></div>
+        </div>
+      </Card>}
       {!lines.length && !busy && (
         <section>
           <div className="mb-5 flex items-center gap-4">

@@ -1,4 +1,4 @@
-//! Voices and hearing on this computer: Kokoro, Piper and Supertonic speak, Parakeet and Whisper hear. All run on
+//! Voices and hearing on this computer: Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet and Whisper hear. All run on
 //! ONNX Runtime in a small program of their own (helper.rs); nothing of them is inside the Hub.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
 /// The ids of their presets.
-pub const ENGINES: [&str; 5] = ["kokoro", "piper", "supertonic", "parakeet", "whisper"];
+pub const ENGINES: [&str; 7] = ["kokoro", "piper", "supertonic", "moss", "kitten", "parakeet", "whisper"];
 /// What they need is taken as it was on this day.
 const AS_OF: &str = "2026-12-29T00:00:00Z";
 const SCRIPT: &str = include_str!("speech_here.py");
@@ -28,15 +28,30 @@ const PIPER_FILES: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/b
 const PARAKEET_FILES: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e";
 const WHISPER_FILES: &str = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0";
 const SUPERTONIC_FILES: &str = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323";
+const MOSS_FILES: &str = "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef";
+const MOSS_SOUND_FILES: &str = "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae";
+/// Every voice of MOSS speaks them, also the user's own ones.
+const MOSS_LANGUAGES: &str = "ar cs da de el en es fa fr he hu it ja ko pl pt ru sv tr zh";
+/// Those of its ready voices that are not named after somebody, or after a figure of somebody else's.
+const MOSS_VOICES: [(&str, &str, &str); 9] = [
+    ("Ava", "en-US", "female"), ("Bella", "en-US", "female"), ("Adam", "en-US", "male"), ("Nathan", "en-US", "male"),
+    ("Junhao", "zh-CN", "male"), ("Zhiming", "zh-CN", "male"), ("Weiguo", "zh-CN", "male"), ("Yuewen", "zh-CN", "female"), ("Lingyu", "zh-CN", "female"),
+];
+const KITTEN_FILES: &str = "https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/8e89ae2a718ee4bb893c67d67657e520e6112faf";
+/// Name, gender, languages and what kind of person it sounds like (made from their config.json).
+const KITTEN_VOICES: &str = include_str!("../kitten_voices.txt");
+/// Its package names all that its bigger models need; this one needs none of it.
+const KITTEN_WITHOUT: &str = "torch torchaudio transformers librosa diffusers omegaconf hydra-core s3tokenizer resemble-perth pyloudnorm scipy einops kitten-text-processing spacy-curated-transformers";
+const MOST_OWN: usize = 200;
 /// Every voice of Supertonic speaks all of them.
 const SUPERTONIC_LANGUAGES: &str = "ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi";
 const PARAKEET_LANGUAGES: &str = "bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk";
 /// Public domain, so it can be the first one for everybody.
 const PIPER_FIRST: &str = "en_US-ljspeech-medium";
-/// Japanese and Chinese are left out: they need another way of reading letters.
 const KOKORO_VOICES: &str = "af_heart af_alloy af_aoede af_bella af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam \
     am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis ef_dora em_alex em_santa ff_siwis hf_alpha hf_beta \
-    hm_omega hm_psi if_sara im_nicola pf_dora pm_alex pm_santa";
+    hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi \
+    zm_yunxia zm_yunyang";
 
 /// A voice of Piper (piper_voices.json, made from their own list).
 #[derive(Deserialize)]
@@ -84,13 +99,24 @@ fn header(engine: &str, device: &str) -> String {
         _ => "onnxruntime==1.32.0",
     };
     let library = match engine {
-        "kokoro" => "kokoro-onnx==0.7.0",
+        // The second one reads Japanese and Chinese.
+        "kokoro" => "kokoro-onnx==0.7.0\", \"misaki[ja,zh]==0.9.4\", \"unidic-lite==1.0.8",
+        "kitten" => "kittenml==0.9.9\", \"misaki[en,ja]==0.9.4\", \"unidic-lite==1.0.8\", \"en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
         "piper" => "piper-tts==1.9.3",
         "supertonic" => "supertonic==1.3.1",
+        "moss" => "sentencepiece==0.2.3",
         _ => "onnx-asr==0.13.0",
     };
-    // The libraries ask for the plain runtime, which would lie over the chosen one.
-    let instead = if device == "cpu" { "" } else { "# override-dependencies = [\"onnxruntime; sys_platform == 'never'\"]\n" };
+    // The libraries ask for the plain runtime, which would lie over the chosen one, and for some that are not used here.
+    let mut without: Vec<&str> = if device == "cpu" { vec![] } else { vec!["onnxruntime"] };
+    if matches!(engine, "kokoro" | "kitten") {
+        without.extend(["pyopenjtalk", "unidic"]);
+    }
+    if engine == "kitten" {
+        without.extend(KITTEN_WITHOUT.split(' '));
+    }
+    let without = without.iter().map(|name| format!("\"{name}; sys_platform == 'never'\"")).collect::<Vec<_>>().join(", ");
+    let instead = if without.is_empty() { String::new() } else { format!("# override-dependencies = [{without}]\n") };
     format!("# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"{library}\", \"{runtime}\", \"soundfile==0.14.0\", \"av==19.1.0\"]\n# [tool.uv]\n# exclude-newer = \"{AS_OF}\"\n{instead}# ///\n")
 }
 
@@ -125,6 +151,47 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
             ("voice_styles/M4.json", 291_522, "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303"),
             ("voice_styles/M5.json", 291_469, "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2"),
         ]),
+        "kitten" => from(KITTEN_FILES, &[
+            ("config.json", 18_475, "fb960637bf495a6cd363044ca4fb5d358cb7eba7fb3eb233c1914455f64e72fa"),
+            ("vocab.json", 1_324, "b007200ac2a7973ac25c509f8346815076b9d9f33758cb0bfe4de99e2f58f851"),
+            ("kitten_tts_2_mini.onnx", 82_711_386, "fa821c1cdd8f7fbfdbd5d1cae0a767673871d62696b85af7db059a9bd26b42d2"),
+            ("voices_da.npz", 1_567_468, "a4d191e87175519bab110aed747ccdb48586455b9c4896aa74c2d269766d8eef"),
+            ("voices_de.npz", 6_792_294, "b33f8c44a7f3968ed53aca31666bed9110d5ab0023a75dc69125f3e3218e9a9d"),
+            ("voices_en.npz", 5_747_328, "5c18573d075f53f6f218c2056dfc84ad10e976e81e23d55e5a7a6adc6e9135a4"),
+            ("voices_es.npz", 6_792_300, "3de943ddab5eeced04a42c732d39152802df01fd94f194181a7bc5bd60d52c3b"),
+            ("voices_fi.npz", 2_612_426, "7764dec2e1e21cae23d623e9b9ccb5d15122f1fbbc582e40fbd57c53e3ce2c73"),
+            ("voices_fr.npz", 4_179_894, "df2f679a9b3b73b6b3cf14003a782804db1a22985f68f3912859598249dcd79e"),
+            ("voices_hi.npz", 2_089_954, "ce6d14445f10b16347daa9385f411d87f8cc73d989f5467c0fd975abdf906329"),
+            ("voices_it.npz", 6_792_298, "1c9d98962dd50e240450d5316a1ad80f32d67f9b2919c9419422359d1c4333d6"),
+            ("voices_ja.npz", 2_612_432, "17293773d30660c39120541586451aa66c0a8e8b58590e38381e22dc1bf6d271"),
+            ("voices_ko.npz", 1_567_476, "d3d5295000153ad90f7a321769cd4647b8db42612feaf6e3d6e765f1c35b9daf"),
+            ("voices_nl.npz", 2_612_428, "d1862bfe3554d1c47d22dc44ed943335ba695cbbe6d5324a129365fadf22238d"),
+            ("voices_pt.npz", 6_792_306, "83dc34bca3e2c454548d8d63cda7830aa22748cc1a0643fa5bdac445fe8f4f57"),
+            ("voices_ru.npz", 6_792_308, "f998f1fce7b19a0714c47b99aaaa06c8ab94be13e1dfb3acf8a6a6c2b97a05f2"),
+            ("voices_sv.npz", 1_567_468, "73c6b92a0be1c970bd0334b0099a57354057930c40911d17c6dfc0347c6b1cba"),
+            ("voices_sw.npz", 2_089_952, "809450b8dc88cae0e042ad935c1e5751b9a2448a2251c51f29285cc6d3f46e09"),
+            ("voices_tr.npz", 1_044_986, "d2af4c7636381c26ad3252002021cbacef130b401e45ed5d4ee079f901b61920"),
+        ]),
+        "moss" => {
+            let mut list = from(MOSS_FILES, &[
+                ("browser_poc_manifest.json", 503_354, "097d80e993dc29f0bae427590b4f77084a161cb578b50d82c29f455d5faa9eee"),
+                ("tts_browser_onnx_meta.json", 4487, "3edf25232dcd0af3d061c837e9a968a39e2f8592e06777d740503c4f2244f95c"),
+                ("tokenizer.model", 470_897, "c353ee1479b536bf414c1b247f5542b6607fb8ae91320e5af1781fee200fddff"),
+                ("moss_tts_prefill.onnx", 283_305, "d56126dcd0574c2f15d98fc6b35eda68d0386b5bd9c5e38e28548d6f2ea8f3db"),
+                ("moss_tts_decode_step.onnx", 291_483, "698cbc2fc1c2feca16e5895614ed52bbb32ded10f236c076f477b2e69abf32d8"),
+                ("moss_tts_local_fixed_sampled_frame.onnx", 471_262, "40cdb00efc171c450cf91468e01429caa41b0252222cd308e978f58fe354afa8"),
+                ("moss_tts_global_shared.data", 440_813_568, "bce8312c3df6a44545302cae229b61054fe0672e0b252ba59cba47adeed831dc"),
+                ("moss_tts_local_shared.data", 229_678_080, "bae7782032c0fb12490ab42afe009f87ae6c75a0f0596fc7b5c08e4d5ee93916"),
+            ]);
+            list.extend(from(MOSS_SOUND_FILES, &[
+                ("codec_browser_onnx_meta.json", 17_036, "3e291c883bb7d11ff2fe8e964e3e495519760358859f35c951254c7741592731"),
+                ("moss_audio_tokenizer_decode_step.onnx", 351_400, "9527c86a29e1837edec1f74db57d5eeaadb3a715af3382703566460afed25855"),
+                ("moss_audio_tokenizer_decode_shared.data", 44_198_912, "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad"),
+                ("moss_audio_tokenizer_encode.onnx", 815_775, "eadea4a645abdcf98714c7aead122ee2ce7da6e080f9f80b977cd1ca8e19473a"),
+                ("moss_audio_tokenizer_encode.data", 44_507_136, "aa751265b2bab2887eac224484546b194875aa7494b607115439b3dc6b228a2c"),
+            ]));
+            list
+        }
         "whisper" => {
             let mut list = from(WHISPER_FILES, &[
                 ("config.json", 1332, "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1"),
@@ -171,6 +238,8 @@ pub fn models(engine: &str) -> Vec<OfferedModel> {
         "kokoro" => ("kokoro-82m", "tts"),
         "piper" => ("piper", "tts"),
         "supertonic" => ("supertonic-3", "tts"),
+        "moss" => ("moss-tts-nano", "tts"),
+        "kitten" => ("kitten-tts-2-mini", "tts"),
         "whisper" => ("whisper-large-v3-turbo", "stt"),
         _ => ("parakeet-tdt-0.6b-v3", "stt"),
     };
@@ -186,6 +255,8 @@ fn kokoro_voice(id: &str) -> Value {
         "f" => "fr-FR",
         "h" => "hi-IN",
         "i" => "it-IT",
+        "j" => "ja-JP",
+        "z" => "zh-CN",
         _ => "pt-BR",
     };
     let name = &id[3..];
@@ -219,8 +290,31 @@ pub fn voices(engine: &str) -> Vec<Value> {
             let voice = |(kind, gender): (&str, &str), n: u8| json!({"id": format!("{kind}{n}"), "name": format!("{kind}{n}"), "languages": languages, "gender": gender});
             [("F", "female"), ("M", "male")].into_iter().flat_map(|kind| (1..=5).map(move |n| (kind, n))).map(|(kind, n)| voice(kind, n)).collect()
         }
+        "kitten" => KITTEN_VOICES.lines().map(|line| {
+            let part: Vec<&str> = line.split('|').collect();
+            let languages: Vec<&str> = part[2].split(' ').collect();
+            let name = if part[3].is_empty() { part[0].to_string() } else { format!("{} ({})", part[0], part[3]) };
+            json!({"id": part[0].to_lowercase(), "name": name, "language": languages[0], "languages": languages, "gender": part[1]})
+        }).collect(),
+        "moss" => MOSS_VOICES.iter().map(|(id, language, gender)| json!({"id": id, "name": id, "language": language, "languages": moss_languages(), "gender": gender})).collect(),
         _ => vec![],
     }
+}
+
+fn moss_languages() -> Vec<&'static str> {
+    MOSS_LANGUAGES.split(' ').collect()
+}
+
+/// A voice made from a recording. The recording itself is not kept.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Own {
+    pub id: String,
+    pub name: String,
+    /// The program that made it, and only that one sees it; "" = the user, and everybody may use it.
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    codes: Vec<Vec<u32>>,
 }
 
 /// What it speaks or hears; None = nearly everything.
@@ -275,7 +369,7 @@ pub struct Speech {
 impl Speech {
     pub fn new(tools: Arc<Tools>, store: Arc<Store>, dir: PathBuf) -> Speech {
         let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default() };
-        Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
+        Speech { dir, store, client: engine::client(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("moss", "MOSS"), one("kitten", "Kitten"), one("parakeet", "Parakeet"), one("whisper", "Whisper")] }
     }
 
     fn one(&self, engine: &str) -> &One {
@@ -306,6 +400,49 @@ impl Speech {
         let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
         get.end(&result);
         result.map(|_| folder)
+    }
+
+    fn own_folder(&self) -> PathBuf {
+        self.dir.join("moss").join("own")
+    }
+
+    /// The voices the user or a program has made. `app`: None = all of them.
+    pub fn own(&self, app: Option<&str>) -> Vec<Own> {
+        let files = std::fs::read_dir(self.own_folder()).into_iter().flatten().flatten();
+        let mut list: Vec<Own> = files.filter_map(|f| serde_json::from_slice(&std::fs::read(f.path()).ok()?).ok()).filter(|o: &Own| app.is_none_or(|app| o.app.is_empty() || o.app == app)).collect();
+        list.sort_by_key(|o| (o.name.to_lowercase(), o.id.clone()));
+        list
+    }
+
+    /// Every voice of an engine this program can use.
+    pub fn voices(&self, engine: &str, app: Option<&str>) -> Vec<Value> {
+        let mine = if engine == "moss" { self.own(app) } else { vec![] };
+        voices(engine).into_iter().chain(mine.into_iter().map(|o| json!({"id": o.id, "name": o.name, "languages": moss_languages(), "own": true}))).collect()
+    }
+
+    /// Makes a voice from a recording of some seconds.
+    pub async fn learn(&self, name: &str, app: &str, recording: &[u8]) -> Result<Own, UpstreamError> {
+        let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(60).collect();
+        if name.is_empty() {
+            return Err(wrong("The voice needs a name."));
+        }
+        let there = self.own(None);
+        if there.len() >= MOST_OWN {
+            return Err(wrong(format!("There are {MOST_OWN} voices of your own already. Delete one first.")));
+        }
+        let answer = self.ask("moss", "", json!({"learn": base64::engine::general_purpose::STANDARD.encode(recording)})).await?;
+        let codes = serde_json::from_value(answer["codes"].clone()).map_err(|_| failed("MOSS said something else.".into()))?;
+        let own = Own { id: format!("own-{:08x}", rand::random::<u32>()), name, app: app.into(), codes };
+        let folder = self.own_folder();
+        let kept = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(format!("{}.json", own.id)), json!(own).to_string()));
+        kept.map_err(|e| failed(e.to_string()))?;
+        Ok(own)
+    }
+
+    /// `app`: only one that this program has made.
+    pub fn forget(&self, id: &str, app: Option<&str>) -> bool {
+        let found = self.own(None).into_iter().find(|o| o.id == id && app.is_none_or(|app| o.app == app));
+        found.is_some_and(|o| std::fs::remove_file(self.own_folder().join(format!("{}.json", o.id))).is_ok())
     }
 
     /// The files of this voice are here.
@@ -409,15 +546,17 @@ impl Speech {
         let voice = match voice {
             "" if engine == "kokoro" => "af_heart",
             "" if engine == "supertonic" => "F1",
+            "" if engine == "moss" => "Ava",
+            "" if engine == "kitten" => "eleanor",
             "" => PIPER_FIRST,
             named => named,
         };
-        if !voices(engine).iter().any(|v| v["id"] == voice) {
+        let Some(known) = self.voices(engine, None).into_iter().find(|v| v["id"] == voice) else {
             return Err(wrong(format!("There is no voice \"{voice}\" here. GET /v1/audio/voices lists them.")));
-        }
+        };
         let speed = speed.unwrap_or(1.0).clamp(0.5, 2.0);
-        // The voices of the others know their one language.
-        let language = language.map(crate::language::short).filter(|l| SUPERTONIC_LANGUAGES.split(' ').any(|known| known == l)).unwrap_or_default();
+        // Only for a voice that speaks more than one.
+        let language = language.map(crate::language::short).filter(|l| known["languages"].as_array().is_some_and(|all| all.iter().any(|k| k == l))).unwrap_or_default();
         let (one, device) = (self.one(engine), self.runs_on(engine));
         let begun = async {
             let args = self.starts(one, &device, voice).await?;
@@ -466,7 +605,7 @@ mod tests {
 
     #[test]
     fn every_file_is_one_exact_file() {
-        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", 5), ("whisper", "cuda", "", 5)] {
+        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("moss", "cpu", "", 13), ("kitten", "cpu", "", 19), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", 5), ("whisper", "cuda", "", 5)] {
             let files = files(engine, device, voice);
             assert_eq!(files.len(), count, "{engine}");
             assert!(files.iter().all(|(_, p)| p.url.starts_with("https://") && p.size > 0 && p.sha256.len() == 64));
@@ -477,7 +616,8 @@ mod tests {
 
     #[test]
     fn only_one_runtime_is_installed() {
-        assert!(!header("kokoro", "cpu").contains("override"));
+        assert!(!header("piper", "cpu").contains("override"));
+        assert!(header("kitten", "cpu").contains("\"torch; sys_platform == 'never'\"") && !header("kitten", "cpu").contains("\"onnxruntime; "));
         for device in ["cuda", "gpu"] {
             let text = header("piper", device);
             assert!(text.contains("override-dependencies") && text.lines().all(|l| l.starts_with('#')));
@@ -490,7 +630,25 @@ mod tests {
     fn voices_say_their_language() {
         assert_eq!(kokoro_voice("bm_george"), json!({"id": "bm_george", "name": "George", "language": "en-GB", "gender": "male"}));
         assert_eq!(voices("piper").iter().find(|v| v["id"] == "bg_BG-dimitar-medium").unwrap(), &json!({"id": "bg_BG-dimitar-medium", "name": "dimitar (medium)", "language": "bg-BG"}));
-        assert_eq!(voices("kokoro").len(), 41);
+        assert_eq!(voices("kokoro").len(), 54);
+    }
+
+    #[test]
+    fn a_program_sees_the_voices_of_the_user_and_its_own() {
+        let home = std::env::temp_dir().join(format!("omni-voices-{}", rand::random::<u64>()));
+        let store = Arc::new(Store::new(Arc::new(crate::vault::MemoryVault::default()), home.join("config.json"), vec![]));
+        let speech = Speech::new(Arc::new(Tools::new(home.join("tools"), store.clone(), Default::default())), store, home.join("speech"));
+        std::fs::create_dir_all(speech.own_folder()).unwrap();
+        for (id, app) in [("own-1", ""), ("own-2", "game"), ("own-3", "other")] {
+            std::fs::write(speech.own_folder().join(format!("{id}.json")), json!({"id": id, "name": id, "app": app, "codes": [[1]]}).to_string()).unwrap();
+        }
+        let seen = |app| speech.voices("moss", app).iter().filter(|v| v["own"] == true).map(|v| v["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((seen(Some("game")), seen(None).len()), (vec!["own-1".to_string(), "own-2".into()], 3));
+        assert_eq!(speech.voices("kokoro", None).len(), 54);
+        assert!(!speech.forget("own-1", Some("game")) && !speech.forget("own-3", Some("game")) && !speech.forget("../own-1", None));
+        assert!(speech.forget("own-2", Some("game")) && speech.forget("own-1", None));
+        assert_eq!(crate::remembered::first(&voices("moss"), "zh").as_deref(), Some("Junhao"), "its own language first");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// By hand: SPEECH_ON=cpu cargo test real_supertonic -- --ignored --nocapture

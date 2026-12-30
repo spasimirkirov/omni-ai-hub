@@ -264,6 +264,12 @@ pub async fn in_ollama(client: &reqwest::Client, root: &str) -> Vec<Loaded> {
     said["models"].as_array().into_iter().flatten().filter_map(one).collect()
 }
 
+/// How many tokens a model loaded in Ollama reads now.
+pub async fn context_in_ollama(client: &reqwest::Client, root: &str, id: &str) -> Option<u64> {
+    let said = read(client.get(format!("{root}/api/ps"))).await?;
+    said["models"].as_array()?.iter().find(|m| m["name"] == id)?["context_length"].as_u64()
+}
+
 /// The size of its file: what it will take when it is loaded.
 pub async fn size_in_ollama(client: &reqwest::Client, root: &str, id: &str) -> Option<u64> {
     let said = read(client.get(format!("{root}/api/tags"))).await?;

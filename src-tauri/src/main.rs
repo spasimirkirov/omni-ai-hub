@@ -7,6 +7,7 @@ mod calls;
 mod catalog;
 mod chats;
 mod comfy;
+mod compact;
 mod comfy_disk;
 mod comfy_flows;
 mod comfy_get;

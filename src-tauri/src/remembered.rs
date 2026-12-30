@@ -28,6 +28,7 @@ fn names(ability: &str) -> &'static [(&'static str, Kind)] {
         "tts" => &[("voice", Text(120)), ("voices", Voices), ("language", Language), ("speed", Number(0.25, 4.0)), ("response_format", Text(10)), ("instructions", Text(2000))],
         "stt" => &[("language", Language), ("prompt", Text(1000))],
         "embeddings" => &[("dimensions", Number(1.0, 65536.0))],
+        "compact" => &[("keep_tokens", Number(0.0, 1e6)), ("compact_threshold", Number(0.0, 1e7)), ("target_tokens", Number(50.0, 16000.0)), ("language", Language), ("instructions", Text(2000))],
         "rerank" => &[("top_n", Number(1.0, 10000.0))],
         _ => &[],
     }
@@ -158,11 +159,12 @@ pub fn speaks(voice: &Value, spoken: &str) -> bool {
     }
 }
 
-/// The first voice for a language: of the exact place if it was named, and one without a condition in its licence.
+/// The first voice for a language: of the exact place if it was named, one without a condition in its licence, and
+/// one whose own language it is before one that also speaks it.
 pub fn first(list: &[Value], spoken: &str) -> Option<String> {
     let good = |v: &&Value| v["note"].is_null();
     let mut fit = list.iter().filter(|v| speaks(v, spoken)).collect::<Vec<_>>();
-    fit.sort_by_key(|v| (!v["language"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(spoken)), !good(v)));
+    fit.sort_by_key(|v| (!v["language"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(spoken)), !good(v), !v["language"].as_str().is_some_and(|l| language::short(l) == language::short(spoken))));
     fit.first().and_then(|v| v["id"].as_str()).map(String::from)
 }
 

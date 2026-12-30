@@ -71,7 +71,7 @@ export default function SettingsScreen() {
               <Row title="What your programs send and get" about="Never saved." />
               <Row title="Chats, pictures and videos of the Playground" about="They stay on this computer." />
               <Row title="The rest of the setup" about={<code className="font-mono break-all select-text">{all.config_path}</code>}><Copy text={all.config_path} label="Copy the path" /></Row>
-              <Row title="Free and open source" about={`Omni AI Hub ${all.version}, MIT licence.`}><Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link><Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link></Row>
+              <Row title="Free and open source" about={`Omni AI Hub ${all.version}, MIT licence. If you like it, you can treat its maker.`}><Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link><Link url="https://ko-fi.com/skirov">Buy me a coffee</Link></Row>
             </Rows>
           ),
         },

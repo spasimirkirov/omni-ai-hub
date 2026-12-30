@@ -18,10 +18,12 @@ pub const SERVICES: [&str; 10] =
 /// What Pal Engine knows: with --serve only these are listed.
 pub const PAL_SERVICES: [&str; 5] = ["chat", "vision", "tts", "images", "stt"];
 /// What a request can ask for without naming a model, and the name that means "the model in use for it".
-const ABILITIES: [(&str, &str); 9] = [
+const ABILITIES: [(&str, &str); 10] = [
     ("chat", "chat"), ("vision", "vision"), ("images", "image"), ("tts", "tts"), ("stt", "stt"), ("decision", "decision"),
-    ("embeddings", "embeddings"), ("rerank", "rerank"), ("video", "video"),
+    ("embeddings", "embeddings"), ("rerank", "rerank"), ("video", "video"), (COMPACT, COMPACT),
 ];
+/// Shortening a long conversation (compact.rs). Any chat model can, so it is no kind of model of its own.
+pub const COMPACT: &str = "compact";
 /// Written by this version. A file with a higher number belongs to a newer one: never saved over.
 pub const FILE_VERSION: u64 = 3;
 pub const DEFAULT_PORT: u16 = 16664;
@@ -392,6 +394,7 @@ fn yes() -> bool {
 
 impl AppEntry {
     pub fn allows_service(&self, service: &str) -> bool {
+        let service = if service == COMPACT { "chat" } else { service };
         self.services.as_ref().is_none_or(|list| list.iter().any(|s| s == service))
     }
     pub fn allows_model(&self, model: &str) -> bool {
@@ -614,10 +617,10 @@ impl Config {
         self.aliases.iter().find(|a| a.name == name)
     }
 
-    /// Is this model ("<provider>/<model>") on for the ability? A chat model can also decide.
+    /// Is this model ("<provider>/<model>") on for the ability? A chat model can also decide and shorten.
     fn can(&self, model: &str, ability: &str) -> bool {
         let services = model.split_once('/').and_then(|(p, m)| self.provider(p)?.model_services(m));
-        services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == "decision" && s == "chat")))
+        services.is_some_and(|s| s.iter().any(|s| s == ability || (matches!(ability, "decision" | COMPACT) && s == "chat")))
     }
 
     /// Chooses a model for every ability that has none, from one provider or from all: those on this
@@ -674,7 +677,7 @@ impl Config {
             None if on => provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() }),
             None => {}
         }
-        if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision") {
+        if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision" | COMPACT) {
             self.uses.insert(ability.into(), vec![id.into()]);
         }
         self.prune_uses();
@@ -692,7 +695,7 @@ impl Config {
                 let models = &mut self.providers[provider].models;
                 match models.iter_mut().find(|m| m.id == model) {
                     Some(entry) => {
-                        entry.services.push(ability.into());
+                        entry.services.push(if ability == COMPACT { "chat" } else { ability }.into());
                         entry.services = normalize_services(&entry.services);
                     }
                     None => models.push(ModelEntry { id: model.into(), services: normalize_services(&[ability.into()]), ..Default::default() }),

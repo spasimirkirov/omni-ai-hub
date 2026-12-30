@@ -12,6 +12,7 @@ import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { partOf } from '../downloads.ts';
 import { saysOf, useDownload, useWork } from '../working.ts';
+import { OwnVoices } from '../OwnVoices.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
 import { BasaltHere, BASALT_KEY } from '../Basalt.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
@@ -341,6 +342,7 @@ function Editor({ provider, preset, onAdded, onAnother, onDone }:
       {!provider && preset.id === 'openrouter' && <NoKeyYet onAdded={onAdded} />}
       {own ? <>
         <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => { const made = await api.quickAdd(preset.id, ''); await reload(); return made; }, onAdded })} />
+        {provider?.preset === 'moss' && <OwnVoices />}
         {provider && <>{connection}{list}{remove}</>}
       </> : isComfy || provider ? (
         <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>

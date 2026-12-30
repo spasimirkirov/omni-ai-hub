@@ -23,8 +23,8 @@ export interface Preset {
   pricing_url: string; free_start: string; warning: string;
 }
 export interface Alias { name: string; spread: boolean; targets: { model: string; weight: number }[] }
-/** For each ability the model in use, then its backups. */
-export type Uses = Partial<Record<Service, string[]>>;
+/** For each ability the model in use, then its backups. 'compact' shortens long chats; any chat model can. */
+export type Uses = Partial<Record<Service | 'compact', string[]>>;
 export interface Offers { provider: string; models: OfferedModel[]; problem: string | null }
 export interface AppEntry {
   id: string; name: string; enabled: boolean; key_sha256?: string; services?: Service[]; models?: string[]; monthly_limit?: number;
@@ -62,6 +62,8 @@ export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 export interface Job { id: string; done: number; size: number; problem: string | null }
 /** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
 export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
+/** A voice made from a recording. `by`: the program that made it, '' = the user. */
+export interface OwnVoice { id: string; name: string; by: string }
 /** Where voices and hearing of this computer run (src-tauri/src/speech.rs). */
 export interface SpeechView { runs_on: string; language: string | null; devices: { id: string; name: string; note: string }[]; progress: { note: string; done: number; size: number } }
 export interface ToolField { name: string; label: string; secret: boolean; folder: boolean; many: boolean; switch: boolean; optional: boolean }

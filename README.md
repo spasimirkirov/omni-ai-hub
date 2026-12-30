@@ -11,6 +11,8 @@ Ollama · LM Studio ────────────────────
 any OpenAI-compatible server ─────────────┘                    └─ your apps
 ```
 
+**Free and open source.** If you like it, you can [buy me a coffee ☕](https://ko-fi.com/skirov).
+
 **[Download](https://github.com/spasimirkirov/omni-ai-hub/releases/latest)** for Windows (`setup.exe`).
 For macOS on Apple Silicon and for Linux the last one is [0.9.2](https://github.com/spasimirkirov/omni-ai-hub/releases/tag/v0.9.2).
 
@@ -42,7 +44,7 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, Parakeet, Whisper, Ollama, LM Studio and Basalt on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Ollama, LM Studio and Basalt on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio, Ollama or Basalt. The Hub finds LM Studio and Ollama by itself when they run.
@@ -64,8 +66,11 @@ leaves it running in the tray.
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Basalt, live:** speed, requests, slots, hardware and logs of a running [Basalt](docs/providers.md) in the window.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
-- **Voices and hearing on this computer:** Kokoro, Piper and Supertonic speak, Parakeet and Whisper understand, without internet, on the processor or a
+- **Voices and hearing on this computer:** Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet and Whisper understand, without internet, on the processor or a
   graphics card. [How it works](docs/voice.md#on-this-computer)
+- **Your own voice:** record some seconds, and MOSS speaks 20 languages with it. [How it works](docs/voice.md#a-voice-of-your-own)
+- **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the
+  Playground; programs ask with [`POST /v1/hub/compact`](docs/connect.md#make-a-long-conversation-shorter).
 - **Pictures and short videos with your own ComfyUI**, installed or portable: [how it works](docs/comfyui.md).
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
@@ -112,6 +117,8 @@ on a model. A model that does not exist is an error, never quietly another one.
 |---|---|
 | `POST /chat`, `/vision`, `/decision` | as `/v1/chat/completions`; `/decision` also takes `questions`, as `/v1/decisions` |
 | `POST /image`, `/tts`, `/stt` | as `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions` |
+| `POST /embed` | as `/v1/embeddings` |
+| `POST /compact` | as `/v1/hub/compact`: makes a long conversation shorter |
 | `POST /generate` | `{"prompt": "...", "system": "..."}` gives `{"text": "...", "model": "..."}` |
 
 ## Your keys and your data
@@ -165,7 +172,7 @@ key that signs updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
 
 ## Support
 
-Omni AI Hub is free. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/skirov).
+Omni AI Hub is free and open source, made in spare time. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/skirov).
 
 ## License
 

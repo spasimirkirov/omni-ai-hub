@@ -1,4 +1,4 @@
-import { Blocks, ChartColumn, ChevronDown, Download, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
+import { Blocks, ChartColumn, ChevronDown, Coffee, Download, FlaskConical, Gauge, House, Link2, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { Component, useCallback, useEffect, useState } from 'react';
@@ -108,6 +108,8 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
           {all.running ? `Running on port ${all.port}` : 'Not running'}
           {` · ${all.version}`}
         </div>
+        <button type="button" title="Free and open source. If you like it, you can treat its maker on Ko-fi." onClick={() => void api.openLink('https://ko-fi.com/skirov')}
+          className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] text-muted hover:text-ink"><Coffee size={14} aria-hidden />Buy me a coffee</button>
         {/* The window's ✕ only hides it: this one ends it. */}
         <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>

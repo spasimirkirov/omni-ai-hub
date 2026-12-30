@@ -1,7 +1,7 @@
 //! Room on the graphics card: one model for each thing. When a program or the user goes on with
 //! another chat model, the one before it leaves; those for decisions, pictures and voices stay.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,9 @@ pub struct Room {
     chosen: Mutex<BTreeMap<String, String>>,
     loading: tokio::sync::Mutex<()>,
     widening: tokio::sync::Mutex<()>,
+    /// Models that only help for a moment now (`borrow`): no other chat model leaves for good because of them.
+    helping: Mutex<HashSet<String>>,
+    borrowing: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// While it lives its model is answering and is not unloaded.
@@ -48,7 +51,7 @@ impl Drop for Busy {
     }
 }
 
-fn engine_of(preset: &str) -> Option<&'static str> {
+pub fn engine_of(preset: &str) -> Option<&'static str> {
     match preset {
         "ollama-local" => Some("ollama"),
         "lmstudio-local" => Some("lmstudio"),
@@ -57,10 +60,11 @@ fn engine_of(preset: &str) -> Option<&'static str> {
     }
 }
 
-/// A model chosen only for seeing is not a second chat model.
+/// A model chosen only for seeing or shortening is not a second chat model.
 fn role(service: &str, model: &str, uses: &BTreeMap<String, Vec<String>>) -> String {
     let chosen = |what: &str| uses.get(what).is_some_and(|list| list.iter().any(|m| m == model));
-    if service == "chat" && !chosen("chat") && chosen("vision") { "vision".into() } else { service.into() }
+    if service != "chat" || chosen("chat") { return service.into(); }
+    ["vision", "compact"].into_iter().find(|what| chosen(what)).unwrap_or("chat").into()
 }
 
 impl Room {
@@ -110,7 +114,7 @@ pub async fn make(state: &Shared, target: &Target, service: &str, id: &str, cont
     let me = Model { engine, full: target.id(), id: id.into() };
     *room.busy.lock().unwrap().entry(me.clone()).or_default() += 1;
     let busy = Busy(room.busy.clone(), me.clone());
-    let role = role(service, &me.full, &config.uses);
+    let role = if service == "chat" && room.helping.lock().unwrap().contains(&me.full) { "compact".into() } else { role(service, &me.full, &config.uses) };
     let before = room.enter(&role, &me, &config.uses);
     let sure = room.asked.lock().unwrap().insert(me.clone(), Instant::now()).is_some_and(|at| at.elapsed() < SURE);
     let mut left = false;
@@ -254,6 +258,125 @@ async fn clear(state: &Shared, me: &Model, role: &str, loaded: &[Loaded], size: 
     }
 }
 
+/// One that left for a moment, how much it read, and what it was used for.
+struct Moved(Model, Option<u64>, Vec<String>);
+
+/// While it lives a model helps with something short. After that those that had to leave for it come back, also
+/// when the work failed or nobody waits for it any more.
+pub struct Borrowed {
+    state: Shared,
+    me: Model,
+    moved: Vec<Moved>,
+    /// Who did what when it began.
+    used: BTreeMap<String, Vec<Model>>,
+    one: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for Borrowed {
+    fn drop(&mut self) {
+        self.state.room.helping.lock().unwrap().remove(&self.me.full);
+        let moved = std::mem::take(&mut self.moved);
+        if moved.is_empty() {
+            return;
+        }
+        let (state, me, used, one) = (self.state.clone(), self.me.clone(), std::mem::take(&mut self.used), self.one.take());
+        tokio::spawn(async move {
+            let _one = one;
+            // Somebody has gone on with another model meanwhile: the room is theirs.
+            if others_came(&state.room.used.lock().unwrap(), &used) {
+                return;
+            }
+            if !state.room.busy(&me) && unload(&state, &me).await {
+                tokio::time::sleep(SETTLE).await;
+            }
+            for Moved(model, context, roles) in moved {
+                let Some((root, key)) = address(&state, model.engine) else { continue };
+                let good = if model.engine == "lmstudio" {
+                    let step = state.doings.begin("", format!("Loading {} into LM Studio again", model.id));
+                    let good = graphics::load_lmstudio(&state.client, &root, &key, &model.id, context).await;
+                    step.end(good);
+                    good
+                } else {
+                    load(&state, &model, &root, &key).await
+                };
+                if good {
+                    let mut now = state.room.used.lock().unwrap();
+                    for role in roles {
+                        let list = now.entry(role).or_default();
+                        if !list.contains(&model) {
+                            list.push(model.clone());
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn others_came(now: &BTreeMap<String, Vec<Model>>, before: &BTreeMap<String, Vec<Model>>) -> bool {
+    now.iter().any(|(role, list)| role != "compact" && list.iter().any(|m| !before.get(role).is_some_and(|b| b.contains(m))))
+}
+
+/// Makes room for a model that helps for a moment. Nothing leaves when it is loaded already or fits beside the
+/// others, and never one that is answering. None: it is not on this computer.
+pub async fn borrow(state: &Shared, full: &str) -> Option<Borrowed> {
+    let config = state.store.config();
+    let provider = config.providers.iter().find(|p| full.starts_with(&format!("{}/", p.id)))?;
+    let engine = engine_of(&provider.preset)?;
+    let me = Model { engine, full: full.into(), id: full[provider.id.len() + 1..].into() };
+    let mut mine = Borrowed { state: state.clone(), me: me.clone(), moved: vec![], used: BTreeMap::new(), one: None };
+    state.room.helping.lock().unwrap().insert(full.into());
+    if !config.settings.make_room {
+        return Some(mine);
+    }
+    // One after another: what comes back must not meet the next one.
+    mine.one = Some(state.room.borrowing.clone().lock_owned().await);
+    mine.used = state.room.used.lock().unwrap().clone();
+    let mut loaded: Vec<(Loaded, String)> = vec![];
+    for p in &config.providers {
+        let Some((engine, (root, key))) = engine_of(&p.preset).and_then(|e| Some((e, address(state, e)?))) else { continue };
+        let there = match engine {
+            "ollama" => graphics::in_ollama(&state.client, &root).await,
+            "basalt" => crate::basalt::loaded(&state.client, &root, &key).await,
+            _ => graphics::in_lmstudio(&state.client, &root, &key).await,
+        };
+        loaded.extend(there.into_iter().map(|l| (l, p.id.clone())));
+    }
+    if loaded.iter().any(|(l, _)| l.engine == engine && l.id == me.id) {
+        return Some(mine);
+    }
+    let (root, key) = address(state, engine)?;
+    let size = match engine {
+        "ollama" => graphics::size_in_ollama(&state.client, &root, &me.id).await,
+        "basalt" => None,
+        _ => graphics::size_in_lmstudio(&state.client, &root, &key, &me.id).await,
+    };
+    let Some(size) = size else { return Some(mine) };
+    // The biggest first, so that as few as possible leave.
+    loaded.sort_by_key(|(l, _)| std::cmp::Reverse(l.held));
+    for (old, provider) in loaded.into_iter().filter(|(l, _)| l.held > 0) {
+        if enough(size).await {
+            break;
+        }
+        // A second instance in LM Studio is called "name:2".
+        let id = if old.engine == "lmstudio" { old.id.split_once(':').map_or(old.id.as_str(), |(name, _)| name).to_string() } else { old.id.clone() };
+        let model = Model { engine: old.engine, full: format!("{provider}/{id}"), id };
+        // The entry with another size of context is known by the plain name.
+        let roles: Vec<String> = mine.used.iter().filter(|(_, list)| list.iter().any(|m| m.engine == old.engine && m.id == model.id)).map(|(role, _)| role.clone()).collect();
+        let known = mine.used.values().flatten().find(|m| m.engine == old.engine && m.id == model.id).cloned();
+        let model = known.unwrap_or(model);
+        if state.room.busy(&model) {
+            continue;
+        }
+        let context = old.about.split(' ').find_map(|word| word.parse().ok());
+        if unload(state, &model).await {
+            mine.moved.push(Moved(model, context, roles));
+            tokio::time::sleep(SETTLE).await;
+        }
+    }
+    Some(mine)
+}
+
 /// Somebody chose this model for `ability`: it is loaded now, not at the first question.
 pub async fn choose(state: Shared, ability: String, full: String) {
     choose_sized(state, ability, full, None).await
@@ -298,10 +421,10 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
             step.end(comfy.make(&provider, &model, wish, &[]).await.is_ok());
         }
         // Piper is there in a second, and another voice of it may not be downloaded yet.
-        engine @ ("kokoro" | "supertonic" | "whisper" | "parakeet") => {
+        engine @ ("kokoro" | "supertonic" | "moss" | "kitten" | "whisper" | "parakeet") => {
             let Some(speech) = state.speech.get() else { return };
             if config.settings.make_room {
-                let other: &[&str] = if matches!(engine, "kokoro" | "supertonic") { &["kokoro", "piper", "supertonic"] } else { &["whisper", "parakeet"] };
+                let other: &[&str] = if matches!(engine, "kokoro" | "supertonic" | "moss" | "kitten") { &["kokoro", "piper", "supertonic", "moss", "kitten"] } else { &["whisper", "parakeet"] };
                 for old in speech.up().into_iter().filter(|(id, ..)| *id != engine && other.contains(id)) {
                     let step = state.doings.begin("", format!("Unloading {}", old.1));
                     speech.unload(old.0).await;
@@ -365,6 +488,15 @@ mod tests {
         assert_eq!(role("chat", "ollama-local/a", &chosen), "chat");
         assert_eq!(role("chat", "ollama-local/other", &chosen), "chat");
         assert_eq!(role("decision", "ollama-local/eyes", &chosen), "decision");
+    }
+
+    #[test]
+    fn those_that_left_for_a_moment_come_back_unless_somebody_went_on_with_another() {
+        let list = |role: &str, id: &str| BTreeMap::from([(role.to_string(), vec![model(id)])]);
+        assert!(!others_came(&BTreeMap::new(), &list("chat", "a")));
+        assert!(!others_came(&list("compact", "small"), &list("chat", "a")));
+        assert!(!others_came(&list("chat", "a"), &list("chat", "a")), "asked again meanwhile");
+        assert!(others_came(&list("chat", "b"), &list("chat", "a")));
     }
 
     #[test]

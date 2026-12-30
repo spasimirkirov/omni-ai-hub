@@ -692,19 +692,19 @@ async fn providers_and_their_models_are_found_by_name() {
 #[tokio::test]
 async fn the_short_addresses_do_the_same_as_the_long_ones() {
     let hub = start(|c, _| {
-        for (ability, model) in [("chat", "a/ok"), ("vision", "a/eye"), ("decision", "a/ok2"), ("images", "a/img"), ("stt", "a/whisper")] {
+        for (ability, model) in [("chat", "a/ok"), ("vision", "a/eye"), ("decision", "a/ok2"), ("images", "a/img"), ("stt", "a/whisper"), ("embeddings", "a/emb")] {
             uses(c, ability, &[model]);
         }
     })
     .await;
     let words = json!({"messages": [{"role": "user", "content": "hi"}]});
-    for (path, body) in [("/chat", words.clone()), ("/vision", words.clone()), ("/decision", words.clone()), ("/image", json!({"prompt": "a cat"}))] {
+    for (path, body) in [("/chat", words.clone()), ("/vision", words.clone()), ("/decision", words.clone()), ("/image", json!({"prompt": "a cat"})), ("/embed", json!({"input": "a cat"}))] {
         assert_eq!(hub.ask(path, body).await.0, 200, "{path}");
     }
     assert_eq!(hub.ask("/vision", json!({"model": "a/ok2", "messages": []})).await.0, 200, "a named model overrides it");
     assert_eq!(hub.ask("/decision", json!({"model": "a/jev", "state": "x", "questions": {}})).await.0, 200);
     assert_eq!(hub.seen.last().0, "/v1/decisions");
-    assert_eq!(hub.seen.models(), ["ok", "eye", "ok2", "img", "ok2", "jev"]);
+    assert_eq!(hub.seen.models(), ["ok", "eye", "ok2", "img", "emb", "ok2", "jev"]);
     let heard = hub.client.post(format!("{}/stt", hub.url)).bearer_auth(KEY).header("content-type", "audio/wav").body("RIFF").send().await.unwrap();
     assert_eq!(heard.status(), 200);
     assert_eq!(hub.client.post(format!("{}/chat", hub.url)).json(&words).send().await.unwrap().status(), 401, "with the same key");
@@ -972,4 +972,32 @@ async fn ollama_downloads_and_says_how_far_it_is() {
     let seen = history.list().remove(0);
     assert_eq!((seen.name.as_str(), seen.state.as_str(), seen.done, seen.size), ("new:latest", "done", 100, 100));
     assert_eq!(crate::control::pull(&reqwest::Client::new(), &history, &ollama, "bad:latest", 0).await.unwrap_err(), "Ollama: no such file");
+}
+
+#[tokio::test]
+async fn a_long_conversation_is_made_shorter_by_the_model_chosen_for_it() {
+    let (ollama, told) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        uses(config, "chat", &["a/ok"]);
+        uses(config, "compact", &["mine/on:4b"]);
+    }).await;
+    let say = |role: &str, text: &str| json!({"role": role, "content": text});
+    let long = "The cat is called Tom. ".repeat(200);
+    let talk = [say("system", "Be kind."), say("user", &long), say("assistant", "Nice."), say("user", "And the dog?")];
+    let ask = |body: Value| hub.ask("/v1/hub/compact", body);
+    let (status, _, short) = ask(json!({"messages": talk, "keep_tokens": 50})).await;
+    assert_eq!(status, 200, "{short}");
+    let list = short["messages"].as_array().unwrap();
+    assert_eq!((list.len(), &list[0], &list[3], &short["summary"], &short["model"]), (4, &talk[0], &talk[3], &json!("hi"), &json!("mine/on:4b")));
+    assert!(list[1]["content"].as_str().unwrap().contains("<conversation_summary>\nhi\n") && short["tokens_after"].as_u64() < short["tokens_before"].as_u64());
+    let asked = told.lock().unwrap().iter().filter(|(path, _)| path == "/v1/chat/completions").count();
+    assert_eq!(asked, 1);
+    // Nothing to do: nobody is asked and it comes back as it was.
+    for body in [json!({"messages": talk, "compact_threshold": 100_000}), json!({"messages": talk})] {
+        let (_, _, same) = ask(body).await;
+        assert_eq!((&same["compacted"], &same["messages"]), (&json!(false), &json!(talk)));
+    }
+    assert_eq!(told.lock().unwrap().iter().filter(|(path, _)| path == "/v1/chat/completions").count(), asked);
+    assert_eq!(ask(json!({"messages": []})).await.0, 400);
 }

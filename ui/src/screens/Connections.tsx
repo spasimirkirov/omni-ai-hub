@@ -110,6 +110,10 @@ function Editor({ app, onDone }: { app: AppEntry; onDone: () => void }) {
                   onChange={(next) => setUses(({ [a]: _, ...rest }) => (next ? { ...rest, [a]: [next] } : rest))} />
               )}</Field>
             ))}
+            <Field label="Shortening long chats">{(id) => (
+              <ModelSelect id={id} label="Shortening long chats" empty="The same as for every program" value={uses.compact?.[0] ?? ''} options={choices(all.providers, []).filter((o) => can(o.services, 'chat'))}
+                onChange={(next) => setUses(({ compact: _, ...rest }) => (next ? { ...rest, compact: [next] } : rest))} />
+            )}</Field>
           </div>
         </details>
       </Card>

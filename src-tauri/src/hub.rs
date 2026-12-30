@@ -752,6 +752,37 @@ async fn speech_run_on(hub: State<'_, Hub>, engine: String, device: String) -> A
     hub.speech()?.run_on(&engine, &device).await
 }
 
+#[derive(Serialize)]
+struct OwnVoice {
+    id: String,
+    name: String,
+    /// The program that made it.
+    by: String,
+}
+
+/// Every voice made from a recording.
+#[tauri::command]
+fn own_voices(hub: State<'_, Hub>) -> Answer<Vec<OwnVoice>> {
+    let config = hub.store.config();
+    let by = |app: &str| config.apps.iter().find(|a| a.id == app).map_or(app.to_string(), |a| a.name.clone());
+    Ok(hub.speech()?.own(None).into_iter().map(|o| OwnVoice { by: by(&o.app), id: o.id, name: o.name }).collect())
+}
+
+/// `recording`: base64. The page has asked whether the user may use this voice.
+#[tauri::command]
+async fn learn_voice(hub: State<'_, Hub>, name: String, recording: String) -> Answer<String> {
+    let raw = base64::engine::general_purpose::STANDARD.decode(recording).map_err(|_| "The recording could not be read")?;
+    if raw.len() > 25 * 1024 * 1024 {
+        return Err("The recording is too long (25 MB at most)".into());
+    }
+    hub.speech()?.learn(&name, "", &raw).await.map(|o| o.id).map_err(|e| e.message)
+}
+
+#[tauri::command]
+fn forget_voice(hub: State<'_, Hub>, id: String) -> Answer<()> {
+    if hub.speech()?.forget(&id, None) { Ok(()) } else { Err("This voice is gone already".into()) }
+}
+
 #[tauri::command]
 fn speech_language(hub: State<'_, Hub>, language: String) -> Answer<()> {
     hub.speech()?.set_language(&language)
@@ -1724,7 +1755,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, basalt_here, basalt_add, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, offers, engine_live,
             context_size,
             address_look, address_get,
-            speech_view, speech_run_on, speech_language, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
+            speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_take_workflow, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_get, comfy_cancel, keep_made, read_made, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit

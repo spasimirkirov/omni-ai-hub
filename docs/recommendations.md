@@ -113,7 +113,8 @@ will not look the same every time.
 | Need | Look at | From |
 |---|---|---|
 | Embeddings in many languages | BGE-M3, multilingual E5, Qwen3 Embedding | DeepInfra, OpenRouter |
-| Embeddings on your computer | an embedding model | Ollama, LM Studio |
+| Embeddings on your computer | EmbeddingGemma (small, over 100 languages), EmbeddingGemma 2, Qwen3 Embedding, BGE-M3 | Ollama, LM Studio |
+| Making long chats shorter | `qwen3:4b-instruct-2507-q4_K_M`, or the model of the chat | Ollama |
 | Reranking the results | Cohere Rerank, Qwen3 Reranker | Cohere (its own), OpenRouter (both) |
 
 Choose the embedding model with care: vectors of two models cannot be compared, so changing it means

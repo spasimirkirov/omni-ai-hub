@@ -13,7 +13,7 @@ const micProblem = (e: unknown) => (e instanceof DOMException && e.name === 'Not
   ? 'The microphone is not allowed. Allow it for Omni AI Hub in the settings of your system.' : 'No microphone could be used.');
 
 /** Records until it is pressed again; at most five minutes. */
-export function Microphone({ label = 'Record', small, disabled, onDone, onError }: { label?: string; /** Only the picture of a microphone. */ small?: boolean; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
+export function Microphone({ label = 'Record', small, rate = 16000, disabled, onDone, onError }: { label?: string; /** 16000 is enough for hearing. */ rate?: number; /** Only the picture of a microphone. */ small?: boolean; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
   const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
   const [since, setSince] = useState(0);
   useEffect(() => {
@@ -36,7 +36,7 @@ export function Microphone({ label = 'Record', small, disabled, onDone, onError 
       made.ondataavailable = (e) => parts.push(e.data);
       made.onstop = async () => {
         setRecorder(null);
-        const context = new AudioContext({ sampleRate: 16000 });
+        const context = new AudioContext({ sampleRate: rate });
         try {
           const sound = await context.decodeAudioData(await new Blob(parts).arrayBuffer());
           onDone(new File([wav(sound.getChannelData(0), sound.sampleRate)], 'recording.wav', { type: 'audio/wav' }));

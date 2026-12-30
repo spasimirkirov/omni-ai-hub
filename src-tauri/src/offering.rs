@@ -230,7 +230,7 @@ fn does(state: &AppState, caller: &Caller, config: &Config, (ability, name): (&s
     // The chat model stands in for seeing and deciding when nothing was chosen, but it may not be made for that.
     let stand_in = model.is_some_and(|m| {
         let services = m.split_once('/').and_then(|(p, m)| config.provider(p)?.model_services(m));
-        !services.is_some_and(|s| s.iter().any(|s| s == ability))
+        !services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == crate::config::COMPACT && s == "chat")))
     });
     json!({"id": ability, "model": name, "allowed": allowed, "usable": allowed && model.is_some() && !stand_in, "in_use": model, "own": caller.own(ability), "stand_in": stand_in, "local": provider.map(|p| p.is_local()),
         "settings": remembered::shown(caller.app(), ability), "can_set": remembered::can_set(ability), "languages": provider.and_then(|p| crate::media::languages(p, ability)),

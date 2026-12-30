@@ -29,9 +29,11 @@ A kind of model is offered only where the provider documents it (sources below).
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
 | Basalt | found by itself: Basalt Desktop `http://127.0.0.1:18080/v1`, started by hand `http://localhost:8080/v1` | chat, vision, reasoning; Basalt Desktop wants its key | yes, both formats |
-| Kokoro | this computer | voice, 41 in six languages; no key | |
+| Kokoro | this computer | voice, 54 in eight languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |
 | Supertonic | this computer | voice, ten that each speak 31 languages; no key | |
+| MOSS | this computer | voice, nine that each speak 20 languages, and [your own](voice.md#a-voice-of-your-own); no key | |
+| Kitten | this computer | voice, 73 in 16 languages, eleven of them characters; no key | |
 | Parakeet | this computer | hearing, 25 European languages, Bulgarian too; no key | |
 | Whisper | this computer | hearing, nearly 100 languages; no key | |
 | Edge voices | `https://speech.platform.bing.com` | voice, over 300 in many languages; no key; mp3 only. **Unofficial:** see below | |
@@ -47,7 +49,7 @@ and press Start. Its engine listens on this computer only, on port 18080, and al
 loaded under Status, and loads and unloads models. The engine started by hand was tried with Qwen4-35B-A3B on an RTX 5080:
 chat, streaming, tools, and the formats of Claude Code and Codex.
 
-**Kokoro, Piper, Supertonic, Parakeet and Whisper** run on this computer: [how](voice.md#on-this-computer).
+**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet and Whisper** run on this computer: [how](voice.md#on-this-computer).
 
 **Edge voices** are the ones Microsoft Edge reads pages with. Microsoft made them for its browser and can close them at any time;
 the text goes to Microsoft. They are spoken by [edge-tts](https://github.com/rany2/edge-tts) (LGPL-3.0), which is not a part of the

@@ -8,12 +8,15 @@ import json
 import os
 import re
 import sys
+import types
+from fractions import Fraction
 
 # Libraries print as they like; only answers may go out.
 out = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 
 import av
+import av.filter
 import numpy as np
 import onnxruntime
 import soundfile
@@ -84,25 +87,50 @@ def files(parts, kind):
         yield written(np.concatenate([audio for audio, _ in parts]), parts[0][1], kind)
 
 
+def sentences(text):
+    """Short ones stay together: alone they sound hurried."""
+    found = []
+    for part in re.split(r"(?<=[.!?…।])\s+|(?<=[。！？])", text.strip()):
+        if found and len(found[-1]) < (12 if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", found[-1]) else 40):
+            found[-1] += " " + part
+        elif part.strip():
+            found.append(part)
+    return found
+
+
+def without_openjtalk():
+    """misaki.ja asks for it at the start, and uses it only for a way of reading that is not used here."""
+    sys.modules.setdefault("pyopenjtalk", types.ModuleType("pyopenjtalk"))
+
+
 if engine == "kokoro":
     from kokoro_onnx import Kokoro
 
     kokoro = Kokoro.from_session(session(f"{folder}/kokoro-v1.0.onnx"), f"{folder}/voices-v1.0.bin")
     LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br"}
 
-    def sentences(text):
-        """Short ones stay together: alone they sound hurried."""
-        found = []
-        for part in re.split(r"(?<=[.!?…।])\s+", text.strip()):
-            if found and len(found[-1]) < 40:
-                found[-1] += " " + part
+    readers = {}
+
+    def reader(kind):
+        """The usual one cannot read these letters."""
+        if kind not in readers:
+            if kind == "j":
+                without_openjtalk()
+                from misaki import ja
+
+                readers[kind] = ja.JAG2P()
             else:
-                found.append(part)
-        return found
+                from misaki import zh
+
+                readers[kind] = zh.ZHG2P()
+        return readers[kind]
 
     def speak(text, voice, speed, _):
         for n, part in enumerate(sentences(text)):
-            audio, rate = kokoro.create(part, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
+            if voice[0] in "jz":
+                audio, rate = kokoro.create(reader(voice[0])(part)[0], voice=voice, speed=speed, is_phonemes=True)
+            else:
+                audio, rate = kokoro.create(part, voice=voice, speed=speed, lang=LANGUAGES[voice[0]])
             yield (np.concatenate([np.zeros(int(rate * 0.25 / speed), np.float32), audio]) if n else audio), rate
 
 elif engine == "piper":
@@ -145,6 +173,188 @@ elif engine == "supertonic":
             audio = audio[0][: int(length[0] * tonic.sample_rate)]
             yield (np.concatenate([np.zeros(int(tonic.sample_rate * 0.3), np.float32), audio]) if n else audio), tonic.sample_rate
 
+elif engine == "kitten":
+    without_openjtalk()
+    from kittenml.kittentts2_tiny.frontend import G2PResult, front_end, phonemize_v2
+
+    with open(f"{folder}/config.json", encoding="utf-8") as file:
+        speakers = json.load(file)["voices"]
+    with open(f"{folder}/vocab.json", encoding="utf-8") as file:
+        signs = json.load(file)
+    kitten, packs = session(f"{folder}/kitten_tts_2_mini.onnx"), {}
+
+    def one_part(sounds, language, voice, speed, begins):
+        ids = [0, *(signs.get(c, signs[","]) for c in sounds), 10, 0]
+        if language not in packs:
+            packs[language] = np.load(f"{folder}/voices_{language}.npz")
+        style = packs[language][voice]
+        audio, lasts = kitten.run(None, {"input_ids": np.array([ids], np.int64), "style": style[min(len(ids) - 1, len(style) - 1)][None].astype(np.float32), "speed": np.array([speed], np.float32)})
+        audio, lasts = np.clip(audio.ravel().astype(np.float32), -1, 1), lasts.ravel()
+        # The silence before all but the first part, and the sound of the sign for the end.
+        one = max(1, round(len(audio) / max(int(lasts.sum()), 1)))
+        before, after = 0 if begins else max(0, int(lasts[0]) - 1) * one, max(0, int(lasts[-1]) - 1) * one
+        if before + after + one < len(audio):
+            audio = audio[before : len(audio) - after]
+        audio, soft = audio.copy(), min(120, len(audio) // 8)
+        if soft:
+            audio[:soft] *= np.linspace(0, 1, soft, dtype=np.float32)
+            audio[-soft:] *= np.linspace(1, 0, soft, dtype=np.float32)
+        return audio
+
+    def speak(text, voice, speed, language):
+        language = language or next(l for l, some in speakers.items() if any(v["key"] == voice for v in some))
+        reads = phonemize_v2.get_g2p(language)
+
+        def sounds(text):
+            made = phonemize_v2.phonemize_lang(reads, text, language)
+            return G2PResult(text, "".join(c for c in made if c in signs), [], [], [])
+
+        parts = (piece for part in sentences(text) for piece in front_end(sounds, part)[0])
+        for n, piece in enumerate(parts):
+            audio = one_part(piece, language, voice, speed, n == 0)
+            yield (np.concatenate([np.zeros(3600, np.float32), audio]) if n else audio), 24000
+
+elif engine == "moss":
+    import sentencepiece
+
+    def read(name):
+        with open(f"{folder}/{name}", encoding="utf-8") as file:
+            return json.load(file)
+
+    manifest, shape, codec = read("browser_poc_manifest.json"), read("tts_browser_onnx_meta.json"), read("codec_browser_onnx_meta.json")
+    config, prompts = manifest["tts_config"], manifest["prompt_templates"]
+    letters = sentencepiece.SentencePieceProcessor(model_file=f"{folder}/tokenizer.model")
+    first, following, frame_of, to_sound = (session(f"{folder}/{name}.onnx") for name in ("moss_tts_prefill", "moss_tts_decode_step", "moss_tts_local_fixed_sampled_frame", "moss_audio_tokenizer_decode_step"))
+    ready_voices = {v["voice"]: v["prompt_audio_codes"] for v in manifest["builtin_voices"]}
+    RATE, CHANNELS, LAYERS = codec["codec_config"]["sample_rate"], config["n_vq"], shape["model_config"]["audio_codebook_sizes"][0]
+    # One frame is 80 ms.
+    LONGEST = 375
+    random = np.random.default_rng()
+
+    def named(made, feeds):
+        return dict(zip([o.name for o in made.get_outputs()], made.run(None, feeds)))
+
+    def rows(tokens, slot=None):
+        """A line for each token: the text, or the slot and the sounds of one frame."""
+        made = np.full((len(tokens), CHANNELS + 1), config["audio_pad_token_id"], np.int32)
+        for line, token in zip(made, tokens):
+            if slot is None:
+                line[0] = token
+            else:
+                line[0], line[1:] = slot, token[:CHANNELS]
+        return made
+
+    def frames(codes, text):
+        tokens = [*prompts["user_prompt_prefix_token_ids"], config["audio_start_token_id"]]
+        after = [config["audio_end_token_id"], *prompts["user_prompt_after_reference_token_ids"], *letters.encode(text, out_type=int),
+                 *prompts["assistant_prompt_prefix_token_ids"], config["audio_start_token_id"]]
+        asked = np.concatenate([rows(tokens), rows(codes, config["audio_user_slot_token_id"]), rows(after)])[None]
+        state = named(first, {"input_ids": asked, "attention_mask": np.ones(asked.shape[:2], np.int32)})
+        length, heard = asked.shape[1], np.zeros((1, CHANNELS, LAYERS), np.int32)
+        for _ in range(LONGEST):
+            chance = random.random((1, CHANNELS + 1), np.float32)
+            hidden = state["global_hidden"]
+            made = named(frame_of, {"global_hidden": hidden[:, -1] if hidden.ndim == 3 else hidden, "repetition_seen_mask": heard, "assistant_random_u": chance[0, :1], "audio_random_u": chance[:, 1:]})
+            if not int(made["should_continue"].reshape(-1)[0]):
+                return
+            frame = made["frame_token_ids"].reshape(-1)
+            heard[0, np.arange(CHANNELS), frame] = 1
+            yield frame
+            feeds = {name: state[name.replace("past_", "present_")] for name in shape["onnx"]["decode_input_names"][2:]}
+            state = named(following, {"input_ids": rows([frame], config["audio_assistant_slot_token_id"])[None], "past_valid_lengths": np.array([length], np.int32), **feeds})
+            length += 1
+
+    def decoder():
+        """Frames in, sound out; it remembers what came before."""
+        memory, passed = {}, []
+        for spec in codec["streaming_decode"]["transformer_offsets"]:
+            memory[spec["input_name"]] = np.zeros(spec["shape"], np.int32)
+            passed.append((spec["input_name"], spec["output_name"]))
+        for spec in codec["streaming_decode"]["attention_caches"]:
+            for part, empty in (("offset", np.zeros(spec["offset_shape"], np.int32)), ("cached_keys", np.zeros(spec["cache_shape"], np.float32)),
+                                ("cached_values", np.zeros(spec["cache_shape"], np.float32)), ("cached_positions", np.full(spec["positions_shape"], -1, np.int32))):
+                memory[spec[f"{part}_input_name"]] = empty
+                passed.append((spec[f"{part}_input_name"], spec[f"{part}_output_name"]))
+
+        def decode(part):
+            made = named(to_sound, {"audio_codes": np.array([part], np.int32), "audio_code_lengths": np.array([len(part)], np.int32), **memory})
+            memory.update((into, made[out]) for into, out in passed)
+            return made["audio"][0, :, : int(made["audio_lengths"].reshape(-1)[0])].mean(axis=0)
+
+        return decode
+
+    def sentences(text):
+        """Parts the model can hold in mind: whole sentences, up to 75 tokens together."""
+        found = []
+        for part in re.split(r"(?<=[.!?…])\s+|(?<=[。！？；])", " ".join(text.split())):
+            words = [part]
+            if len(letters.encode(part)) > 75:
+                words = [w for w in re.split(r"(?<=[,;:])\s+|(?<=[，、：])", part) if w]
+                words = [w[n : n + 200] for w in words for n in range(0, len(w), 200)]
+            for part in words:
+                if found and len(letters.encode(found[-1] + part)) <= 75:
+                    found[-1] += ("" if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", part[:1]) else " ") + part
+                elif part.strip():
+                    found.append(part)
+        return found
+
+    def slower(parts, speed):
+        """The model has no speed of its own; the height of the voice stays."""
+        graph = av.filter.Graph()
+        source = graph.add_abuffer(sample_rate=RATE, format="flt", layout="mono", time_base=Fraction(1, RATE))
+        change, sink = graph.add("atempo", str(speed)), graph.add("abuffersink")
+        source.link_to(change)
+        change.link_to(sink)
+        graph.configure()
+
+        def ready():
+            while True:
+                try:
+                    yield graph.pull().to_ndarray().ravel().astype(np.float32), RATE
+                except (av.BlockingIOError, av.EOFError):
+                    return
+
+        at = 0
+        for audio, _ in parts:
+            frame = av.AudioFrame.from_ndarray(audio[None], format="flt", layout="mono")
+            frame.sample_rate, frame.pts, frame.time_base = RATE, at, Fraction(1, RATE)
+            at += len(audio)
+            graph.push(frame)
+            yield from ready()
+        graph.push(None)
+        yield from ready()
+
+    def spoken(text, codes):
+        for n, part in enumerate(sentences(text)):
+            if not any(c.isalnum() for c in part):
+                continue
+            if n:
+                yield np.zeros(int(RATE * 0.24), np.float32), RATE
+            if part[-1].isalnum():
+                part += "."
+            decode, waiting, size = decoder(), [], 4
+            for frame in frames(codes, part):
+                waiting.append(frame)
+                if len(waiting) >= size:
+                    yield decode(waiting), RATE
+                    waiting, size = [], 12
+            if waiting:
+                yield decode(waiting), RATE
+
+    def codes_of(audio):
+        """What the model needs to know of a voice."""
+        encode = session(f"{folder}/moss_audio_tokenizer_encode.onnx")
+        two = np.repeat(audio[None, None], codec["codec_config"]["channels"], axis=1).astype(np.float32)
+        made = named(encode, {"waveform": two, "input_lengths": np.array([len(audio)], np.int32)})
+        return made["audio_codes"][0, : int(made["audio_code_lengths"].reshape(-1)[0]), :CHANNELS].tolist()
+
+    def speak(text, voice, speed, _):
+        if voice not in ready_voices:
+            with open(f"{folder}/own/{voice}.json", encoding="utf-8") as file:
+                ready_voices[voice] = json.load(file)["codes"]
+        parts = spoken(text, ready_voices[voice])
+        return parts if abs(speed - 1) < 0.02 else slower(parts, speed)
+
 else:
     import onnx_asr
 
@@ -184,6 +394,16 @@ def answer(ask):
         if engine in ("parakeet", "whisper"):
             hear(np.zeros(16000, np.float32))
         return {"ok": True}
+    if "learn" in ask:
+        try:
+            recording = sound(base64.b64decode(ask["learn"]), RATE)
+        except (av.FFmpegError, IndexError):
+            raise ValueError("this recording could not be read") from None
+        loud = np.flatnonzero(np.abs(recording) > 0.01)
+        recording = recording[loud[0] : loud[-1] + 1][: RATE * 20] if len(loud) else recording[:0]
+        if len(recording) < RATE * 3:
+            raise ValueError("this recording is too short or too quiet. Say something for 5 to 20 seconds.")
+        return {"codes": codes_of(recording)}
     if "recording" in ask:
         try:
             recording = sound(base64.b64decode(ask["recording"]), RATE)
