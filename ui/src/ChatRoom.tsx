@@ -161,8 +161,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
   const file = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const inside = useRef<HTMLDivElement>(null);
-  /** The end is on the screen: it goes along with what is written. Whoever has gone up stays there. */
+  /** It goes along with what is written. Whoever goes up stays there until the next message. */
   const follows = useRef(true);
+  const height = useRef(0);
   const [up, setUp] = useState({ is: false, news: false });
   const down = useCallback(() => { follows.current = true; setUp({ is: false, news: false }); const s = scroller.current; if (s) s.scrollTop = s.scrollHeight; }, []);
   const refresh = useCallback(() => api.chats().then(setList, (e) => setError(api.errorText(e))), []);
@@ -178,6 +179,9 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     return () => watch.disconnect();
   }, []);
   useEffect(() => { if (!follows.current) setUp((u) => (u.news ? u : { ...u, news: true })); }, [chat.items.length, last?.text, asking]);
+  // A new message, the result of a tool or a question: down to it. The seconds that go by and the words of an answer are none.
+  const messages = chat.items.length + chat.items.reduce((n, i) => n + (i.role === 'assistant' ? (i.calls ?? []).filter((c) => c.result).length : 0), 0);
+  useEffect(() => { down(); }, [messages, asking, down]);
   useEffect(() => { down(); setBig(''); }, [chat.id, down]);
 
   const first = inUse(all.uses, 'chat')[0];
@@ -508,8 +512,10 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
         <div ref={scroller} className="h-full overflow-auto px-5 [overflow-anchor:none]" aria-live="polite" onScroll={(e) => {
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
           const at = scrollHeight - scrollTop - clientHeight < 48;
-          follows.current = at;
-          setUp((u) => (at ? (u.is || u.news ? { is: false, news: false } : u) : u.is ? u : { ...u, is: true }));
+          // Only the user goes up. When something long comes, the end is far away for a moment, and that is no reason to stay behind.
+          if (at) follows.current = true; else if (scrollTop < height.current) follows.current = false;
+          height.current = scrollTop;
+          setUp((u) => (at || follows.current ? (u.is || u.news ? { is: false, news: false } : u) : u.is ? u : { ...u, is: true }));
         }}>
           <div ref={inside} className="mx-auto flex min-h-full max-w-[860px] flex-col gap-5 py-4">
             {!chat.items.length && (
