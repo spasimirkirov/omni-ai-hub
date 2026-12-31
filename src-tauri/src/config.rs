@@ -562,7 +562,7 @@ pub struct Config {
     pub extra: Map<String, Value>,
 }
 
-/// "adult_loras" is of 0.9.2 and before: known so that it is not kept.
+/// "adult_loras" was written by test builds before 0.10.0: known so that it is not kept.
 const KNOWN_FIELDS: [&str; 18] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "loras", "adult_loras", "civitai_address", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {

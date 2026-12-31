@@ -816,7 +816,7 @@ mod tests {
 
     #[test]
     fn a_model_that_is_here_with_another_precision_is_not_offered_again() {
-        let models = ["flux-2-klein-4b-fp8", "z_image_turbo_bf16", "animagine-xl-4.0", "qwen_image_2.1_turbo_int8_convrot"].map(|id| ModelEntry { id: id.into(), ..Default::default() });
+        let models = ["flux-2-klein-4b-fp8", "z_image_turbo_bf16", "animagine-xl-4.0", "qwen_image_2.1_turbo_int8_convrot"].map(|id| ModelEntry { id: id.into(), services: vec!["images".into()], ..Default::default() });
         let provider = Provider { id: "comfy".into(), preset: comfy::PRESET.into(), models: models.into(), ..Default::default() };
         let config = Config { providers: vec![provider], ..Default::default() };
         let here = |id: &str| ready(&config, &format!("{}/{id}", comfy::PRESET));

@@ -128,7 +128,7 @@ your program may use:
 
 ```json
 {
-  "object": "hub", "version": "0.9.2", "one_choice": true,
+  "object": "hub", "version": "0.10.0", "one_choice": true,
   "abilities": [{ "id": "tts", "model": "tts", "allowed": true, "usable": true, "in_use": "kokoro/kokoro-82m", "own": null, "stand_in": false, "local": true, "problem": null,
     "settings": { "voice": "af_heart" }, "can_set": ["voice", "voices", "language", "speed", "response_format", "instructions"], "languages": ["en", "es"] }],
   "tools": [

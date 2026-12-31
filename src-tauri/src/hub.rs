@@ -1672,6 +1672,7 @@ async fn free_port(hub: State<'_, Hub>) -> Answer<u16> {
 }
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // each is one setting of the window
 fn save_settings(
     hub: State<'_, Hub>,
     welcomed: Option<bool>,

@@ -210,13 +210,13 @@ async fn a_workflow_of_the_user_is_kept_used_and_deleted() {
     let (fake, provider) = fake("").await;
     let comfy = comfy(&place);
     let text = r#"{"1": {"class_type": "X", "inputs": {"words": "%prompt%"}}}"#;
-    assert_eq!(comfy.save_workflow("../My look.json", text).unwrap(), "---My look");
+    assert_eq!(comfy.save_workflow("../My look.json", text).unwrap(), "-My look");
     assert!(comfy.save_workflow("x", "{}").is_err());
     let id = comfy.own_models()[0].id.clone();
     comfy.make(&provider, &id, wish(), &[]).await.unwrap();
     assert_eq!(fake.prompts.lock().unwrap()[0]["prompt"]["1"]["inputs"]["words"], "a red fox");
     assert!(comfy.delete_workflow("../config").is_err());
-    comfy.delete_workflow("---My look").unwrap();
+    comfy.delete_workflow("-My look").unwrap();
     assert!(comfy.own_models().is_empty());
 }
 
