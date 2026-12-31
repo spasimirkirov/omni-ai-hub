@@ -113,7 +113,7 @@ def trending_now(country="", count=8):
 
 
 TOOLS = {
-    "news_today": (news_today, tool("news_today", "Today's news", "The headlines of today, each with its source, the time it was published and its link (never read a link aloud). For one special event search the web instead.", {
+    "news_today": (news_today, tool("news_today", "Today's news", "The headlines of today, each with its source, the time it was published and its link (never read a link aloud). They go back a day or two: for the last week, another day or one special event search the web instead.", {
         "topic": words("Usual: top", enum=list(FEEDS)), "words": words("Only headlines with one of these words"),
         "count": words("How many, at most 20. Usual: 6", "integer")})),
     "trending_now": (trending_now, tool("trending_now", "What is trending", "What most people search for on Google today, in one country. These are searches, not news.", {

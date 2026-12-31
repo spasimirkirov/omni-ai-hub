@@ -413,6 +413,26 @@ pub fn refresh(state: &AppState) {
     }
 }
 
+/// The user switched a tool off in the program's own settings. Less may be used, so nobody is asked;
+/// "always allow" goes with it. The tool itself and the other programs stay as they are.
+async fn give_back(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
+    let config = state.store.config();
+    if !caller.app().and_then(|a| config.apps.iter().find(|b| b.id == a.id)).is_some_and(|a| a.tools.contains_key(&id)) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let gone = state.store.update(|config| {
+        config.apps.iter_mut().filter(|a| a.id == caller.id).for_each(|a| drop(a.tools.remove(&id)));
+        Ok(())
+    });
+    match gone {
+        Ok(()) => {
+            state.window.tell(News::Changed);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(problem) => error_answer(&UpstreamError::new(500, problem, "not_saved", "server_error")),
+    }
+}
+
 async fn outcome(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<u64>) -> Response {
     refresh(&state);
     // Only its own.
@@ -443,5 +463,5 @@ async fn take_back(State(state): State<Shared>, Extension(caller): Extension<Cal
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub", get(hub)).route("/v1/hub/abilities/{id}", put(choose)).route("/v1/hub/open", post(open)).route("/v1/hub/requests", post(ask)).route("/v1/hub/requests/{id}", get(outcome).delete(take_back))
+    Router::new().route("/v1/hub", get(hub)).route("/v1/hub/abilities/{id}", put(choose)).route("/v1/hub/tools/{id}", axum::routing::delete(give_back)).route("/v1/hub/open", post(open)).route("/v1/hub/requests", post(ask)).route("/v1/hub/requests/{id}", get(outcome).delete(take_back))
 }

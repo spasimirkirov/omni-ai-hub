@@ -20,6 +20,7 @@ Your program needs no keys of providers and no list of models.
 | to know what can be used now | `GET /v1/hub`, `GET /v1/models` | [4](#4-use-it), [5](#5-see-what-the-hub-gives-you) |
 | to let the user change the model, and to keep your voice and settings | `POST /v1/hub/open`, `PUT /v1/hub/abilities/{id}` | [5](#one-choice-for-all-programs) |
 | to list, download, load and unload models | `GET /v1/hub/models`, `POST /v1/hub/requests`, `/v1/hub/load`, `/v1/hub/unload` | [6](#6-get-and-control-models) |
+| one page in your settings for everything of the Hub | `GET /v1/hub?check=true` and the calls beside it | [5](#a-page-for-the-hub-in-your-settings) |
 | a tool or a provider that is not installed yet | `POST /v1/hub/requests` | [6](#tools-and-providers) |
 | web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
 | to speak and to hear | `POST /v1/audio/speech`, `/v1/audio/transcriptions` | [8](#8-voices-and-hearing-from-the-hub) |
@@ -215,6 +216,23 @@ chooses again, and your voice is back when that provider is. The user sees all t
 | nothing | the window as it is |
 
 A Hub that knows only `program` answers `400` to the others: then open it without a page. When your window gets the focus again, ask `GET /v1/hub` for the new `in_use`.
+
+### A page for the Hub in your settings
+
+The user should not have to look for things in two programs. Give the Hub one tab of its own, filled from `GET /v1/hub?check=true` when it opens and when your window gets the focus again:
+
+| Part | Shows | Does |
+|---|---|---|
+| Connection | connected or not, the version | connect, **Open in Omni AI Hub**, disconnect |
+| Models | one row for each of `abilities` that you use: `in_use`, `problem` | the choice is `PUT /v1/hub/abilities/{id}`. With `one_choice` say beside it that it changes for every program |
+| Voice and hearing | your own `settings`, the voices by language | the same call with `settings` |
+| Tools | **every** entry of `tools`: name, `about`, `status`, a switch that shows `given` | on: `POST /v1/hub/requests` with `{ "tool": id }`; the user says yes once in the Hub. Off: `DELETE /v1/hub/tools/{id}` |
+
+- Build the list of tools from the answer, not from ids you know: then a tool that the user adds to the Hub later is there by itself.
+- `DELETE /v1/hub/tools/{id}` answers `204`. It takes the tool, and "Always allow", only from your program; the Hub and the others keep it. `404`: an older Hub, open its page `program` instead.
+- `set_up` and `sign_in` mean that a step is left for the user: show **Open in Omni AI Hub**. Keys and passwords are typed only there.
+- What is switched on here must also reach your model: put the tools of `/mcp` in its request ([part 7](#7-use-the-shared-tools)), and let it take enough steps. A browser needs about 15 for one thing.
+- When a tool of the Hub and one of your own do the same, offer the model one of them.
 
 ### When several programs ask at once
 

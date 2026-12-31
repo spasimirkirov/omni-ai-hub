@@ -168,6 +168,12 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     // A tool that looks different now is asked for again.
     give(json!({&id: {"add": "another"}}));
     with(Word::Once).await;
+    // Switched off in the program: it gives the tool back, and has to ask for it again.
+    let back = || async { web(reqwest::Method::DELETE, &format!("/v1/hub/tools/{id}")).send().await.unwrap().status().as_u16() };
+    assert_eq!((back().await, back().await), (204, 204));
+    assert!(store.config().apps[0].tools.is_empty() && store.config().tools.iter().any(|s| s.id == id && s.on));
+    assert_eq!((ask("tools/list", json!({})).await["tools"].clone(), want(json!({"tool": id})).await["status"].clone()), (json!([]), json!("waiting")));
+    give(json!({&id: {}}));
     // Removed: what was given goes with it.
     tools.remove(&id).await.unwrap();
     assert!(store.config().apps[0].tools.is_empty());
