@@ -173,6 +173,14 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
         Err(error) => {
             if !asked.is_empty() && matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found") {
                 state.asked_unknown(asked, &caller.id);
+                // One choice for all: a program that still remembers a model that is gone gets the one in use and its
+                // backups. Not for voices, vectors and videos: another model there gives something else.
+                let connected = caller.app().is_some_and(|a| a.program.is_some());
+                if connected && config.settings.one_choice && matches!(need.service, "chat" | "images" | "stt") {
+                    if let Ok(route) = find(state, caller, None, need) {
+                        return Ok(route);
+                    }
+                }
             }
             Err(error)
         }

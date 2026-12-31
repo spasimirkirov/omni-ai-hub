@@ -525,7 +525,7 @@ POST /v1/chat/completions
 | You send | Who answers |
 |---|---|
 | nothing, or a word: `chat`, `vision`, `image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video` | what your program has chosen for it, else what the user has. If it fails, its backups |
-| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another |
+| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another. If it is gone from the Hub, a connected program gets what the user has in use, for chat, pictures and hearing (with `one_choice`; `404` before 0.11.0) |
 | a name the user made up, such as `fast` | the models the user put behind it |
 
 - The answer's header `x-omni-model` says which model it was, `x-omni-attempts` how many were asked.

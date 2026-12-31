@@ -634,6 +634,30 @@ async fn a_backup_answers_only_when_it_was_chosen_and_only_what_the_program_may_
 }
 
 #[tokio::test]
+async fn a_connected_program_that_remembers_a_model_that_is_gone_gets_the_one_in_use() {
+    let hub = start(|c, _| {
+        c.settings.one_choice = true;
+        uses(c, "chat", &["a/s503", "a/ok2"]);
+        uses(c, "vision", &["a/eye"]);
+        uses(c, "embeddings", &["a/emb"]);
+        c.apps.push(AppEntry { program: Some("pal".into()), ..app("pal", "omni-pal") });
+        c.apps.push(AppEntry { program: Some("small".into()), models: Some(vec!["a/ok".into()]), ..app("small", "omni-small") });
+    })
+    .await;
+    let say = |key: &'static str, model: &'static str, content: Value| hub.ask_as(key, "/v1/chat/completions", json!({"model": model, "messages": [{"role": "user", "content": content}]}));
+    for gone in ["a/none", "zzz/m"] {
+        let (status, headers, _) = say("omni-pal", gone, json!("hi")).await;
+        assert_eq!((status, headers["x-omni-model"].to_str().unwrap()), (200, "a/ok2"), "{gone}");
+    }
+    assert_eq!(say("omni-pal", "a/none", picture()).await.1["x-omni-model"], "a/eye");
+    assert_eq!(say("omni-pal", "a/ok", json!("hi")).await.1["x-omni-model"], "a/ok", "one that is there is never swapped");
+    // A key without a program, what the program may not use, and vectors of another model: still an error.
+    assert_eq!(say(KEY, "a/none", json!("hi")).await.0, 404);
+    assert_eq!(say("omni-small", "a/none", json!("hi")).await.0, 404);
+    assert_eq!(hub.ask_as("omni-pal", "/v1/embeddings", json!({"model": "a/none", "input": "x"})).await.0, 404);
+}
+
+#[tokio::test]
 async fn a_name_of_the_users_own_wins_over_an_ability() {
     let hub = start(|c, _| {
         uses(c, "chat", &["a/ok"]);
