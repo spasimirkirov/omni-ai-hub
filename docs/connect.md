@@ -212,10 +212,15 @@ chooses again, and your voice is back when that provider is. The user sees all t
 | `page` | Opens |
 |---|---|
 | `chat`, `vision`, `image`, `video`, `tts`, `stt`, `decision`, `embeddings`, `rerank` | where the model for it is chosen: for a button **Open in Omni AI Hub** |
+| `tool:calendar`, `tool:` and any `id` from `tools` | that tool: its line, its settings when they are missing, or its installation |
+| `tools`, `providers`, `downloads`, `tasks` | that page |
 | `program` | the permissions of your program |
 | nothing | the window as it is |
 
-A Hub that knows only `program` answers `400` to the others: then open it without a page. When your window gets the focus again, ask `GET /v1/hub` for the new `in_use`.
+**Every button leads to the place it speaks about.** Beside Speech send `tts`, beside Calendar `tool:calendar`, never the bare window: the user pressed it there to do something there.
+When the Hub is closed, start it, wait until `GET /health` answers, then send the page; the Hub keeps it until its window is ready.
+
+An older Hub answers `400` to a page it does not know: try `program` then, and at last no page. When your window gets the focus again, ask `GET /v1/hub` for the new `in_use`.
 
 ### A page for the Hub in your settings
 
@@ -230,7 +235,7 @@ The user should not have to look for things in two programs. Give the Hub one ta
 
 - Build the list of tools from the answer, not from ids you know: then a tool that the user adds to the Hub later is there by itself.
 - `DELETE /v1/hub/tools/{id}` answers `204`. It takes the tool, and "Always allow", only from your program; the Hub and the others keep it. `404`: an older Hub, open its page `program` instead.
-- `set_up` and `sign_in` mean that a step is left for the user: show **Open in Omni AI Hub**. Keys and passwords are typed only there.
+- `set_up` and `sign_in` mean that a step is left for the user: show **Open in Omni AI Hub**, which sends `tool:` and the `id`. Keys and passwords are typed only there.
 - What is switched on here must also reach your model: put the tools of `/mcp` in its request ([part 7](#7-use-the-shared-tools)), and let it take enough steps. A browser needs about 15 for one thing.
 - When a tool of the Hub and one of your own do the same, offer the model one of them.
 

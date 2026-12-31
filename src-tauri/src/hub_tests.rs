@@ -850,7 +850,13 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
         assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
         assert_eq!(hub.state.window.take(), [News::Open(Some("ability:images".into()))]);
     }
-    assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
+    for (page, to) in [("tool:calendar", "tool:calendar"), ("tools", "place:tools")] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
+        assert_eq!(hub.state.window.take(), [News::Open(Some(to.into()))]);
+    }
+    for page in ["settings", "tool:", "tool:nothing", "ability:chat"] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 400, "{page}");
+    }
 }
 
 #[tokio::test]

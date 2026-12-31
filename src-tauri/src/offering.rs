@@ -75,10 +75,14 @@ pub struct Want {
     at: Option<Instant>,
 }
 
+/// Pages of the window a program may open, besides its own, the abilities and the tools one by one.
+const PLACES: [&str; 4] = ["tools", "providers", "downloads", "tasks"];
+
 /// What the window should do now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
-    /// Come up; on the page of this program, or on "ability:chat" where the model for it is chosen.
+    /// Come up; on the page of this program, on "ability:chat" where the model for it is chosen,
+    /// on "tool:calendar" where that tool is set up, or on "place:tools", one of PLACES.
     Open(Option<String>),
     /// Something was changed from outside.
     Changed,
@@ -291,7 +295,17 @@ async fn open(State(state): State<Shared>, Extension(caller): Extension<Caller>,
         Ok(Some(page)) if page == "program" => state.window.tell(News::Open(caller.app().map(|a| a.id.clone()))),
         Ok(Some(page)) => match abilities().find(|(id, name)| page == *id || page == *name) {
             Some((ability, _)) => state.window.tell(News::Open(Some(format!("ability:{ability}")))),
-            None => return error_answer(&bad_request("The page is \"program\", an ability such as \"chat\" or \"tts\", or nothing.", "invalid_request")),
+            None => {
+                let page = page.as_str().unwrap_or("");
+                let config = state.store.config();
+                let known = |id: &str| config.tools.iter().any(|s| s.id == id || s.ready == id) || tool_specs::ready().iter().any(|o| o.id == id);
+                match page.strip_prefix("tool:") {
+                    Some(id) if !id.is_empty() && known(id) => state.window.tell(News::Open(Some(page.into()))),
+                    Some(id) => return error_answer(&bad_request(format!("There is no tool \"{id}\". GET /v1/hub lists them."), "unknown_tool")),
+                    None if PLACES.contains(&page) => state.window.tell(News::Open(Some(format!("place:{page}")))),
+                    None => return error_answer(&bad_request("The page is \"program\", an ability such as \"chat\" or \"tts\", \"tool:calendar\", \"tools\", \"providers\", \"downloads\", \"tasks\", or nothing.", "invalid_request")),
+                }
+            }
         },
         Err(error) => return error_answer(&error),
     }

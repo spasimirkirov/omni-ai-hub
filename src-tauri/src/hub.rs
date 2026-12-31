@@ -65,6 +65,8 @@ pub struct Hub {
     /// Ends the sign-in that waits for the browser.
     signing: Mutex<Option<oneshot::Sender<()>>>,
     tools: Arc<Tools>,
+    /// Where a program wants the window to go. It is kept, because the window may not listen yet.
+    going: Mutex<Option<String>>,
     /// The window was shown once: from then on its size is the user's.
     shown: AtomicBool,
 }
@@ -805,6 +807,12 @@ async fn unload(hub: State<'_, Hub>, engine: String, id: String) -> Answer<()> {
         }
         _ => Err("There is no such engine".into()),
     }
+}
+
+/// Where a program wants the window to go, once.
+#[tauri::command]
+fn going(hub: State<'_, Hub>) -> Option<String> {
+    hub.going.lock().unwrap().take()
 }
 
 #[tauri::command(async)]
@@ -1975,7 +1983,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
     let _ = state.tools.set(tools.clone());
     let _ = state.edge.set(crate::edge::Edge::new(tools.clone()));
     let _ = state.speech.set(crate::speech::Speech::new(tools.clone(), store.clone(), local_dir.join("speech")));
-    let hub = Hub { made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
+    let hub = Hub { going: Mutex::default(), made, tools, store, usage, state, gateway: Mutex::default(), stays: AtomicBool::new(!from_pal), playing: Mutex::default(), signing: Mutex::default(), updates: Updates::default(), announces: !from_pal, shown: AtomicBool::new(false) };
     let mut builder = tauri::Builder::default();
     // A trial copy with a home of its own runs beside the user's own Hub, and must not bring its window up.
     if !(cfg!(debug_assertions) && std::env::var_os("OMNI_HUB_HOME").is_some()) {
@@ -2052,8 +2060,11 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                     for news in state.window.take() {
                         match news {
                             crate::offering::News::Open(program) => {
+                                if program.is_some() {
+                                    *window.state::<Hub>().going.lock().unwrap() = program;
+                                }
                                 show(&window);
-                                let _ = window.emit("open", program);
+                                let _ = window.emit("open", ());
                             }
                             crate::offering::News::Changed => drop(window.emit("changed", ())),
                         }
@@ -2084,7 +2095,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, switch_models,
             context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, loras_delete, comfy_left_over, comfy_left_over_delete, lora_picture, lora_picture_set,
             models_ready, models_find, models_rated, models_licences, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, lora_add, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
-            answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
+            answer_wish, answer_want, forget_want, going, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

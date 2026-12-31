@@ -99,6 +99,8 @@ export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });
 export const forgetVoice = (id: string) => invoke<void>('forget_voice', { id });
 export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
+/** Where a program wants the window to go; told once. */
+export const going = () => invoke<string | null>('going');
 export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */
 export const toolsRead = (text: string) => invoke<ToolDraft[]>('tools_read', { text });
