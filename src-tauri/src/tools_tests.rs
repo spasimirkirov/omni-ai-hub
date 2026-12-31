@@ -217,6 +217,36 @@ async fn the_mail_starts_without_internet_and_says_what_is_wrong() {
 }
 
 #[tokio::test]
+#[ignore = "downloads uv and Python"]
+async fn the_calendar_never_says_its_address_and_looks_only_on_the_internet() {
+    let (tools, _place) = tools();
+    let id = tools.install(ready().iter().find(|o| o.id == "calendar").unwrap()).unwrap();
+    assert!(tools.start(&id).await.unwrap_err().contains("Secret address"));
+    tools.set_up(&id, &[("CALENDAR_LINKS".to_string(), "https://127.0.0.1:9/hush.ics".to_string())].into()).await.unwrap();
+    let said = tools.call(1, &id, "calendar_events", json!({"day": "today"}), Allow::Once).await.unwrap();
+    assert!(said.failed && said.text.contains("not one on the internet"), "{}", said.text);
+    let seen = serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
+    assert!(!seen.to_string().contains("hush") && seen["tools"].as_array().unwrap().iter().all(|t| t["reads_only"] == true));
+    assert_eq!(seen["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["calendar_events", "next_event", "free_time"]);
+    tools.stop(&id).await;
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python, asks a public calendar of Google"]
+async fn a_public_calendar_is_read() {
+    let holidays = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics";
+    let said = real("calendar", &[("CALENDAR_LINKS", holidays)], "calendar_events", json!({"day": "2027-07-04", "days": 1})).await;
+    assert!(said.contains("Independence Day"), "{said}");
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python, asks the real feeds"]
+async fn the_news_have_a_source_and_a_link() {
+    let said = real("news", &[], "news_today", json!({"count": 3})).await;
+    assert!(said.contains("published") && said.contains("https://"), "{said}");
+}
+
+#[tokio::test]
 #[ignore = "asks the real Exa"]
 async fn the_web_is_searched() {
     assert!(real("web-search", &[], "web_search_exa", json!({"query": "Rust programming language"})).await.contains("http"));

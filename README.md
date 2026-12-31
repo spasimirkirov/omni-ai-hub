@@ -83,7 +83,7 @@ leaves it running in the tray.
 - **A library** of all you have made, by folders of the chats and sessions, or as one wall of pictures and videos.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
-- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Mail (Gmail and others, with an app password) or Blender:
+- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, your calendar, the news, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Mail (Gmail and others, with an app password) or Blender:
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:

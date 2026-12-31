@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn blender_and_mail_come_only_when_they_are_needed() {
-        assert_eq!(ready().iter().filter(|o| !o.on_request).map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "files", "browser"]);
+        assert_eq!(ready().iter().filter(|o| !o.on_request).map(|o| o.id.as_str()).collect::<Vec<_>>(), ["web-search", "comfyui", "calendar", "news", "files", "browser"]);
         assert!(offer("mail").on_request && offer("blender-lab").on_request);
         assert!(offer("mail").installs() && !offer("blender-lab").installs());
     }

@@ -153,6 +153,7 @@ your program may use:
   a voice or a hearing model of this computer knows; null when the Hub does not know. No such fields: an older Hub.
 - `tools`: `status` is `ready`, `not_started` (it starts by itself with the first use), `starting`, `downloading`, `set_up` or
   `sign_in` (the user has a step left), `failed` (see `problem`), `off` or `not_installed`.
+- The ready tools keep their `id`: `web-search`, `comfyui`, `calendar`, `news`, `files`, `browser`, `mail`. Look for the `id`, and call each tool by the `name` you find in its `tools`.
 - `GET /v1/hub?check=true` first starts the tools you were given, so that `status` is what is true now. It can take
   20 seconds: use it on your settings page, not at every start.
 - **Test for the fields, not for the version.** What is missing means an older Hub.

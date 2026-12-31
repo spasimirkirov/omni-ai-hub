@@ -34,8 +34,10 @@ const START: Duration = Duration::from_secs(60);
 const FETCH: Duration = Duration::from_secs(20 * 60);
 /// A render or a video takes long; the user can stop it.
 const CALL: Duration = Duration::from_secs(30 * 60);
-/// Reads mail and writes drafts.
-const MAIL: &str = include_str!("mail.py");
+/// Our own small tools, and what they share. Nixri runs the same files where there is no Hub.
+const SCRIPTS: [(&str, &str); 4] = [
+    ("mail.py", include_str!("mail.py")), ("calendar_tool.py", include_str!("calendar_tool.py")), ("news_tool.py", include_str!("news_tool.py")), ("tool_server.py", include_str!("tool_server.py")),
+];
 const MAX_TEXT: usize = 400_000;
 const MAX_PICTURES: usize = 8;
 const MAX_BUNDLE: usize = 200 * 1024 * 1024;
@@ -738,10 +740,12 @@ impl Tools {
         }
         let mut args = args;
         // Ours are written anew each time, so they are those of this version.
-        for arg in args.iter_mut().filter(|a| a.starts_with(OURS)) {
-            let script = self.dir.join("mail.py");
-            std::fs::write(&script, MAIL).map_err(|e| e.to_string())?;
-            *arg = script.to_string_lossy().into_owned();
+        for arg in args.iter_mut() {
+            let Some(name) = arg.strip_prefix(OURS).map(str::to_string) else { continue };
+            for (file, text) in SCRIPTS.iter().filter(|(file, _)| *file == name || *file == "tool_server.py") {
+                std::fs::write(self.dir.join(file), text).map_err(|e| e.to_string())?;
+            }
+            *arg = self.dir.join(name).to_string_lossy().into_owned();
         }
         let mut secrets = Vec::new();
         for name in &server.secrets {

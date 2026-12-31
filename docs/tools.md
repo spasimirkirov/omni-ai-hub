@@ -35,6 +35,8 @@ For developers: [Connecting a program](connect.md), parts 5 to 7.
 |---|---|
 | Web search | Exa, free, no account. What is searched for is sent to them. |
 | ComfyUI | By Comfy Org. The chat can make pictures with ComfyUI without it: see [Pictures with ComfyUI](comfyui.md). |
+| Calendar | Only reads: what is on a day, what comes next, when you are free. Under **Settings** paste the secret address in iCal format of your Google Calendar, or any https address that ends in `.ics`; several with a space between them. Who has that address can read your calendar, so it is kept in the key store and no model sees it. The events a question needs go to the model you use. |
+| News | Headlines with source, time and link from the public feeds of the BBC and The Guardian, and what is searched for on Google Trends. Under **Settings** your own RSS feeds and your country. The Guardian allows its feeds for personal use only: a commercial program should use other feeds. |
 | Files | Begins with one empty folder of its own. Under **Settings** give it the folders it may use, or full access to the computer. |
 | Browser | A window of Chrome or Edge without your sign-ins. |
 
@@ -48,5 +50,5 @@ Paste an address, a command such as `npx -y a-server`, or the `mcpServers` setti
 - Only you can add a tool, in the window. A model or a program cannot.
 - Keys and sign-ins are kept in the key store of your system. A tool does not get the other settings of your environment.
 - A tool that runs on your computer can do what you can do: add only those you trust.
-- What a web page or a mail says can try to mislead a model. That is why you are asked; think before you allow for always.
+- What a web page, a mail, a calendar or the news says can try to mislead a model. That is why you are asked; think before you allow for always.
 - With more than 12 tools the model looks for the right one first, so that small models do not get lost.

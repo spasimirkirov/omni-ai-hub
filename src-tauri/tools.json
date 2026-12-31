@@ -39,6 +39,30 @@
     ]
   },
   {
+    "id": "calendar", "name": "Calendar", "about": "Says what is in your calendar, what comes next and when you are free. It only reads.",
+    "by": "Omni AI Hub", "link": "https://support.google.com/calendar/answer/37648",
+    "program": "uv", "args": ["run", "--no-project", "--python", "3.12", "--with", "icalendar==7.3.3", "--with", "recurring-ical-events==3.10.3", "--with", "x-wr-timezone==3.0.0", "--with", "python-dateutil==4.0.0", "--with", "tzdata==2026.6", "python", "{hub}/calendar_tool.py"],
+    "fields": [
+      {"name": "CALENDAR_LINKS", "label": "Secret address in iCal format (several with a space between them)", "secret": true}
+    ],
+    "note": "It cannot add, change or delete anything. Who has the secret address can read your calendar: it stays in the key store of this computer and no model sees it. The events a question needs go to the model you choose: use one on this computer to keep them here.",
+    "steps": [
+      "On a computer open https://calendar.google.com/calendar/r/settings and choose your calendar on the left.",
+      "Under “Integrate calendar” copy the “Secret address in iCal format”. If it ever gets out, press Reset there.",
+      "Paste it here. Any other calendar with an https address that ends in .ics works too."
+    ]
+  },
+  {
+    "id": "news", "name": "News", "about": "The headlines of today with their source, time and link, and what people search for. Free, no account.",
+    "by": "Omni AI Hub", "link": "https://www.bbc.co.uk/news/10628494",
+    "program": "uv", "args": ["run", "--no-project", "--python", "3.12", "python", "{hub}/news_tool.py"],
+    "fields": [
+      {"name": "NEWS_FEEDS", "label": "Your own news feeds (RSS addresses with a space between them)", "optional": true},
+      {"name": "NEWS_COUNTRY", "label": "Country for what people search for, two letters such as US", "optional": true}
+    ],
+    "note": "The headlines come from the public feeds of the BBC and The Guardian, or from your own feeds. What is trending comes from Google Trends."
+  },
+  {
     "id": "files", "name": "Files", "about": "Reads and writes files in the folders you choose, or everywhere.",
     "by": "The MCP project", "link": "https://github.com/modelcontextprotocol/servers",
     "program": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2.6.0", "{folders}"],

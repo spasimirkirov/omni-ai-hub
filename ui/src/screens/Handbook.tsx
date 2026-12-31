@@ -163,6 +163,8 @@ const CHAPTERS: Chapter[] = [
 
 const TOOLS: [string, string, string][] = [
   ['Web search', 'Searches the internet and reads pages, so that the model knows what is new. Free, no account.', 'Install this one first. What is searched for is sent to Exa.'],
+  ['Calendar', 'Says what is in your calendar, what comes next and when you are free.', 'It only reads. Its Settings say where Google Calendar has the secret address it needs.'],
+  ['News', 'The headlines of today with their source and link, and what people search for.', 'For one special event the web search is better. Your own feeds go in its Settings.'],
   ['Files', 'Reads and writes files on your computer.', 'Give it only the folders it needs, in its Settings.'],
   ['Browser', 'Opens pages in a browser of its own, clicks and fills in forms.', 'For pages that have to be used, not only read. It has none of your sign-ins.'],
   ['ComfyUI', 'Works inside your ComfyUI: nodes and workflows.', 'You do not need it for pictures: the chat makes them without it.'],
