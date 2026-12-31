@@ -43,7 +43,7 @@ begin on the graphics card, the others on the processor. None changes its place 
 | **Automatic** | the graphics card, and the processor while a picture or a video is made or the card is full |
 
 On the processor they use four threads and let games and other programs go first. The number of threads, and after how many idle
-minutes they leave the memory, are under **Status**.
+minutes they leave the memory, are under **Hardware Usage**.
 
 On a Mac they run on the processor. A new choice is tried before it is kept: when it does not work, the old one stays.
 

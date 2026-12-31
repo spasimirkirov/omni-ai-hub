@@ -43,14 +43,14 @@ export default function StatusScreen() {
     setBusy('');
   };
   const change = (what: Parameters<typeof api.saveSettings>[0]) => void api.saveSettings(what).then(reload, (e) => setError(api.errorText(e)));
-  if (!now) return <Screen title="Status" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
+  if (!now) return <Screen title="Hardware Usage" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
   const here = new Set(now.loaded.map(keyOf));
   const lines = [...seen.current.values()].map((m) => now.loaded.find((l) => keyOf(l) === keyOf(m)) ?? m);
   const { card } = now;
   const full = card ? Math.min(100, Math.round((100 * card.used) / card.total)) : 0;
   return (
-    <Screen title="Status" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
-      <Sections label="Parts of Status" parts={[
+    <Screen title="Hardware Usage" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
+      <Sections label="Parts of Hardware Usage" parts={[
         { id: 'now', title: 'Loaded now', icon: Gauge, body: <div className="flex flex-col gap-5 pt-3">
       {card && (
         <Card title="Graphics memory" side={<span className="text-muted">{card.name}</span>}>

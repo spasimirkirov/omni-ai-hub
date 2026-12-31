@@ -215,12 +215,12 @@ function How() {
           <li>The Hub makes room, starts programs and downloads files only on this computer. The others are only asked.</li>
         </List>
       </Card>
-      <Card title="Memory of the graphics card" side={<Button onClick={() => go('status')}>Open Status</Button>}>
+      <Card title="Memory of the graphics card" side={<Button onClick={() => go('status')}>Open Hardware Usage</Button>}>
         <List>
           <li>A model needs about as much memory as its file is big, and somewhat more for long conversations. A file of 6.6 GB wants a card with about 8 GB free.</li>
           <li>When a new model does not fit, the Hub lets go of one that is not needed now. It never stops one that is answering.</li>
           <li>While ComfyUI makes a picture or a video, it gets the whole card: the models of Ollama and LM Studio leave, and are loaded again as soon as it is ready. Voices stay.</li>
-          <li>Status shows what is loaded and how much it takes. There you can unload it, and switch off that the Hub makes room by itself.</li>
+          <li>Hardware Usage shows what is loaded and how much it takes. There you can unload it, and switch off that the Hub makes room by itself.</li>
         </List>
       </Card>
     </div>
@@ -405,7 +405,7 @@ function ProgramsPart() {
 
 const HELP: [string, ReactNode][] = [
   ['Nothing answers', 'Look at the page of that ability: is a model in use? Then press Try it. The message says what the provider answered.'],
-  ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Status shows when it is ready.'],
+  ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Hardware Usage shows when it is ready.'],
   ['Every answer is slow', 'The model is probably too big for the card and a part of it works in the memory of the computer. Take a smaller one, or a smaller context.'],
   ['It forgets the beginning of a long chat', 'The chat is longer than the model can keep in mind. Type /compact in the Playground: the older part is summed up.'],
   ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New. A model that only changes pictures, such as Qwen Image Edit, always gets the one that stands there.'],
