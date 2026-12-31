@@ -120,7 +120,7 @@ pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
     all.into_iter().find_map(find)
 }
 
-/// The same for a name as `wish` takes it, such as "comfyui/sdxl". Asks nobody.
+/// The same for a name as `wish` takes it, such as "comfyui/z-image-turbo". Asks nobody.
 pub fn ready(config: &Config, asked: &str) -> Option<String> {
     let (preset, name) = split_model(asked)?;
     match preset {
@@ -831,7 +831,6 @@ mod tests {
         let here = |id: &str| ready(&config, &format!("{}/{id}", comfy::PRESET));
         assert_eq!(here("flux2-klein-4b").as_deref(), Some("comfy/flux-2-klein-4b-fp8"));
         assert_eq!(here("z-image-turbo").as_deref(), Some("comfy/z_image_turbo_bf16"));
-        assert_eq!(here("animagine-xl-4").as_deref(), Some("comfy/animagine-xl-4.0"));
         assert_eq!((here("sdxl"), here("qwen-image-edit-2511")), (None, None));
     }
 

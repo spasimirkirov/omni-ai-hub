@@ -62,8 +62,6 @@ export interface Everything {
 export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 /** A download that goes on, or that ended with a problem. */
 export interface Job { id: string; done: number; size: number; problem: string | null }
-/** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
-export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
 /** A voice made from a recording. `by`: the program that made it, '' = the user. */
 export interface OwnVoice { id: string; name: string; by: string }
 /** Where voices and hearing of this computer run (src-tauri/src/speech.rs). */
@@ -115,7 +113,8 @@ export interface FlowPlan {
 export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 /** What goes when a model is deleted. `shared`: other models its LoRAs work with, so they stay. */
-export interface ModelFiles { files: { name: string; path: string; size: number; lora: boolean }[]; shared: string[]; workflows: string[] }
+export interface ModelFile { name: string; path: string; size: number; kind: 'model' | 'LoRA' | 'text encoder' | 'VAE' }
+export interface ModelFiles { files: ModelFile[]; shared: string[]; workflows: string[] }
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; models: OfferedModel[]; missing: [string, string][];
   /** Those the Hub runs, and those saved in the window of the chosen copy. */
@@ -123,7 +122,7 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
-export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; /** What it does; "" = nobody says. */ about: string; triggers: string[]; picture: boolean; /** Never put on a picture that is given. */ new_only: boolean; helper: boolean }
+export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; /** What it does; "" = nobody says. */ about: string; triggers: string[]; picture: boolean; /** In bytes; 0 = not known. */ size: number; /** Never put on a picture that is given. */ new_only: boolean; helper: boolean }
 export interface Range { min: number; max: number; usual: number }
 /** What can be set for a picture or a video with one model; what is missing cannot. */
 export interface Takes {

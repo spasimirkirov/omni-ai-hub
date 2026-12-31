@@ -252,14 +252,14 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
     setAsking({ title, text: about, always, answer });
   });
   const allow = async (title: string, about: string) => (await question(title, about)) !== 'no';
-  /** A set by its id, or a model by its address. */
-  const download = async (id: string, address?: string) => {
+  /** A set by its id. */
+  const download = async (id: string) => {
     work.current.stop = () => void api.comfyCancel(id);
     const timer = setInterval(() => {
       api.comfyView().then((v) => { const job = v.jobs.find((j) => j.id === id); if (job) setNote(`${gigabytes(job.done)} of ${gigabytes(job.size)}`); }, () => {});
     }, 1500);
     try {
-      const name = await (address ? api.addressGet(address) : api.comfyGet(id));
+      const name = await api.comfyGet(id);
       await reload();
       return `${(await api.load()).providers.find((p) => p.managed)?.id}/${name}`;
     } catch (e) { throw new Error(e === 'Stopped.' ? 'The user stopped the download.' : api.errorText(e)); } finally { clearInterval(timer); setNote(''); }
@@ -400,7 +400,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       return { ...body, ...set, ...(localStorage.getItem('improve-chat') === 'yes' && { improve: true }) };
     };
     const useOwn = async (call: Call, input: Record<string, unknown>): Promise<Result> => { made_with = undefined; const result = await usePictures(call.name, input, {
-      view: api.comfyView, allow, get: (id) => download(id), look: api.addressLook, getAddress: (address) => download('address', address), makesNew: (id) => api.modelOptions(id).then((t) => t.makes_new, () => true), make: async (body, change) => {
+      view: api.comfyView, allow, get: (id) => download(id), makesNew: (id) => api.modelOptions(id).then((t) => t.makes_new, () => true), make: async (body, change) => {
         setNote('is being made…');
         try { const { paths: made, seeds } = await makePictures(now.id, await extra('images', body, change), change, work.current); remember('images', seeds); target = 'newest'; return made; } finally { setNote(''); }
       },

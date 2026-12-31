@@ -131,40 +131,6 @@
   ]
  },
  {
-  "id": "animagine-xl-4",
-  "name": "Animagine XL 4.0",
-  "good_for": "Anime and drawn characters (Stable Diffusion XL).",
-  "changes": true,
-  "license": "OpenRAIL++",
-  "page": "https://huggingface.co/cagliostrolab/animagine-xl-4.0",
-  "files": [
-   {
-    "folder": "checkpoints",
-    "name": "animagine-xl-4.0-opt.safetensors",
-    "url": "https://huggingface.co/cagliostrolab/animagine-xl-4.0/resolve/2b7c1b397761bf5bd3cc42e5b39ec99314a75a96/animagine-xl-4.0-opt.safetensors",
-    "size": 6938350040,
-    "sha256": "6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac"
-   }
-  ]
- },
- {
-  "id": "sdxl",
-  "name": "Stable Diffusion XL 1.0",
-  "good_for": "The classic, for small cards, with thousands of styles made for it by others.",
-  "changes": true,
-  "license": "OpenRAIL++",
-  "page": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
-  "files": [
-   {
-    "folder": "checkpoints",
-    "name": "sd_xl_base_1.0.safetensors",
-    "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors",
-    "size": 6938078334,
-    "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
-   }
-  ]
- },
- {
   "id": "wan2.2-5b",
   "name": "Wan 2.2 5B",
   "good_for": "Short videos of a few seconds, from words or from a picture. It takes minutes.",

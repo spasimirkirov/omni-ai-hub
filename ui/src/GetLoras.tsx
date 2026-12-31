@@ -41,7 +41,7 @@ export default function GetLoras({ using, onMine }: { using: string; onMine: () 
   useEffect(() => { void api.civitaiView().then((v) => setEnded(v.ended && !v.key_hint), () => {}); }, [key]);
   const look = useCallback(() => api.lorasView().then((v) => { setView(v); return v; }), []);
   useEffect(() => {
-    void look().then((v) => setBase((last.using === using && last.base) || v.models.find(([id]) => using.endsWith(`/${id}`))?.[1] || v.models.find(([, b]) => b)?.[1] || 'sdxl'), (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
+    void look().then((v) => setBase([last.using === using ? last.base : '', v.models.find(([id]) => using.endsWith(`/${id}`))?.[1], ...v.models.map(([, b]) => b), 'z-image'].find((b) => b && v.bases.some(([id]) => id === b)) ?? ''), (e) => setSaid({ tone: 'bad', text: api.errorText(e) }));
   }, [look, using, last]);
   const key_ = JSON.stringify([from, base, words, from === 'civitai' ? tag : '', newest]);
   const { cards, busy, current, failed, again, pager, top } = usePaging<FoundLora>(base ? key_ : '', (next) => api.loraSearch({ from, base, words, tag: from === 'civitai' ? tag : '', newest, next }), (text) => setSaid({ tone: 'bad', text }));

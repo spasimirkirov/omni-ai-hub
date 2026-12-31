@@ -1,7 +1,7 @@
 import { Blend, Blocks, Download as DownloadIcon, KeyRound, Layers, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api.ts';
-import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel, DeleteModel } from '../Comfy.tsx';
+import { COMFY_STEPS, ComfyError, ComfyFlows, ComfyGet, ComfySaved, ComfySetup, ComfySwitch, comfyTabs, useComfy, useSide, comfyModel, DeleteModel, LeftOver } from '../Comfy.tsx';
 import type { ComfyTab } from '../Comfy.tsx';
 import Loras from '../Loras.tsx';
 import { GetWorkflows } from '../GetWorkflows.tsx';
@@ -403,7 +403,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       </> : isComfy || provider ? (
         <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>
           <div className="flex flex-col gap-4 pt-3">
-            {tab === 'models' && list}
+            {tab === 'models' && <>{isComfy && <LeftOver models={mine.view!.models.length} />}{list}</>}
             {tab === 'connection' && <>{connection}{remove}</>}
             {tab === 'setup' && <><ComfySetup comfy={mine} side={side} />{connection}{remove}</>}
             {tab === 'ready' && <GetWorkflows folder={!!mine.view!.folder} onDone={() => void mine.run('', async () => {})} />}

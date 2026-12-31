@@ -323,7 +323,7 @@ pub const PRESETS: &[Preset] = &[
         adapter: "comfyui",
         key_optional: true,
         address_hint: "http://127.0.0.1:8188",
-        description: "Pictures with Stable Diffusion, Flux, Qwen Image and Z-Image. Your own copy, installed or portable: the Hub starts it when it is needed.",
+        description: "Pictures and videos with Flux, Qwen Image, Z-Image and Wan. Your own copy, installed or portable: the Hub starts it when it is needed.",
         ..BASE
     },
     Preset {

@@ -9,7 +9,7 @@ import { useLooking } from './looking.ts';
 import { download, Progress } from './Progress.tsx';
 import SetUp, { flowIn } from './GetWorkflows.tsx';
 import type { FlowSource } from './types.ts';
-import type { ComfyView, ModelFiles, Provider, SavedFlow } from './types.ts';
+import type { ComfyView, ModelFile, ModelFiles, Provider, SavedFlow } from './types.ts';
 import { Button, Card, Confirm, cx, Input, Link, Modal, Note, Toast, Toggle } from './ui.tsx';
 
 const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', old_desktop: 'Comfy Desktop, the first one', folder: 'Installed by hand' };
@@ -140,15 +140,52 @@ export function ComfySetup({ comfy, side }: { comfy: ComfyState; side: Side }) {
   );
 }
 
-/** Deletes a model from the disk, with the LoRAs that only it uses. Every file is shown first. */
+function Going({ files }: { files: ModelFile[] }) {
+  return <>
+    <p className="text-muted">These files are deleted from your disk for good, not put in the Recycle Bin:</p>
+    <ul className="max-h-60 divide-y divide-line overflow-y-auto text-[13px]">{files.map((f) => <li key={f.path} className="flex gap-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>{f.kind !== 'model' && <span className="text-muted">{f.kind}</span>}<span className="tabular-nums text-muted">{fileSize(f.size)}</span></li>)}</ul>
+  </>;
+}
+const fileSize = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+const together = (files: ModelFile[]) => files.reduce((sum, f) => sum + f.size, 0);
+
+/** Asks once and deletes these files. */
+export function DeleteFiles({ title, files, note, run, onClose }: { title: string; files: ModelFile[]; note?: string; run: () => Promise<unknown>; onClose: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = () => { setBusy(true); setError(''); run().then(onClose, (e) => { setError(api.errorText(e)); setBusy(false); }); };
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="flex flex-col gap-3">{error && <Note tone="bad">{error}</Note>}<Going files={files} />{note && <p className="text-[13px] text-muted">{note}</p>}</div>
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button><Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete, {fileSize(together(files))}</Button></div>
+    </Modal>
+  );
+}
+
+/** What models that are gone have left behind. */
+export function LeftOver({ models }: { models: number }) {
+  const [files, setFiles] = useState<ModelFile[]>([]);
+  const [asking, setAsking] = useState(false);
+  const look = () => api.comfyLeftOver().then(setFiles, () => setFiles([]));
+  useEffect(() => { void look(); }, [models]);
+  if (!files.length) return null;
+  return <>
+    <Note side={<Button onClick={() => setAsking(true)}>Look and delete</Button>}>{files.length === 1 ? 'One file is' : `${files.length} files are`} left from models you do not have any more: {fileSize(together(files))}.</Note>
+    {asking && <DeleteFiles title="Delete what is left over?" files={files} note="No model here and no saved workflow uses them. If you want such a model again, they are downloaded with it." run={() => api.comfyLeftOverDelete(files.map((f) => f.path)).finally(look)} onClose={() => setAsking(false)} />}
+  </>;
+}
+
+/** Deletes a model from the disk, with what only it uses: LoRAs, text encoder, VAE. Every file is shown first. */
 export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
   const [going, setGoing] = useState<ModelFiles | null>(null);
   const [error, setError] = useState('');
   const [loras, setLoras] = useState(true);
+  const [parts, setParts] = useState(true);
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.comfyModelFiles(id).then(setGoing, (e) => setError(api.errorText(e))); }, [id]);
-  const its = going?.files.filter((f) => f.lora) ?? [];
-  const files = going?.files.filter((f) => !f.lora || loras) ?? [];
+  const its = going?.files.filter((f) => f.kind === 'LoRA') ?? [];
+  const others = going?.files.filter((f) => f.kind === 'text encoder' || f.kind === 'VAE') ?? [];
+  const files = going?.files.filter((f) => f.kind === 'model' || (f.kind === 'LoRA' ? loras : parts)) ?? [];
   const go = () => { setBusy(true); setError(''); api.comfyModelDelete(id, files.map((f) => f.path)).then(() => { onDone(); onClose(); }, (e) => { setError(api.errorText(e)); setBusy(false); }); };
   return (
     <Modal title={`Delete ${name}?`} onClose={onClose}>
@@ -156,16 +193,16 @@ export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: s
         {!going && !error && <p role="status" className="m-auto text-muted">Looking for its files…</p>}
         {error && <Note tone="bad">{error}</Note>}
         {going && <>
-          <p className="text-muted">These files are deleted from your disk for good, not put in the Recycle Bin:</p>
-          <ul className="max-h-60 divide-y divide-line overflow-y-auto text-[13px]">{files.map((f) => <li key={f.path} className="flex gap-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>{f.lora && <span className="text-muted">LoRA</span>}<span className="tabular-nums text-muted">{gigabytes(f.size)}</span></li>)}</ul>
+          <Going files={files} />
           {its.length > 0 && <div className="flex items-center gap-3"><span className="flex-1">Its LoRAs too ({its.length})</span><Toggle label="Its LoRAs too" on={loras} onChange={setLoras} /></div>}
           {going.shared.length > 0 && <p className="text-[13px] text-muted">Its LoRAs stay, because {going.shared.join(', ')} can use them too.</p>}
           {going.workflows.length > 0 && <p className="text-[13px] text-warn">! These workflows need it and will stop working: {going.workflows.join(', ')}.</p>}
-          <p className="text-[13px] text-muted">Its text encoder and VAE stay: other models may use them.</p>
+          {others.length > 0 ? <div className="flex items-center gap-3"><span className="flex-1">Text encoders and VAEs nothing else here uses ({others.length})</span><Toggle label="Text encoders and VAEs too" on={parts} onChange={setParts} /></div>
+            : <p className="text-[13px] text-muted">Its text encoder and VAE stay: another model or workflow uses them, or may.</p>}
         </>}
       </div>
       <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button>
-        <Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete{files.length > 0 && `, ${gigabytes(files.reduce((sum, f) => sum + f.size, 0))}`}</Button></div>
+        <Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete{files.length > 0 && `, ${fileSize(together(files))}`}</Button></div>
     </Modal>
   );
 }

@@ -63,8 +63,6 @@ const CHAPTERS: Chapter[] = [
       { need: 'Photos and people', name: 'Z-Image Turbo', get: 'comfyui/z-image-turbo', why: 'Also text in the picture. Only new pictures.', size: '14.6 GB', from: ['comfyui'] },
       { need: 'Posters and long texts', name: 'Qwen Image 2.1 Turbo', get: 'comfyui/qwen-image-2.1-turbo', size: '17.3 GB', from: ['comfyui'] },
       { need: 'Exact changes, the same person stays the same', name: 'Qwen Image Edit 2511', get: 'comfyui/qwen-image-edit-2511', why: 'Big and slower.', size: '31 GB', from: ['comfyui'] },
-      { need: 'Anime', name: 'Animagine XL 4.0', get: 'comfyui/animagine-xl-4', size: '6.9 GB', from: ['comfyui'] },
-      { need: 'Small card', name: 'Stable Diffusion XL', get: 'comfyui/sdxl', why: 'The classic, with thousands of styles.', size: '6.9 GB', from: ['comfyui'] },
     ],
     online: [
       { need: 'Quick drafts', name: 'FLUX Klein', from: ['openrouter', 'deepinfra'] },
@@ -83,7 +81,7 @@ const CHAPTERS: Chapter[] = [
       'A seed is the number a picture grows from. Press it under a picture you like: the same seed with the same words gives the same picture, so you can change one thing at a time.',
       'Text to Image, Image Edit, Upscale, ControlNet: Providers, ComfyUI, Get workflows. Choose what it does, press Look and set up, and the Hub shows and gets the files it needs.',
       'Video packs, on the same page, are a video model with LoRAs that go with it: camera moves, effects and styles. Look inside, take away what you do not want, and press once.',
-      'Delete, beside a model under Models, removes its files from your disk, with the LoRAs that only it can use. You see the whole list first.',
+      'Delete, beside a model under Models, removes its files from your disk, with the LoRAs, the text encoder and the VAE that only it uses. You see the whole list first. One LoRA is deleted with the bin beside it, under LoRAs.',
       'You have a LoRA of your own? Providers, ComfyUI, LoRAs: press Add a LoRA under the model it is for and choose the file. In the Playground the same button is in the settings on the right.',
       'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
   },

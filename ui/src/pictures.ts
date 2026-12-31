@@ -1,7 +1,7 @@
 // The Hub's own tools for a chat: what can make pictures and videos here, getting more of it, and making them.
 import type { Item, Result, Tool } from './agent.ts';
 import { gigabytes } from './live.ts';
-import type { AtAddress, ComfyView, Lora } from './types.ts';
+import type { ComfyView, Lora } from './types.ts';
 import type { Picked } from './wishes.ts';
 
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): Tool =>
@@ -17,8 +17,6 @@ export const PICTURE_TOOLS: Tool[] = [
   tool('picture_models', 'Lists the models that can make or change pictures, and those that make videos: those that are ready, and those that can be downloaded, with what each is good at, its size and whether it fits this computer. Use it before downloading, and when the user wants a certain style.'),
   tool('download_picture_model', 'Downloads all the files of one model to this computer. The program itself asks the user for permission and shows the size, so do not ask in words first. Ends when the model is ready.',
     { id: { type: 'string', description: 'The id from the list of downloads in picture_models' } }, ['id']),
-  tool('download_from_address', 'Downloads one Stable Diffusion 1.5 or XL checkpoint (.safetensors) by its address on huggingface.co. Only for a model that is not in picture_models, when the user names one or gives an address. Never invent an address. The program itself asks the user.',
-    { address: { type: 'string', description: 'https://huggingface.co/owner/model/blob/main/file.safetensors' } }, ['address']),
   tool('make_picture', 'Makes a new picture. The user sees it at once. Describe it in detail, in English. To change a picture that is there already, use change_picture.', {
     prompt: { type: 'string', description: 'What is in the picture' },
     model: { type: 'string', description: 'Leave it out: the model the user has chosen in the program is used. Only when the user names another one in the chat: its id from picture_models' },
@@ -95,7 +93,7 @@ const COMMON = new Set(['image', 'picture', 'video', 'edit', 'turbo', 'base', 'f
 /** Does the newest message of the user name this model, or were the models looked at to answer it? */
 export function isMeant(items: Item[], model: string): boolean {
   const at = items.findLastIndex((i) => i.role === 'user');
-  if (items.slice(at + 1).some((i) => i.role === 'assistant' && i.calls?.some((c) => ['picture_models', 'download_picture_model', 'download_from_address'].includes(c.name)))) return true;
+  if (items.slice(at + 1).some((i) => i.role === 'assistant' && i.calls?.some((c) => ['picture_models', 'download_picture_model'].includes(c.name)))) return true;
   const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
   const asked = new Set(words(items[at]?.text ?? ''));
   return words(model.slice(model.lastIndexOf('/') + 1)).some((w) => w.length > 3 && /\p{L}/u.test(w) && !COMMON.has(w) && asked.has(w));
@@ -112,8 +110,6 @@ export interface World {
   allow: (title: string, text: string) => Promise<boolean>;
   /** Gives the id of the new model, as programs write it. */
   get: (id: string) => Promise<string>;
-  look: (address: string) => Promise<AtAddress>;
-  getAddress: (address: string) => Promise<string>;
   /** false for one that only changes pictures. */
   makesNew: (model: string) => Promise<boolean>;
   make: (body: Record<string, unknown>, change: boolean) => Promise<string[]>;
@@ -155,15 +151,6 @@ export async function usePictures(name: string, input: Record<string, unknown>, 
     if (!view.folder) return NO_COMFY;
     if (set.missing > 0 && !(await world.allow(`Download ${set.name}?`, `${gigabytes(set.missing)} from Hugging Face, into the models folder of ${view.folder}. ${set.good_for} Licence: ${set.license}.${set.fit === 'slower' ? ' It works on this computer, but slowly.' : ''}`))) return NO;
     return { text: `It is ready. Use it in ${set.video ? 'make_video' : 'make_picture'} as model "${await world.get(set.id)}".` };
-  }
-  if (name === 'download_from_address') {
-    const view = await world.view();
-    if (!view.folder) return NO_COMFY;
-    const found = await world.look(text('address'));
-    if (found.fit === 'too_big') return { failed: true, text: `${found.name} is too big for this computer.` };
-    const about = `${gigabytes(found.size)}, from ${found.repo} on Hugging Face, into the models folder of ${view.folder}. ${found.kind}. Licence: ${found.license}.\n\nOmni AI Hub has not checked this model: anybody can put one there. Say yes only if you know it.`;
-    if (!(await world.allow(`Download ${found.name}?`, about))) return NO;
-    return { text: `It is ready. Use it in make_picture as model "${await world.getAddress(text('address'))}".` };
   }
   const film = name === 'make_video';
   const changes = name === 'change_picture';

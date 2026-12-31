@@ -67,8 +67,10 @@ looked up in Civitai when you open a pack. Take away what you do not want and pr
 
 ## Delete a model
 
-**Delete** beside a model under **Models** removes its files from the disk for good, together with the LoRAs only it can use. The whole list is shown first, with sizes. When another
-model you have can use the same LoRAs, they stay. Text encoders and VAEs stay too.
+**Delete** beside a model under **Models** removes its files from the disk for good, together with the LoRAs, the text encoder and the VAE only it uses. The whole list is shown
+first, with sizes. What another model you have, or a saved workflow, uses stays; so does everything when you have a model the Hub does not know.
+What earlier models left behind is shown on the same page: **Look and delete**.
+A LoRA alone is deleted with the bin beside it, under **LoRAs**, or a whole group with **Delete all**.
 
 ## LoRAs
 
@@ -106,9 +108,10 @@ models of the Hub are unloaded first; they come back at the next question.
 
 ## What it can use
 
-Stable Diffusion checkpoints (1.5, XL), FLUX.1, FLUX.2 Klein 4B, FLUX.3 Klein, Z-Image, Qwen Image, Qwen Image 2.1, Qwen Image
+FLUX.1, FLUX.2 Klein 4B, FLUX.3 Klein, Z-Image, Qwen Image, Qwen Image 2.1, Qwen Image
 Edit and Anima. A model that lacks its text encoder or VAE is named on the page, with the file it needs. FLUX.3 Klein must be
-downloaded by hand: its licence has to be accepted on Hugging Face.
+downloaded by hand: its licence has to be accepted on Hugging Face. The Hub does not offer Stable Diffusion any more; a checkpoint you put in
+your ComfyUI yourself still works.
 
 ## From the Playground
 
@@ -127,8 +130,7 @@ picture you can read what it wrote. **Video** works the same way: it starts from
 
 In the Playground say what you want to see, such as "draw my dog as an anime hero". The chat model looks at what is ready, and
 when something better is needed it proposes a model from the list. You see its size and licence, and nothing is downloaded
-before you press **Yes**. You can also give it the address of a `.safetensors` checkpoint of Stable Diffusion 1.5 or XL on
-Hugging Face; nobody at Omni AI Hub has checked such a model, and it says so. The chat model must be able to use tools; most of the newer ones are.
+before you press **Yes**. The chat model must be able to use tools; most of the newer ones are.
 
 Beside the message you see what it works on: the newest picture of the chat, another one you choose there, or **New picture**. The wand
 beside it writes the whole prompt anew, in English, before you send it; press again and your own words are back.

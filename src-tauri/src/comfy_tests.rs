@@ -236,13 +236,48 @@ fn a_deleted_model_takes_only_the_loras_nothing_else_uses() {
     let wan = [at("wan2.2_i2v_high_noise_14B.safetensors"), at("wan2.2_i2v_low_noise_14B.safetensors")];
     let flows = [("uses wan2.2_i2v_low_noise_14B.safetensors".to_string(), "Mine".to_string())];
     let names = |f: &ModelFiles| f.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
-    let alone = goes_with("wan2.2_i2v_high_noise_14B", &wan, &loras, &flows);
+    let alone = goes_with("wan2.2_i2v_high_noise_14B", &wan, &[], "", &loras, &flows);
     assert_eq!(names(&alone), ["wan2.2_i2v_high_noise_14B.safetensors", "wan2.2_i2v_low_noise_14B.safetensors", "wan22_i2v_camera.safetensors"]);
     assert_eq!((alone.shared.len(), alone.workflows), (0, vec!["Mine".to_string()]));
     // Another one of its kind is there: the LoRAs stay.
     let two = [wan.to_vec(), vec![at("wan2.2_i2v_high_noise_14B_Q4.gguf")]].concat();
-    let shared = goes_with("wan2.2_i2v_high_noise_14B", &two, &loras, &[]);
+    let shared = goes_with("wan2.2_i2v_high_noise_14B", &two, &[], "", &loras, &[]);
     assert_eq!((names(&shared).len(), shared.shared), (2, vec!["wan2.2_i2v_high_noise_14B_Q4".to_string()]));
     // One whose name says nothing takes no LoRAs.
-    assert_eq!(names(&goes_with("something", &[at("something.safetensors")], &loras, &[])), ["something.safetensors"]);
+    assert_eq!(names(&goes_with("something", &[at("something.safetensors")], &[], "", &loras, &[])), ["something.safetensors"]);
+}
+
+#[test]
+fn a_text_encoder_goes_only_when_no_model_here_needs_it() {
+    let place = place();
+    let at = |name: &str| { let path = place.0.join(name); put(path.clone()); (name.to_string(), path) };
+    let part = |kind, name: &str| { let (name, path) = at(name); (kind, name, path) };
+    let parts = [part("text encoder", "qwen_3_4b.safetensors"), part("text encoder", "umt5_xxl_fp8_e4m3fn_scaled.safetensors"), part("VAE", "ae.safetensors"), part("VAE", "my_own.safetensors")];
+    let (image, klein, other) = (at("z_image_turbo_bf16.safetensors"), at("flux-2-klein-4b-fp8.safetensors"), at("my_model.safetensors"));
+    let names = |stay: &[&(String, std::path::PathBuf)], written: &str| spare(&parts, stay, written).into_iter().map(|f| f.name.replace(".safetensors", "")).collect::<Vec<_>>();
+    // Both need the same text encoder; what we do not know stays.
+    assert_eq!(names(&[&klein], ""), ["umt5_xxl_fp8_e4m3fn_scaled", "ae"]);
+    assert_eq!(names(&[&klein], "a workflow with ae.safetensors"), ["umt5_xxl_fp8_e4m3fn_scaled"]);
+    assert!(names(&[&klein, &other], "").is_empty());
+    assert_eq!(names(&[], "").len(), 4);
+    let gone = goes_with("z_image_turbo_bf16", &[image, klein], &parts, "", &[], &[]);
+    assert_eq!(gone.files.iter().map(|f| f.kind).collect::<Vec<_>>(), ["model", "text encoder", "VAE"]);
+}
+
+#[tokio::test]
+async fn a_lora_is_deleted_by_its_id_and_nothing_else() {
+    let place = place();
+    comfy_in(&place.0.join("mine/ComfyUI"));
+    put(place.0.join("mine/python_embeded/python.exe"));
+    let loras = place.0.join("mine/ComfyUI/models/loras");
+    for name in ["ink.safetensors", "oil.safetensors"] {
+        put(loras.join(name));
+    }
+    let (_, mut provider) = fake("").await;
+    provider.preset = PRESET.into();
+    let comfy = comfy(&place);
+    comfy.store.update(|c| { c.comfy_folder = place.0.join("mine").display().to_string(); c.providers = vec![provider.clone()]; c.loras.insert("ink".into(), Default::default()); Ok(()) }).unwrap();
+    assert!(comfy.delete_loras(&provider, &["../oil".into()]).await.is_err());
+    comfy.delete_loras(&provider, &["ink".into()]).await.unwrap();
+    assert!(!loras.join("ink.safetensors").exists() && loras.join("oil.safetensors").exists() && comfy.store.config().loras.is_empty());
 }

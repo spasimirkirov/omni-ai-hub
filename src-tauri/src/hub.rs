@@ -1012,8 +1012,11 @@ fn lora_set(hub: State<'_, Hub>, id: String, chosen: crate::comfy_loras::Chosen)
     }
     hub.store.update(|config| {
         let about = chosen.about.clone().or_else(|| config.loras.get(&id)?.about.clone());
-        let new_only = config.loras.get(&id).and_then(|l| l.new_only);
-        config.loras.insert(id, crate::comfy_loras::Chosen { strength: chosen.strength.clamp(-400, 400), about, new_only, ..chosen });
+        let before = config.loras.get(&id);
+        let new_only = before.and_then(|l| l.new_only);
+        // Not said: as it was.
+        let base = chosen.base.clone().or_else(|| before?.base.clone());
+        config.loras.insert(id, crate::comfy_loras::Chosen { base, strength: chosen.strength.clamp(-400, 400), about, new_only, ..chosen });
         Ok(())
     })
 }
@@ -1276,6 +1279,23 @@ fn loras_folder(app: AppHandle, hub: State<'_, Hub>) -> Answer<()> {
     app.opener().open_path(folder.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Deletes LoRAs from the disk. The user has seen their names.
+#[tauri::command]
+async fn loras_delete(hub: State<'_, Hub>, ids: Vec<String>) -> Answer<()> {
+    hub.comfy().delete_loras(&hub.comfy_provider(), &ids).await
+}
+
+/// Files no model here needs any more.
+#[tauri::command]
+async fn comfy_left_over(hub: State<'_, Hub>) -> Answer<Vec<comfy::ModelFile>> {
+    hub.comfy().left_over(&hub.comfy_provider()).await
+}
+
+#[tauri::command]
+async fn comfy_left_over_delete(hub: State<'_, Hub>, paths: Vec<String>) -> Answer<()> {
+    hub.comfy().delete_left_over(&hub.comfy_provider(), &paths).await
+}
+
 /// What would go with a model.
 #[tauri::command]
 async fn comfy_model_files(hub: State<'_, Hub>, id: String) -> Answer<comfy::ModelFiles> {
@@ -1309,27 +1329,6 @@ async fn get_set(hub: &Hub, id: &str) -> Answer<String> {
     let mut provider = hub.comfy_provider();
     let video = crate::comfy_get::PACKS.iter().any(|p| p.id == id && p.video);
     provider.add_model(ModelEntry { id: model.clone(), services: comfy::offer(model.clone(), video).services, ..Default::default() });
-    hub.save_provider(provider, &KeyChange::Keep, "")?;
-    Ok(model)
-}
-
-/// What is at an address on Hugging Face, before the user is asked.
-#[tauri::command]
-async fn address_look(hub: State<'_, Hub>, address: String) -> Answer<crate::address::Found> {
-    let machine = tokio::task::spawn_blocking(crate::machine::look).await.unwrap_or_default();
-    crate::address::look(&crate::engine::client(), &address, &machine, hugging_face_key(&hub).await.as_deref()).await
-}
-
-/// Downloads it for ComfyUI. Looked at again: the page is not believed.
-#[tauri::command]
-async fn address_get(hub: State<'_, Hub>, address: String) -> Answer<String> {
-    let found = address_look(hub.clone(), address).await?;
-    if found.fit == "too_big" {
-        return Err("It is too big for this computer.".into());
-    }
-    let model = hub.comfy().get_pack(&hub.comfy_provider(), &found.pack).await?;
-    let mut provider = hub.comfy_provider();
-    provider.add_model(ModelEntry { id: model.clone(), services: vec!["images".into()], ..Default::default() });
     hub.save_provider(provider, &KeyChange::Keep, "")?;
     Ok(model)
 }
@@ -2083,8 +2082,7 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         })
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, switch_models,
-            context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, lora_picture, lora_picture_set,
-            address_look, address_get,
+            context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, loras_delete, comfy_left_over, comfy_left_over_delete, lora_picture, lora_picture_set,
             models_ready, models_find, models_rated, models_licences, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, lora_add, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
             answer_wish, answer_want, forget_want, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,

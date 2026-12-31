@@ -22,15 +22,13 @@ const PAGE: usize = 24;
 const BIGGEST: u64 = 8 << 30;
 
 /// For each family its names in Civitai and in Hugging Face.
-const SHELVES: [(&str, &[&str], &[&str]); 13] = [
+const SHELVES: [(&str, &[&str], &[&str]); 11] = [
     ("flux2-klein", &["Flux.2 Klein 4B", "Flux.2 Klein 4B-base"], &["black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-base-4B"]),
     ("flux3", &["Flux.3 Klein", "Flux.3 Klein-base"], &[]),
     ("flux1", &["Flux.1 D", "Flux.1 S"], &["black-forest-labs/FLUX.1-dev", "black-forest-labs/FLUX.1-schnell"]),
     ("z-image", &["ZImageTurbo", "ZImageBase"], &["Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image"]),
     ("qwen-image", &["Qwen"], &["Qwen/Qwen-Image-Edit-2511", "Qwen/Qwen-Image-Edit-2509", "Qwen/Qwen-Image", "Qwen/Qwen-Image-2512"]),
     ("qwen-image-2.1", &["Qwen 2.1", "Qwen 2.1 Turbo"], &["Qwen/Qwen-Image-2.1"]),
-    ("sdxl", &["SDXL 1.0"], &["stabilityai/stable-diffusion-xl-base-1.0", "cagliostrolab/animagine-xl-4.0"]),
-    ("sd15", &["SD 1.5"], &["stable-diffusion-v1-5/stable-diffusion-v1-5", "runwayml/stable-diffusion-v1-5"]),
     ("anima", &["Anima"], &["circlestone-labs/Anima"]),
     ("wan-14b", &["Wan Video 2.2 I2V-A14B"], &["Wan-AI/Wan2.2-I2V-A14B"]),
     ("wan-14b-t2v", &["Wan Video 2.2 T2V-A14B"], &["Wan-AI/Wan2.2-T2V-A14B"]),
@@ -553,7 +551,7 @@ mod tests {
     async fn hugging_face_goes_on_to_the_next_page() {
         let client = crate::engine::client();
         let site = Site { address: CIVITAI.into(), key: None, signed_in: false };
-        let mut wanted = Wanted { from: "huggingface".into(), base: "sdxl".into(), ..Default::default() };
+        let mut wanted = Wanted { from: "huggingface".into(), base: "z-image".into(), ..Default::default() };
         let first = search(&client, &site, &wanted).await.unwrap();
         wanted.next = first.next.clone();
         let second = search(&client, &site, &wanted).await.unwrap();
@@ -573,14 +571,14 @@ mod tests {
                 println!("{base} {from} {} {:?}", page.found.len(), page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
             }
         }
-        let page = search(&client, &site, &Wanted { from: "civitai".into(), base: "sdxl".into(), words: "watercolor".into(), tag: "style".into(), ..Default::default() }).await.unwrap();
+        let page = search(&client, &site, &Wanted { from: "civitai".into(), base: "z-image".into(), words: "watercolor".into(), tag: "style".into(), ..Default::default() }).await.unwrap();
         println!("watercolor {:?}", page.found.iter().take(4).map(|f| &f.name).collect::<Vec<_>>());
         for f in page.found.iter().take(3) {
-            println!("{:?}", choose(&client, &site, "civitai", "sdxl", &f.files[0].0).await.map(|c| (c.pack.files[0].name.clone(), c.pack.files[0].size)));
+            println!("{:?}", choose(&client, &site, "civitai", "z-image", &f.files[0].0).await.map(|c| (c.pack.files[0].name.clone(), c.pack.files[0].size)));
         }
         let one = choose(&client, &site, "huggingface", "sdxl", "nerijs/pixel-art-xl/pixel-art-xl.safetensors").await.unwrap();
         println!("{:?}", one.pack.files);
-        let small = choose(&client, &site, "civitai", "sdxl", &page.found.iter().find(|f| f.files[0].2 < 20_000_000).unwrap().files[0].0).await.unwrap();
+        let small = choose(&client, &site, "civitai", "z-image", &page.found.iter().find(|f| f.files[0].2 < 20_000_000).unwrap().files[0].0).await.unwrap();
         let dir = std::env::temp_dir().join(format!("hub-lora-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let got = crate::comfy_get::Downloads::default().get(&small.pack, None, &dir).await;
