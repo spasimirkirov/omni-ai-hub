@@ -450,6 +450,8 @@ POST /v1/audio/speech
   if it speaks it, the user's voice for it, any voice that speaks it. When the model in use does not speak the language and one of its
   backups does, the backup speaks. This works for the voices of this computer, Edge and TikTok (`"auto": true` in
   `GET /v1/audio/voices`); the others need a voice.
+- **If the voice fails**, also one your request names, its backups speak, and after them Piper, when the user has it on and a voice of it for
+  this language is downloaded. `x-omni-model` says who spoke. So do not build a fallback of your own (from 0.11.0).
 - `language` (`"bg"`, `"pt-BR"`) says it for sure. Send it when you know it: two words are hard to tell.
 - A person with one voice in all languages: `supertonic/supertonic-3`, whose voices speak 31. Characters: `kitten/kitten-tts-2-mini`, with a
   grandmother, an officer, a blues singer and others. A person with a voice of their own in a request: name `model` and `voice`.
@@ -525,7 +527,7 @@ POST /v1/chat/completions
 | You send | Who answers |
 |---|---|
 | nothing, or a word: `chat`, `vision`, `image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video` | what your program has chosen for it, else what the user has. If it fails, its backups |
-| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another. If it is gone from the Hub, a connected program gets what the user has in use, for chat, pictures and hearing (with `one_choice`; `404` before 0.11.0) |
+| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another, except a voice that cannot speak ([Piper](#8-voices-and-hearing-from-the-hub) does). If it is gone from the Hub, a connected program gets what the user has in use, for chat, pictures and hearing (with `one_choice`; `404` before 0.11.0) |
 | a name the user made up, such as `fast` | the models the user put behind it |
 
 - The answer's header `x-omni-model` says which model it was, `x-omni-attempts` how many were asked.

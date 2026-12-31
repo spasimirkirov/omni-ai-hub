@@ -76,9 +76,39 @@ pub fn of(text: &str, among: &[String], likely: &[String]) -> Option<String> {
     second.or(first).map(|(code, _)| code.into())
 }
 
+/// The one of these languages that the text is in; None when it is surely in another.
+pub fn one_of(text: &str, among: &[String]) -> Option<String> {
+    if among.is_empty() {
+        return None;
+    }
+    let sure = whatlang::detect(text).filter(|found| found.confidence() > 0.9).and_then(|found| KNOWN.iter().find(|(lang, _)| *lang == found.lang()));
+    if sure.is_some_and(|(_, code)| !among.iter().any(|a| a == code)) {
+        return None;
+    }
+    // Only numbers: any of them reads those.
+    let Some(script) = whatlang::detect_script(text) else { return among.first().cloned() };
+    of(text, among, among).filter(|code| script_of(code) == script)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_is_in_one_of_a_few_or_in_none() {
+        let here = codes("bg en");
+        for (text, code) in [
+            ("Здравей! Как мина денят ти днес?", Some("bg")),
+            ("Добре.", Some("bg")),
+            ("Hello, how was your day today?", Some("en")),
+            ("OK", Some("en")),
+            ("Das Wetter ist heute schön, wir können im Park spazieren gehen.", None),
+            ("今日はとても良い天気ですね。", None),
+        ] {
+            assert_eq!(one_of(text, &here).as_deref(), code, "{text}");
+        }
+        assert_eq!([one_of("Hello", &[]), one_of("12:30", &here)], [None, Some("bg".into())]);
+    }
 
     fn codes(list: &str) -> Vec<String> {
         list.split_whitespace().map(String::from).collect()

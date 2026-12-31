@@ -280,7 +280,7 @@ fn given_key(headers: &HeaderMap) -> &str {
     bearer.or_else(|| text(header::HeaderName::from_static("x-api-key"))).unwrap_or("").trim()
 }
 
-fn who(state: &AppState, headers: &HeaderMap) -> Result<Caller, UpstreamError> {
+pub fn who(state: &AppState, headers: &HeaderMap) -> Result<Caller, UpstreamError> {
     let key = given_key(headers);
     if bool::from(key.as_bytes().ct_eq(state.token.as_bytes())) {
         let (id, name) = if state.pal { ("pal-engine", "Pal Engine") } else { ("playground", "Playground") };

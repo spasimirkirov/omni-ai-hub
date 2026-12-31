@@ -553,6 +553,12 @@ impl Speech {
         files(engine, files_for(&self.runs_on(engine)), voice).iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
     }
 
+    /// The voices whose files are here and that speak this language (None = any).
+    pub fn here(&self, engine: &str, spoken: Option<&str>) -> Vec<Value> {
+        let speaks = |v: &Value| spoken.is_none_or(|s| crate::media::spoken_in(std::slice::from_ref(v)).iter().any(|l| l == s));
+        voices(engine).into_iter().filter(|v| speaks(v) && self.has(engine, v["id"].as_str().unwrap_or_default())).collect()
+    }
+
     /// Downloads a voice without speaking.
     pub async fn fetch_voice(&self, engine: &str, voice: &str) -> Result<(), String> {
         let one = self.one(engine);

@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use crate::config::{sha256_hex, Alias, AliasTarget, AppEntry, Config, ModelEntry, Price, Provider};
 use crate::server::{router, AppState, Shared};
 use crate::store::{save_config, Store};
+use crate::upstream::UpstreamError;
 use crate::usage::{Filter, Row, Usage};
 use crate::vault::MemoryVault;
 
@@ -885,6 +886,66 @@ async fn one_choice_answers_every_program_and_each_may_change_it() {
     }
     hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
     assert_eq!(hub.seen.models(), ["ok"], "not the one it had before");
+}
+
+#[tokio::test]
+async fn piper_speaks_when_the_chosen_voice_cannot() {
+    use crate::routing::{find, or_piper, try_targets, Need};
+    let hub = start(|c, base| {
+        c.providers.push(provider("v", "openai", base, &[("say", "tts")]));
+        c.providers.push(provider("piper", "piper", base, &[("piper", "tts")]));
+        uses(c, "tts", &["v/say"]);
+        c.apps.push(AppEntry { program: Some("pal".into()), ..app("pal", "omni-pal") });
+        c.apps.push(AppEntry { models: Some(vec!["v/say".into()]), ..app("small", "omni-small") });
+    })
+    .await;
+    let state = &hub.state;
+    let caller = |key: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {key}").parse().unwrap());
+        crate::server::who(state, &headers).unwrap()
+    };
+    let pal = caller("omni-pal");
+    let need = Need { service: "tts", ..Default::default() };
+    let route = |caller: &crate::server::Caller, model: Option<&str>, language: &str| or_piper(state, caller, find(state, caller, model, need), Some(language), "");
+    let ids = |r: &crate::routing::Route| (r.targets.iter().map(|t| t.id()).collect::<Vec<_>>(), r.last.as_ref().map(|t| t.id()));
+    let piper = || Some("piper/piper".to_string());
+
+    // Not there: everything stays as it is.
+    assert_eq!(ids(&route(&pal, None, "bg").unwrap()), (vec!["v/say".into()], None));
+    assert!(route(&pal, Some("gone/x"), "bg").is_err());
+
+    let dir = hub.dir.join("speech");
+    let tools = Arc::new(crate::tools::Tools::new(hub.dir.join("tools"), state.store.clone(), Default::default()));
+    let speech = crate::speech::Speech::new(tools, state.store.clone(), dir.clone());
+    std::fs::create_dir_all(dir.join("piper")).unwrap();
+    for name in ["bg_BG-dimitar-medium.onnx", "bg_BG-dimitar-medium.onnx.json"] {
+        std::fs::write(dir.join("piper").join(name), "x").unwrap();
+    }
+    assert!(state.speech.set(speech).is_ok());
+
+    assert_eq!(ids(&route(&pal, None, "bg").unwrap()), (vec!["v/say".into()], piper()));
+    assert_eq!(ids(&route(&pal, Some("v/say"), "bg").unwrap()).1, piper(), "also for a voice named in the request");
+    assert_eq!(ids(&route(&pal, Some("gone/x"), "bg").unwrap()).0, ["piper/piper"]);
+    assert_eq!(ids(&route(&pal, Some("piper/piper"), "bg").unwrap()), (vec!["piper/piper".into()], None));
+    assert_eq!(ids(&route(&pal, None, "de").unwrap()).1, None, "no German voice is here, and none is downloaded");
+    assert_eq!(ids(&route(&caller("omni-small"), None, "bg").unwrap()).1, None, "not allowed to it");
+
+    // After any error, and what is told is the trouble of the chosen one.
+    for wrong in [UpstreamError::bad_answer("a".into()), UpstreamError::new(400, "b", "invalid_voice", "x")] {
+        let now = route(&pal, None, "bg").unwrap();
+        let mut call = crate::calls::Call::new(state, &pal, "tts", now.alias.clone());
+        let said = try_targets(state, &now, &mut call, |t| { let wrong = wrong.clone(); async move { if t.model == "piper" { Ok(t.id()) } else { Err(wrong) } } }).await;
+        assert_eq!(said.unwrap(), "piper/piper");
+    }
+    // It failed a moment ago: a program does not wait for it again.
+    let now = route(&pal, None, "bg").unwrap();
+    assert_eq!(ids(&now), (vec!["piper/piper".into(), "v/say".into()], None));
+    state.health.worked("v/say");
+    let now = route(&pal, None, "bg").unwrap();
+    let mut call = crate::calls::Call::new(state, &pal, "tts", now.alias.clone());
+    let none: Result<(), _> = try_targets(state, &now, &mut call, |t| async move { Err(UpstreamError::new(503, t.id(), "x", "x")) }).await;
+    assert_eq!(none.unwrap_err().message, "v/say");
 }
 
 #[tokio::test]

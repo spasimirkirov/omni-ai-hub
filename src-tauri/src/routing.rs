@@ -1,7 +1,8 @@
 //! Which provider and model answer a request: one named directly, or those behind a name of the
 //! user's own (an alias) or the models chosen for an ability, one after another until one works.
 //!
-//! A model asked for as "<provider>/<model>" is never swapped for another.
+//! A model asked for as "<provider>/<model>" is never swapped for another, but a voice that cannot speak leaves the
+//! text to Piper: better another voice than none.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -37,6 +38,8 @@ impl Target {
 pub struct Route {
     pub targets: Vec<Target>,
     pub alias: Option<String>,
+    /// Asked after all the others, whatever went wrong with them.
+    pub last: Option<Target>,
     /// The coding agent's format it was asked in, if any.
     agent: Option<&'static str>,
 }
@@ -131,7 +134,7 @@ fn behind<'a>(state: &AppState, name: &str, models: impl Iterator<Item = (&'a st
         return Err(problem.unwrap_or_else(|| refuse(404, format!("Nothing is behind \"{name}\"."), "model_not_found")));
     }
     let targets = order(usable, spread, |t| state.health.resting(&t.id()));
-    Ok(Route { targets, alias: Some(name.to_string()), agent: need.agent })
+    Ok(Route { targets, alias: Some(name.to_string()), last: None, agent: need.agent })
 }
 
 pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) -> Result<Route, UpstreamError> {
@@ -168,7 +171,7 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
     let known = split_model(asked).is_some_and(|(provider, _)| config.provider(provider).is_some());
     let id = if known { asked.to_string() } else { only_match(state, asked).unwrap_or_else(|| asked.to_string()) };
     match target(state, &id, need) {
-        Ok(target) if caller.allows_model(&id) => Ok(Route { targets: vec![target], alias: None, agent: need.agent }),
+        Ok(target) if caller.allows_model(&id) => Ok(Route { targets: vec![target], alias: None, last: None, agent: need.agent }),
         Ok(_) => denied(format!("\"{id}\"")),
         Err(error) => {
             if !asked.is_empty() && matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found") {
@@ -184,6 +187,40 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
             }
             Err(error)
         }
+    }
+}
+
+/// Voices: Piper, the lightest here, speaks when the chosen one cannot. Only when it is on and a voice of it
+/// for this language is here already: nothing is downloaded for it.
+pub fn or_piper(state: &AppState, caller: &Caller, found: Result<Route, UpstreamError>, language: Option<&str>, text: &str) -> Result<Route, UpstreamError> {
+    let need = Need { service: "tts", ..Default::default() };
+    let here = state.speech.get().map(|s| crate::media::spoken_in(&s.here("piper", None))).unwrap_or_default();
+    let speaks = match language {
+        Some(language) => here.contains(&crate::language::short(language)),
+        None => crate::language::one_of(text, &here).is_some(),
+    };
+    if state.pal() || !caller.allows_service("tts") || !speaks {
+        return found;
+    }
+    let config = state.store.config();
+    let ids = config.providers.iter().filter(|p| p.preset == "piper").flat_map(|p| p.models.iter().map(move |m| format!("{}/{}", p.id, m.id)));
+    let Some(piper) = ids.filter(|id| caller.allows_model(id)).find_map(|id| target(state, &id, need).ok()) else { return found };
+    match found {
+        Ok(mut route) => {
+            if !route.targets.iter().any(|t| t.id() == piper.id()) {
+                // The others failed a moment ago: a program is not kept waiting for them with every sentence.
+                if caller.app().is_some() && route.targets.iter().all(|t| state.health.resting(&t.id())) {
+                    route.targets.insert(0, piper);
+                } else {
+                    route.last = Some(piper);
+                }
+            }
+            Ok(route)
+        }
+        Err(error) if matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found" | "missing_api_key") => {
+            Ok(Route { targets: vec![piper], alias: Some("tts".into()), last: None, agent: None })
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -224,8 +261,12 @@ pub async fn try_targets<T, Fut>(state: &AppState, route: &Route, call: &mut Cal
 where
     Fut: Future<Output = Result<T, UpstreamError>>,
 {
-    let mut last = None;
-    for target in &route.targets {
+    let mut last: Option<UpstreamError> = None;
+    let mut over = false;
+    for (target, spare) in route.targets.iter().map(|t| (t, false)).chain(route.last.iter().map(|t| (t, true))) {
+        if over && !spare {
+            continue;
+        }
         call.asks(target);
         let work = ask(target.clone());
         let answer = match call.here() {
@@ -247,9 +288,13 @@ where
                 if error.failover != Failover::No && !only_the_format {
                     state.health.failed(&target.id(), &error);
                 }
-                let stop = !goes_on(error.failover, &call.row.kind);
-                last = Some(error);
-                if stop {
+                let stopped = error.code == crate::upstream::STOPPED;
+                over = over || !goes_on(error.failover, &call.row.kind);
+                // What is wrong with the chosen one is worth reading, not what is wrong with the spare.
+                if stopped || !spare || last.is_none() {
+                    last = Some(error);
+                }
+                if stopped {
                     break;
                 }
             }

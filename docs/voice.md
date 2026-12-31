@@ -32,6 +32,10 @@ nothing you say or hear leaves the computer.
 | **Whisper** | understands speech; the one to begin with | nearly 100; say which one on its page | 0.6 GB (1.1 GB on Linux and Mac) |
 | **Cohere Nano** | understands speech, the lightest | 14: Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese, Chinese | 0.55 GB |
 
+**Piper steps in.** When the voice in use fails, Piper speaks: it is the lightest (about 500 MB of memory, no graphics card). It must be on, with
+a voice for that language already downloaded; the Hub downloads nothing for this. Under **If it fails** you can choose another model to
+be asked before it. To have no such spare, turn Piper off.
+
 What they run on is chosen on the same page, and Python and the libraries for it are downloaded too. Whisper (on Windows) and Cohere Nano
 begin on the graphics card, the others on the processor. None changes its place by itself unless you choose **Automatic**.
 

@@ -199,7 +199,7 @@ function How() {
       <Card title="How to begin">
         <ol>
           <Step n={1} title="Add a provider" side={<Button onClick={() => go('providers')}>Open Providers</Button>}>A provider is where models come from: a program on your computer, such as Ollama, or a service online, such as OpenRouter. One is enough to begin.</Step>
-          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do, with the models you turned on in Providers. The switch says whether the Playground and your programs see one. Press Use beside the one that is to answer. Under “If it fails” choose a second one, and it answers when the first does not.</Step>
+          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do, with the models you turned on in Providers. The switch says whether the Playground and your programs see one. Press Use beside the one that is to answer. Under “If it fails” choose a second one, and it answers when the first does not. For voices that is Piper by itself, when you have it.</Step>
           <Step n={3} title="Try it" side={<Button onClick={() => go('play')}>Open the Playground</Button>}>Talk to it, let it make a picture, or have it read aloud, without any other program.</Step>
           <Step n={4} title="Connect your programs" side={<Button onClick={() => go('connections')}>Open Connections</Button>}>A program that knows the Hub asks by itself, and you press Allow. Any other gets the address {base}/v1 and a key.</Step>
         </ol>

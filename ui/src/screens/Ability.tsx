@@ -52,6 +52,8 @@ export default function Ability({ ability }: { ability: Service }) {
   const mute = couldDo(all.providers, presets, ability);
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
+  // Voices: the Hub itself falls back to Piper when it is here (routing.rs, or_piper).
+  const piper = ability === 'tts' ? lines.find((l) => l.on && l.id !== chosen[0] && all.providers.some((p) => p.preset === 'piper' && l.id.startsWith(`${p.id}/`))) : undefined;
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);
   const turnOn = (l: AbilityLine) => api.switchModel(ability, l.id, true, l.services);
   const every = (ids: string[], on: boolean) => {
@@ -97,8 +99,8 @@ export default function Ability({ ability }: { ability: Service }) {
           {(
             <div className={cx('flex items-center gap-3', !(own && first) && 'invisible')}>
               <label htmlFor="backup" className="text-[13px] text-muted">If it fails</label>
-              <div className="w-64"><ModelSelect id="backup" label="If it fails" empty="Nobody else" value={backup} onChange={(next) => void run(() => api.useModel(ability, [chosen[0]!, ...(next ? [next] : [])]))}
-                options={choices(all.providers, []).filter((c) => can(c.services, ability) && c.id !== chosen[0])} /></div>
+              <div className="w-64"><ModelSelect id="backup" label="If it fails" empty={piper ? 'Piper, the lightest' : 'Nobody else'} value={backup} onChange={(next) => void run(() => api.useModel(ability, [chosen[0]!, ...(next ? [next] : [])]))}
+                options={choices(all.providers, []).filter((c) => can(c.services, ability) && c.id !== chosen[0] && (c.id !== piper?.id || c.id === backup))} /></div>
             </div>
           )}
           <Button look="main" disabled={!lines.some((l) => l.on)} onClick={() => go('play', ability)}><Play size={15} aria-hidden />Try it</Button>
