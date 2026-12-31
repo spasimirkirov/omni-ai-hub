@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Columns2, FolderOpen, Headphones, ImagePlus, MessageSquare, Mic, Play, Sparkles, Square, Undo2, Volume2, VolumeX, WandSparkles } from 'lucide-react';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { nameOf, toMessages, turn } from './agent.ts';
+import { nameOf, sourcesAt, toMessages, turn } from './agent.ts';
 import type { With, Answer, Item, Reply, Result, Summary, Used } from './agent.ts';
 import * as api from './api.ts';
 import { chatReader } from './chat.ts';
@@ -28,7 +28,7 @@ import { useWork, Works } from './Works.tsx';
 import { tellDeleted, useDeleted } from './WorkMenu.tsx';
 import SessionList, { useSession } from './Sessions.tsx';
 import { Microphone, useTalk, VoiceSelect, written } from './Voice.tsx';
-import type { ChatEntry, Doing, Service, ToolOffer, ToolServer } from './types.ts';
+import type { ChatEntry, Doing, Service, Source, ToolOffer, ToolServer } from './types.ts';
 import { Button, cx, Linked, IconButton, ModelSelect, Note, Popover, Tabs } from './ui.tsx';
 
 interface Chat { id: string; name: string; changed: number; model: string; items: Item[]; summary: Summary }
@@ -89,7 +89,23 @@ function UsedTool({ call, note }: { call: Used; note: string }) {
   );
 }
 
-function Line({ item, writing, note }: { item: Item; writing: boolean; note: string }) {
+/** Straight from the tools, so that nobody has to believe the model. */
+function Sources({ list }: { list: Source[] }) {
+  const row = (s: Source, n: number) => (
+    <li key={s.url} className="flex min-w-0 gap-2"><span className="w-5 shrink-0 text-right text-muted">{n}</span>
+      <button type="button" title={`${s.title}\n${s.url}`} onClick={() => void api.openLink(s.url)} className="min-w-0 truncate text-left text-accent hover:underline">{s.title}</button>
+      <span className="ml-auto shrink-0 text-muted">{[s.from !== s.title && s.from, s.published].filter(Boolean).join(' · ')}</span></li>
+  );
+  return (
+    <section aria-label="Sources" className="mt-3 rounded-lg border border-line px-3 py-2 text-[13px]">
+      <p className="mb-1 font-medium">Sources <span className="font-normal text-muted">· what the tools found for this answer</span></p>
+      <ul>{list.slice(0, 6).map((s, i) => row(s, i + 1))}</ul>
+      {list.length > 6 && <details><summary className="cursor-pointer text-muted">{list.length - 6} more</summary><ul>{list.slice(6).map((s, i) => row(s, i + 7))}</ul></details>}
+    </section>
+  );
+}
+
+function Line({ item, writing, note, sources }: { item: Item; writing: boolean; note: string; sources: Source[] }) {
   const enlarge = useContext(Enlarge);
   if (item.role === 'user') {
     return (
@@ -105,6 +121,7 @@ function Line({ item, writing, note }: { item: Item; writing: boolean; note: str
       {item.text ? <Words text={item.text} /> : writing && !item.calls && <p aria-label="Writing" className="flex h-6 items-center gap-1">{[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-muted" style={{ animationDelay: `${i * 160}ms` }} />)}</p>}
       {item.calls?.map((c, i) => <UsedTool key={i} call={c} note={writing ? note : 'stopped'} />)}
       {item.error && <Note tone="bad">{item.error}</Note>}
+      {!writing && sources.length > 0 && <Sources list={sources} />}
       {!!item.steps?.length && (
         <details className="mt-1">
           <summary className="cursor-pointer text-[13px] text-muted">What the Hub did · {item.steps.length} {item.steps.length === 1 ? 'step' : 'steps'}</summary>
@@ -329,7 +346,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
       }
       const kept: string[] = [];
       for (const url of said.pictures) kept.push(await api.keepMade('images', now.id, url.slice(url.indexOf(',') + 1)));
-      return { text: said.text || (kept.length ? 'Done.' : 'It gave no answer.'), ...(said.failed && { failed: true }), ...(kept.length && { made: kept, shown: kept.length, look: said.pictures }) };
+      return { text: said.text || (kept.length ? 'Done.' : 'It gave no answer.'), ...(said.failed && { failed: true }), ...(said.sources.length && { sources: said.sources }), ...(kept.length && { made: kept, shown: kept.length, look: said.pictures }) };
     };
     let lacking: ToolOffer[] = [];
     const install = async (id: string): Promise<Result> => {
@@ -527,7 +544,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
           <Button look="quiet" className="!text-muted hover:!text-ink" title="Open the folder with the videos of your chats" onClick={() => void api.openMade('videos', chat.id).catch((e) => setError(api.errorText(e)))}><FolderOpen size={16} aria-hidden /><span className="max-[1299px]:sr-only">Videos</span></Button>
         </div>
         <div className="relative min-h-0 flex-1">
-        <div ref={scroller} className="h-full overflow-auto px-5 [overflow-anchor:none]" aria-live="polite" onScroll={(e) => {
+        <div ref={scroller} className="rolls h-full overflow-auto px-5 [overflow-anchor:none]" aria-live="polite" onScroll={(e) => {
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
           const at = scrollHeight - scrollTop - clientHeight < 48;
           // Only the user goes up. When something long comes, the end is far away for a moment, and that is no reason to stay behind.
@@ -545,7 +562,7 @@ export default function ChatRoom({ compare, visible, paths, look }: { compare: R
               </div>
             )}
             {chat.summary.count > 0 && <p className="text-center text-[13px] text-muted">The older part of this chat is summed up for the model. You still see all of it.</p>}
-            {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} />)}
+            {chat.items.map((item, i) => <Line key={i} item={item} writing={busy && i === chat.items.length - 1} note={note} sources={sourcesAt(chat.items, i)} />)}
             {busy && steps.length > 0 && <ul aria-label="What the Hub does">{steps.slice(-8).map((s) => <Step key={s.id} step={s} />)}</ul>}
             {busy && waits && <p role="status" className="text-[13px] text-muted">Waits for its turn: the model answers somebody else now.</p>}
             {busy && progress && <ProgressBar now={progress} className="max-w-md" />}

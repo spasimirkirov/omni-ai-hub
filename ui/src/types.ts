@@ -85,7 +85,9 @@ export interface ToolServer {
 export interface ToolsView { servers: ToolServer[]; ready: ToolOffer[] }
 export interface ToolDraft { name: string; runs: string; secrets: string[] }
 /** `ask`: nothing was done yet, the user has to say yes. */
-export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
+export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[]; sources: Source[] }
+/** Where the answer of a tool comes from, read by the Hub and not told by a model. */
+export interface Source { title: string; url: string; from: string; published: string }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
 /** A file made in the Playground; `given`: the user put it there. 0 x 0: its size is not known. */

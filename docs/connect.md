@@ -421,6 +421,16 @@ it: `tools/list` gives the tools your program was given, `tools/call` uses one. 
 The Hub asks the user before a tool is used, unless they chose "Always allow this one" for your program: wait at least three
 minutes for an answer. Do not ask a second time yourself.
 
+**Show the sources.** A model may leave out where the news or a page of a search comes from, or write a link wrong. So the answer of
+`tools/call` has them apart, read by the Hub from the tool itself:
+
+```json
+{ "content": [{ "type": "text", "text": "…" }],
+  "_meta": { "omni-ai-hub/sources": [{ "title": "…", "url": "https://…", "from": "BBC News", "published": "Thu 31 Dec 09:12" }] } }
+```
+
+Put them under the answer as links. `published` is `""` when it is not known, and there is no `_meta` when the tool gave no links.
+
 ## 8. Voices and hearing from the Hub
 
 Offer it as one more engine beside your own, one choice for the voice and one for the hearing.

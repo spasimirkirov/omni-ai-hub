@@ -9,6 +9,7 @@ With tools a model can do more than talk: search the web, open files, use a web 
    - **Blender** is the official one of Blender Lab. You download it from their page yourself, and add the file under **Add your own**.
 
    One you do not want is turned off on the **Tools** page.
+   Under an answer from the news or a web search stand its **Sources**: the links come from the tool itself, not from the model.
 3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
    changes after you allowed it, you are asked again.
 

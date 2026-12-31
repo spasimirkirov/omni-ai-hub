@@ -363,6 +363,7 @@ function ToolsPart() {
           <List>
             <li>In a chat turn it on under the message. A program may use it after you allow that under Connections.</li>
             <li>Before a tool is used you see what it wants to do: <b>Allow once</b>, <b>Always allow this one</b> or <b>No</b>.</li>
+            <li>Under an answer from the news or a web search you see its <b>Sources</b>. The Hub takes them from the tool, so the model cannot make them up. Open one to check what the model wrote.</li>
             <li>Turn on only what you need now. With many tools a small model gets confused.</li>
             <li><b>Auto start</b> has a tool ready from the beginning, so the first use is quicker.</li>
           </List>

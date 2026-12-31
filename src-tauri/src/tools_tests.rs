@@ -33,7 +33,7 @@ async fn answer(Json(asked): Json<Value>) -> axum::response::Response {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
             json!({})
         }
-        "tools/call" => json!({"content": [{"type": "text", "text": format!("got {}", asked["params"]["arguments"]["n"])}, {"type": "image", "data": "aGk=", "mimeType": "image/png"}]}),
+        "tools/call" => json!({"content": [{"type": "text", "text": format!("got {}", asked["params"]["arguments"]["n"])}, {"type": "image", "data": "aGk=", "mimeType": "image/png"}, {"type": "text", "text": "Title: A page\nURL: https://a.b/c"}]}),
         name if name.starts_with("notifications/") => return axum::http::StatusCode::ACCEPTED.into_response(),
         _ => return Json(json!({"jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32601, "message": "Method not found"}})).into_response(),
     };
@@ -50,10 +50,10 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
     let call = |tool: &'static str, allow| tools.call(1, &id, tool, json!({"n": 2}), allow);
     assert!(call("add", Allow::Ask).await.unwrap().ask);
     let said = call("add", Allow::Once).await.unwrap();
-    assert_eq!((said.text.as_str(), said.pictures.as_slice()), ("got 2", ["data:image/png;base64,aGk=".to_string()].as_slice()));
+    assert_eq!((said.text.lines().next().unwrap(), said.pictures.as_slice()), ("got 2", ["data:image/png;base64,aGk=".to_string()].as_slice()));
     assert!(call("add", Allow::Ask).await.unwrap().ask, "once is not always");
     call("add", Allow::Always).await.unwrap();
-    assert_eq!(call("add", Allow::Ask).await.unwrap().text, "got 2");
+    assert_eq!(call("add", Allow::Ask).await.unwrap().sources[0].url, "https://a.b/c");
     // It can be stopped.
     let (stopped, _) = tokio::join!(call("slow", Allow::Once), async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -141,9 +141,10 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     };
     assert_eq!(with(Word::No).await["isError"], true);
     let said = with(Word::Once).await;
-    assert_eq!((&said["content"][0]["text"], &said["content"][1]["mimeType"]), (&json!("got 2"), &json!("image/png")));
+    assert_eq!((&said["content"][0]["text"], &said["content"][1]["mimeType"]), (&json!("got 2\n\nTitle: A page\nURL: https://a.b/c"), &json!("image/png")));
+    assert_eq!(said["_meta"]["omni-ai-hub/sources"], json!([{"title": "A page", "url": "https://a.b/c", "from": "a.b", "published": ""}]));
     with(Word::Always).await;
-    assert_eq!(call().await["content"][0]["text"], "got 2", "always means no more questions");
+    assert_eq!(call().await["content"][0]["text"], said["content"][0]["text"], "always means no more questions");
     // The list says what is true: given and working, and what could be installed.
     let web = |method: reqwest::Method, path: &str| reqwest::Client::new().request(method, door.replace("/mcp", path)).bearer_auth("omni-k");
     let hub: Value = web(reqwest::Method::GET, "/v1/hub?check=true").send().await.unwrap().json().await.unwrap();

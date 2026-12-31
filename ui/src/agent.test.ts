@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nameOf, toMessages, turn } from './agent.ts';
+import { nameOf, sourcesAt, toMessages, turn } from './agent.ts';
 import type { Answer, Item, Reply, Tool, Turn } from './agent.ts';
 import type { Chunk } from './chat.ts';
 import type { Message } from './context.ts';
@@ -137,4 +137,12 @@ test('a model that says the same over and over is ended, and the rest is cut awa
   const said = ((await turn(o)).at(-1) as Answer).text;
   assert.equal(ended, 1);
   assert.ok(said.startsWith('A nice hill. The sky') && said.endsWith(' …') && said.length < 700, String(said.length));
+});
+
+test('the sources stand under the last words of a turn, each once', () => {
+  const s = (url: string) => ({ title: url, url, from: 'BBC News', published: '' });
+  const call = (...urls: string[]) => ({ role: 'assistant' as const, text: '', calls: [{ id: 'c', name: 'news', args: '{}', result: { text: '', sources: urls.map(s) } }] });
+  const items: Item[] = [{ role: 'user', text: 'news?' }, call('a', 'b'), call('b', 'c'), { role: 'assistant', text: 'Here.' }, { role: 'user', text: 'thanks' }, { role: 'assistant', text: 'Yes.' }];
+  assert.deepEqual(sourcesAt(items, 3).map((x) => x.url), ['a', 'b', 'c']);
+  assert.deepEqual([0, 1, 2, 5].map((i) => sourcesAt(items, i).length), [0, 0, 0, 0]);
 });

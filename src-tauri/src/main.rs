@@ -58,6 +58,7 @@ mod tiktok;
 mod tool_door;
 mod tool_specs;
 mod takes;
+mod sources;
 mod tools;
 #[cfg(test)]
 mod tools_tests;

@@ -188,6 +188,8 @@ pub struct Said {
     pub text: String,
     /// Pictures as data: addresses.
     pub pictures: Vec<String>,
+    /// Where what it says comes from, whatever the model tells of it.
+    pub sources: Vec<crate::sources::Source>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]
@@ -911,6 +913,9 @@ impl Tools {
             let end = (0..=MAX_TEXT).rev().find(|i| said.text.is_char_boundary(*i)).unwrap_or(0);
             said.text.truncate(end);
             said.text += "\n[cut: it was longer]";
+        }
+        if !said.failed {
+            said.sources = crate::sources::read(&said.text);
         }
         Ok(said)
     }
