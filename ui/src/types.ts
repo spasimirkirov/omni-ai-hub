@@ -143,6 +143,12 @@ export interface FoundModel {
   id: string; name: string; by: string; page: string; downloads: number; license: string; context: number; parameters: number; services: Service[];
   sizes: { tag: string; size: number; fit: 'fits' | 'slower' | 'too_big' | '' }[]; best: string;
 }
+/** With scores (rated.rs): `knows` = NatInt, `free` = UGI, `answers` out of 10; null = not measured. */
+export interface RatedModel {
+  id: string; name: string; by: string; page: string; uncensored: boolean; parameters: number; services: Service[]; knows: number | null; free: number | null; answers: number | null;
+  original: string; original_knows: number | null; date: string; sizes: FoundModel['sizes']; best: string;
+}
+export interface RatedView { at: number; models: RatedModel[]; source: string; source_page: string; scores_page: string; problem: string }
 export interface LoraWanted { from: FoundLora['from']; base: string; words: string; tag: string; newest: boolean; next: string }
 export interface LorasView { loras: Lora[]; bases: [string, string][]; folder: string; /** Each with its kind and what it is good for. */ models: [string, string, string][] }
 export interface Found { preset: string; name: string; models: number }

@@ -214,6 +214,15 @@ async fn find(State(state): State<Shared>, Query(q): Query<HashMap<String, Strin
     }
 }
 
+/// Models with scores: what they know and how freely they answer.
+async fn rated(State(state): State<Shared>) -> Response {
+    let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
+    match crate::rated::view(&state.client, crate::rated::beside(state.store.path()), crate::rated::LIST, false, &machine).await {
+        Ok(view) => Json(json!({"object": "list", "data": view.models, "read_at": view.at, "source": view.source, "source_page": view.source_page, "scores_page": view.scores_page})).into_response(),
+        Err(why) => error_answer(&UpstreamError::new(502, why, "not_found_out", "api_error")),
+    }
+}
+
 /// The LoRAs for pictures.
 async fn loras(State(state): State<Shared>) -> Response {
     let config = state.store.config();
@@ -796,7 +805,7 @@ async fn stop_task(State(state): State<Shared>, Extension(caller): Extension<Cal
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/tasks", get(tasks)).route("/v1/hub/tasks/{id}", axum::routing::delete(stop_task)).route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/tasks", get(tasks)).route("/v1/hub/tasks/{id}", axum::routing::delete(stop_task)).route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/models/rated", get(rated)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ import * as api from './api.ts';
 import { partOf } from './downloads.ts';
 import { gigabytes } from './live.ts';
 import { SERVICE_LABELS } from './logic.ts';
+import RatedModels from './RatedModels.tsx';
 import type { FoundModel } from './types.ts';
 import { usePaging } from './usePaging.tsx';
 import { useDownload, useWork, work } from './working.ts';
@@ -13,12 +14,22 @@ type Kind = 'chat' | 'vision' | 'embeddings';
 type Asked = { kind: Kind; words: string; newest: boolean; fits: boolean };
 const NAME = 'model-search';
 function lastAsked(): Partial<Asked> { try { return (JSON.parse(localStorage.getItem(NAME) ?? '{}') ?? {}) as Partial<Asked>; } catch { return {}; } }
-const FIT = { fits: ['text-good', 'Fits your computer'], slower: ['text-warn', '! Works, but slower'], too_big: ['text-bad', '! Too big for this computer'] } as const;
+export const FIT = { fits: ['text-good', 'Fits your computer'], slower: ['text-warn', '! Works, but slower'], too_big: ['text-bad', '! Too big for this computer'] } as const;
 const many = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
-const plain = (id: string) => id.toLowerCase().split('/').at(-1)!.split(/[:@]/)[0]!.replace(/-gguf$/, '');
+export const plain = (id: string) => id.toLowerCase().split('/').at(-1)!.split(/[:@]/)[0]!.replace(/-gguf$/, '');
 
 /** Models of Hugging Face for Ollama or LM Studio, which download them themselves. `here`: what it has, by its own names. */
-export default function GetModels({ engine, name, here, onDone }: { engine: string; name: string; here: string[]; onDone: () => Promise<unknown> }) {
+export default function GetModels(props: { engine: string; name: string; here: string[]; onDone: () => Promise<unknown> }) {
+  const [place, setPlace] = useState<'all' | 'rated'>(localStorage.getItem('model-place') === 'rated' ? 'rated' : 'all');
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="self-start"><Switch label="Where from" value={place} onChange={(p) => { setPlace(p); localStorage.setItem('model-place', p); }} tabs={[['all', 'Hugging Face'], ['rated', 'With scores']]} /></div>
+      {place === 'rated' ? <RatedModels {...props} /> : <OnHuggingFace {...props} />}
+    </div>
+  );
+}
+
+function OnHuggingFace({ engine, name, here, onDone }: { engine: string; name: string; here: string[]; onDone: () => Promise<unknown> }) {
   const [last] = useState(lastAsked);
   const [kind, setKind] = useState<Kind>(last.kind === 'vision' || last.kind === 'embeddings' ? last.kind : 'chat');
   const [typed, setTyped] = useState(last.words ?? '');

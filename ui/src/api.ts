@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, RatedView, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -93,6 +93,8 @@ export const setVoice = (provider: string, language: string, voice: string) => i
 /** Those of `ids` that are on, with their full names. */
 export const modelsReady = (ids: string[]) => invoke<Record<string, string>>('models_ready', { ids });
 export const modelsFind = (wanted: { service: string; words: string; newest: boolean; fits: boolean; next: string }) => invoke<{ found: FoundModel[]; next: string }>('models_find', { wanted });
+export const modelsRated = (refresh: boolean) => invoke<RatedView>('models_rated', { refresh });
+export const modelsLicences = (ids: string[]) => invoke<Record<string, string>>('models_licences', { ids });
 export const modelGet = (id: string) => invoke<string>('model_get', { id });
 export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });

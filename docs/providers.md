@@ -80,6 +80,15 @@ is, what it can do and whether it fits your computer; the usual size is chosen a
 it, and it is turned on in the Hub. The page you were on is remembered. Models whose makers ask for an account first are not shown,
 because these programs do not have your sign-in. Anybody can put a model there and the Hub has not checked them.
 
+**With scores**, at the top of the same page, is another list: about 320 chat models, as their makers gave them out (**Original**) or changed so
+that they refuse less (**Uncensored**). Press a column to sort. **Knows** is how much it knows and how well it reasons (NatInt); under it stands
+the score of the model it was made from, so you see what the change took away. **Freely** is how freely it answers (UGI). The list is the catalogue
+of [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) (MIT) with the scores of the
+[UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard). The Hub reads it once a week, and only when you open it. The scores do
+not say whether a model can use tools or see pictures well; the licence comes from the page of the model.
+
+“Fits” counts the memory of a conversation too, about 1 GB for a model of 8B and 2 GB for one of 32B.
+
 ## Another computer in your home network
 
 Run LM Studio or Ollama on a laptop or a second PC and use its models from this one, for example

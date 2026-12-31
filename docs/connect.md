@@ -268,7 +268,23 @@ load it, unload it and say how much it reads. `404` for `/v1/hub/models` means a
 
 - `service` is `chat`, `vision` or `embeddings`; `order=newest` puts the new ones first; `fits=true` gives only those that fit whole on the graphics card. For the next page send `next` back as `&next=…`; empty means that was all.
 - To download one: `"model": "ollama/"` or `"lmstudio/"` + `id` + `":"` + a `tag`, so `ollama/hf.co/unsloth/Qwen3-4B-GGUF:Q4_K_M`. `best` is the tag for this computer.
-- `size` here is counted, not exact. Models whose makers ask for an account first are left out. `502` means Hugging Face does not answer.
+- `size` here is counted, not exact, and `fit` leaves room for a conversation of 8K tokens. Models whose makers ask for an account first are left out. `502` means Hugging Face does not answer.
+
+### Models with scores
+
+`GET /v1/hub/models/rated` lists chat models with two scores, so that your user sees which one stayed clever after its refusals were taken out.
+
+```json
+{ "object": "list", "read_at": 1798700000, "source": "all-uncensored-ai by 51bodila (MIT), scores from the UGI Leaderboard", "source_page": "https://…", "scores_page": "https://…",
+  "data": [{ "id": "hf.co/mradermacher/gemma-3-12b-it-abliterated-GGUF", "name": "gemma 3 12b it abliterated", "by": "grimjim", "uncensored": true,
+    "knows": 18.65, "free": 39.32, "answers": 9.1, "original": "", "original_knows": null, "services": ["chat", "vision"], "best": "Q4_K_M",
+    "sizes": [{ "tag": "Q4_K_M", "size": 7300000000, "fit": "fits" }] }] }
+```
+
+- `knows` (NatInt) is knowledge and reasoning, `free` (UGI) how freely it answers, `answers` how many questions of 10 it does not refuse; null = not measured.
+- `uncensored` means only that it refuses less. `original` and `original_knows`: the model it was made from, where the list has it.
+- The list belongs to others: show `source` where you show it. The Hub reads it once a week. The scores say nothing about tools or pictures, and the licence is on the `page` of the model.
+- Download one like those above: `"ollama/"` or `"lmstudio/"` + `id` + `":"` + `tag`.
 
 ### Download
 

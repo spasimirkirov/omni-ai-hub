@@ -42,6 +42,7 @@ mod offering;
 mod presets;
 mod prices;
 mod programs;
+mod rated;
 mod relay;
 mod remembered;
 mod room;

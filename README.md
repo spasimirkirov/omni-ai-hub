@@ -48,7 +48,7 @@ leaves it running in the tray.
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio or Ollama. The Hub finds LM Studio and Ollama by itself when they run, and
-  **Get models** in their pages looks for more on Hugging Face and says which size fits your computer.
+  **Get models** in their pages looks for more on Hugging Face and says which size fits your computer, or lists models [with scores](docs/providers.md#more-models-for-ollama-and-lm-studio), original and uncensored.
 - **Several computers at once:** add as many Ollama, LM Studio and ComfyUI as you have, here and in your home network, and use one for chat and another
   for vision or pictures. [How](docs/providers.md#another-computer-in-your-home-network)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
@@ -104,6 +104,7 @@ The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs
 | `GET /v1/hub/models/options` | [what can be set](docs/connect.md#what-can-be-set-for-a-model) for a picture or video model: sizes, steps, seconds… |
 | `GET /v1/hub/workflows` | [ready workflows of ComfyUI](docs/connect.md#whole-workflows-of-comfyui) and what each still needs |
 | `GET /v1/hub/models` | [every model for this computer](docs/connect.md#6-get-and-control-models): what is here and what can be downloaded |
+| `GET /v1/hub/models/rated` | [chat models with scores](docs/connect.md#models-with-scores), original and uncensored |
 | `POST /v1/hub/requests`, `GET` and `DELETE /v1/hub/requests/{id}` | download a model, or add a tool or a provider: ask, follow, stop |
 | `POST /v1/hub/load`, `/v1/hub/unload`, `GET /v1/hub/loaded` | what is in memory |
 | `PUT /v1/hub/abilities/{id}` | the model and the settings of this program alone |
@@ -188,6 +189,11 @@ key that signs updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
 ## Support
 
 Omni AI Hub is free and open source, made in spare time. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/skirov).
+
+## Lists made by others
+
+The models with scores come from [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) by 51bodila (MIT) and the
+[UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard).
 
 ## License
 
