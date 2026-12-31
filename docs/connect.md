@@ -23,6 +23,7 @@ Your program needs no keys of providers and no list of models.
 | a tool or a provider that is not installed yet | `POST /v1/hub/requests` | [6](#tools-and-providers) |
 | web search, files, a browser and other tools | `/mcp` | [7](#7-use-the-shared-tools) |
 | to speak and to hear | `POST /v1/audio/speech`, `/v1/audio/transcriptions` | [8](#8-voices-and-hearing-from-the-hub) |
+| to let the user pick a language, and then a voice that speaks it | `GET /v1/hub/voices` | [8](#every-voice-by-language) |
 | chat, and questions about pictures | `POST /v1/chat/completions` | [9](#9-chat-and-vision) |
 | a long conversation made shorter | `POST /v1/hub/compact` | [9](#make-a-long-conversation-shorter) |
 | to make and change pictures | `POST /v1/images/generations`, `/v1/images/edits` | [10](#10-pictures) |
@@ -429,6 +430,24 @@ POST /v1/audio/speech
   connection.
 - Voices: `GET /v1/audio/voices?model=tts`. Each has `language`, or `languages` when it speaks many. Show `note`: it is a condition of
   its licence.
+
+### Every voice, by language
+
+The user knows the languages, not the makers of voices. `GET /v1/hub/voices?language=bg` lists the voices of **all** voice models that are on:
+
+```json
+{ "object": "list",
+  "data": [{ "id": "F1", "name": "F1", "gender": "female", "languages": ["bg", "de", "en"], "model": "supertonic/supertonic-3",
+    "provider": "Supertonic", "local": true, "free": true, "installed": true }],
+  "silent": [{ "model": "elevenlabs/eleven_v3", "message": "ElevenLabs did not answer in time." }] }
+```
+
+- To speak with one send its `model`, its `id` as `voice`, and the `language`. This changes nothing for the other programs.
+- `languages` are short codes, and null when nobody says what the voice speaks. Such voices stay in the list with every `language`: show them apart.
+- `local: false` means that the text goes to the internet, `free: false` that it may cost money. `installed: false`: it is downloaded with the first sentence.
+- `silent`: models whose voices could not be listed now. The others are there.
+- Voices that are not on this computer yet: `GET /v1/hub/models?service=tts&language=bg` ([part 6](#6-get-and-control-models)).
+- `404` means an older Hub: use `GET /v1/audio/voices`, which knows only the model in use.
 
 ### A voice from a recording
 

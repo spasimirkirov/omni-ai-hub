@@ -29,7 +29,8 @@ the others are not there. From Civitai only those it marks as for everyone are l
 
 **Finding one.** Choose what it does: Text to Video, Video Editing, Video Upscale, Frame Interpolation, Motion Transfer, Character
 Replacement, Lip Sync, Video Extension, Audio to Video and more. The other filters are where it runs, the form of its model (GGUF, FP8,
-INT8, low VRAM) and the source. Any number of them can be pressed.
+INT8, low VRAM) and the source. They are folded: press **What**, **Where**, **Model** or **From** to open one. Any number can be pressed,
+and a folded one says what is chosen in it.
 
 | Mark | Meaning |
 |---|---|

@@ -536,6 +536,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/images/edits", post(media::edits))
         .route("/v1/audio/speech", post(media::speech))
         .route("/v1/audio/voices", get(media::voices).post(media::make_voice).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)))
+        .route("/v1/hub/voices", get(media::all_voices))
         .route("/v1/audio/voices/{id}", axum::routing::delete(media::delete_voice))
         .route("/v1/audio/transcriptions", post(media::transcriptions).layer(recordings))
         .route("/v1/videos", post(video::create))

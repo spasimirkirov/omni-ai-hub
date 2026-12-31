@@ -99,6 +99,7 @@ The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs
 | Endpoint | |
 |---|---|
 | `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added |
+| `GET /v1/hub/voices` | [every voice by language](docs/connect.md#every-voice-by-language), whichever model it belongs to |
 | `GET /v1/hub/loras` | [the LoRAs for pictures](docs/connect.md#10-pictures): which model each is for and which are on |
 | `GET /v1/hub/models/options` | [what can be set](docs/connect.md#what-can-be-set-for-a-model) for a picture or video model: sizes, steps, seconds… |
 | `GET /v1/hub/workflows` | [ready workflows of ComfyUI](docs/connect.md#whole-workflows-of-comfyui) and what each still needs |

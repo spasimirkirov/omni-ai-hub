@@ -57,10 +57,12 @@ export type ComfyState = ReturnType<typeof useComfy>;
 export function comfyTabs(view: ComfyView, on: number) {
   const flows = (kind: string) => view.workflows.filter((w) => (w.kind === 'video') === (kind === 'video')).length;
   return [
-    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'packs' as const, title: 'Video packs', icon: Clapperboard }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
-    { id: 'loras' as const, title: 'LoRAs', icon: Blend }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
+    // First what is here, then where to get more.
+    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'loras' as const, title: 'LoRAs', icon: Blend },
     { id: 'image' as const, title: 'Image workflows', icon: Image, count: flows('image') }, { id: 'video' as const, title: 'Video workflows', icon: Video, count: flows('video') },
     { id: 'saved' as const, title: 'UI workflows', icon: PanelsTopLeft, count: view.saved.length },
+    { id: 'get' as const, title: 'Get models', icon: Download }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
+    { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'packs' as const, title: 'Video packs', icon: Clapperboard },
   ];
 }
 

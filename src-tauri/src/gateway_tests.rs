@@ -365,6 +365,29 @@ async fn tiktok_voices_speak_long_texts_in_pieces() {
 }
 
 #[tokio::test]
+async fn the_voices_of_every_model_are_listed_by_language() {
+    let (fake_url, _) = start_fake().await;
+    let nobody = "http://127.0.0.1:9/v1";
+    let gw = gateway(vec![
+        provider("tt", "tiktok", &fake_url, &[("tiktok", &["tts"])]),
+        provider("a", "openai", &format!("{fake_url}/v1"), &[("tts-1", &["tts"]), ("tts-1-hd", &["tts"]), ("gpt-9", &["chat"])]),
+        provider("el", "elevenlabs", nobody, &[("eleven_v3", &["tts"])]),
+        provider("off", "tiktok", &fake_url, &[("tiktok", &[])]),
+    ], &[("a", KEY_A), ("el", KEY_B)], false).await;
+    let ask = |path: &'static str| { let request = gw.get(path).send(); async { request.await.unwrap().json::<Value>().await.unwrap() } };
+    let german = ask("/v1/hub/voices?language=de-DE").await;
+    let list = german["data"].as_array().unwrap();
+    let of = |model: &str| list.iter().filter(|v| v["model"] == model).collect::<Vec<_>>();
+    assert!(!of("tt/tiktok").is_empty() && of("tt/tiktok").iter().all(|v| v["languages"] == json!(["de"]) && v["free"] == true), "{german}");
+    // OpenAI does not say what its voices speak: they stay, once for the account.
+    assert!(of("a/tts-1").iter().any(|v| v["id"] == "nova" && v["languages"].is_null()));
+    assert!(of("a/tts-1-hd").is_empty() && of("off/tiktok").is_empty());
+    // One that does not answer takes nothing from the others.
+    assert_eq!(german["silent"][0]["model"], "el/eleven_v3");
+    assert!(ask("/v1/hub/voices").await["data"].as_array().unwrap().len() > list.len());
+}
+
+#[tokio::test]
 async fn a_busy_provider_is_tried_again_but_a_failed_request_is_not() {
     let (fake_url, seen) = start_fake().await;
     let gw = start_gateway(

@@ -101,7 +101,7 @@ const CHAPTERS: Chapter[] = [
       { need: 'Feeling and expression', name: 'ElevenLabs', from: ['elevenlabs'], best: true },
       { need: 'Free, over 300 voices', name: 'Edge voices', why: 'Unofficial: Microsoft can close them at any time.', from: ['edge'] },
     ],
-    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic, Kokoro and Kitten get quicker, for about 1 GB of the card. MOSS and Piper do not need it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
+    tips: ['A program can show the voices of all your voice models by language, so you pick a language and not a maker.', 'The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic, Kokoro and Kitten get quicker, for about 1 GB of the card. MOSS and Piper do not need it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
   },
   {
     id: 'stt',

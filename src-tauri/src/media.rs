@@ -670,43 +670,87 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
         Ok(route) => route,
         Err(error) => return error_answer(&error),
     };
-    let Target { provider, model, key } = &route.targets[0];
-    let voices = if provider.adapter() == "elevenlabs" {
-        match elevenlabs::list_voices(&state.client, provider, key).await {
-            Ok(voices) => voices,
-            Err(error) => return error_answer(&error),
+    let target = &route.targets[0];
+    match list_voices(&state, &caller, target).await {
+        Ok(voices) => Json(json!({ "data": voices, "auto": finds_a_voice(&target.provider) })).into_response(),
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// Without a voice in the request the Hub finds one for the language.
+fn finds_a_voice(provider: &Provider) -> bool {
+    matches!(provider.adapter(), "speech" | "edge" | "tiktok")
+}
+
+async fn list_voices(state: &AppState, caller: &Caller, Target { provider, model, key }: &Target) -> Result<Vec<Value>, UpstreamError> {
+    match provider.adapter() {
+        "elevenlabs" => return elevenlabs::list_voices(&state.client, provider, key).await,
+        "edge" => return edge(state)?.voices().await,
+        "speech" => return Ok(speech_here(state).map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))).unwrap_or_else(|_| crate::speech::voices(&provider.preset))),
+        "tiktok" => return Ok(tiktok::voices()),
+        _ => {}
+    }
+    if provider.preset == "venice" {
+        let own = venice_voices(state, provider, key, model).await;
+        if !own.is_empty() {
+            return Ok(own);
         }
-    } else if provider.adapter() == "edge" {
-        let list = match edge(&state) {
-            Ok(edge) => edge.voices().await,
-            Err(error) => Err(error),
+    }
+    let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
+    if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {
+        // A server of your own (a TTS server, LM Studio on the laptop) may list its voices.
+        return Ok(server_voices(state, provider, key, &format!("{}/{model}", provider.id)).await);
+    }
+    Ok(fixed.iter().map(|name| json!({"id": name, "name": name})).collect())
+}
+
+/// How long one provider may hold up the list of all voices.
+const VOICES_SOON: Duration = Duration::from_secs(8);
+
+/// GET /v1/hub/voices?language=bg: the voices of every voice model that is on, whoever makes them. A voice whose language
+/// is not known stays in the list, with `languages` null.
+pub async fn all_voices(State(state): State<Shared>, Extension(caller): Extension<Caller>, Query(query): Query<HashMap<String, String>>) -> Response {
+    if !caller.allows_service("tts") {
+        return error_answer(&UpstreamError::new(403, format!("{} may not use voices. Change it in Omni AI Hub, Connections.", caller.name), "not_allowed", "permission_error"));
+    }
+    let config = state.store.config();
+    let wanted = query.get("language").map(|l| crate::language::short(l.trim())).filter(|l| !l.is_empty());
+    let targets: Vec<Target> = config.providers.iter().flat_map(|p| {
+        let on = p.models.iter().filter(|m| m.services.iter().any(|s| s == "tts") && caller.allows_model(&format!("{}/{}", p.id, m.id)));
+        on.map(|m| Target { provider: p.clone(), model: m.id.clone(), key: state.store.key(&p.id) })
+    }).collect();
+    let lists = targets.iter().map(|t| tokio::time::timeout(VOICES_SOON, list_voices(&state, &caller, t)));
+    let lists = futures_util::future::join_all(lists).await;
+    let (mut data, mut silent, mut seen) = (vec![], vec![], std::collections::HashSet::new());
+    for (target, list) in targets.iter().zip(lists) {
+        let provider = &target.provider;
+        let voices = match list {
+            Ok(Ok(voices)) => voices,
+            Ok(Err(error)) => { silent.push(json!({"model": target.id(), "message": error.message})); continue }
+            Err(_) => { silent.push(json!({"model": target.id(), "message": format!("{} did not answer in time.", provider.name)})); continue }
         };
-        match list {
-            Ok(voices) => voices,
-            Err(error) => return error_answer(&error),
-        }
-    } else if provider.adapter() == "speech" {
-        speech_here(&state).map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))).unwrap_or_else(|_| crate::speech::voices(&provider.preset))
-    } else if provider.adapter() == "tiktok" {
-        tiktok::voices()
-    } else {
-        if provider.preset == "venice" {
-            let own = venice_voices(&state, provider, key, model).await;
-            if !own.is_empty() {
-                return Json(json!({ "data": own, "auto": false })).into_response();
+        // The voices of such an account are the same with each of its models: once is enough.
+        let once = matches!(provider.adapter(), "elevenlabs" | "edge" | "tiktok") || provider.preset().is_some_and(|p| !p.voices.is_empty() && p.id != "venice");
+        let speech = if provider.adapter() == "speech" { state.speech.get() } else { None };
+        for mut voice in voices {
+            let id = voice["id"].as_str().unwrap_or_default().to_string();
+            if id.is_empty() || (once && !seen.insert((provider.id.clone(), id.clone()))) {
+                continue;
             }
+            let known = spoken_in(std::slice::from_ref(&voice));
+            if wanted.as_ref().is_some_and(|w| !known.is_empty() && !known.iter().any(|k| k == w)) {
+                continue;
+            }
+            voice["languages"] = if known.is_empty() { Value::Null } else { json!(known) };
+            voice["model"] = json!(target.id());
+            voice["provider"] = json!(provider.name);
+            voice["local"] = json!(provider.is_local());
+            voice["free"] = json!(provider.is_local() || provider.preset().is_some_and(|p| p.key_optional));
+            voice["installed"] = json!(provider.adapter() != "speech" || speech.is_some_and(|s| s.has(&provider.preset, &id)));
+            data.push(voice);
         }
-        let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
-        if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {
-            // A server of your own (a TTS server, LM Studio on the laptop) may list its voices.
-            server_voices(&state, provider, key, &format!("{}/{model}", provider.id)).await
-        } else {
-            fixed.iter().map(|name| json!({"id": name, "name": name})).collect()
-        }
-    };
-    // Without a voice in the request the Hub finds one for the language.
-    let auto = matches!(provider.adapter(), "speech" | "edge" | "tiktok");
-    Json(json!({ "data": voices, "auto": auto })).into_response()
+    }
+    Json(json!({ "object": "list", "data": data, "silent": silent })).into_response()
 }
 
 /// POST /v1/audio/voices, a form with `name`, `file` and `consent=true`: a new voice for this program alone.
