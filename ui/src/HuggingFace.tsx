@@ -38,7 +38,7 @@ export function HuggingFaceCard({ onSaved }: { onSaved?: () => void }) {
   return (
     <Card title="Hugging Face">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="max-w-[100ch] text-muted">Most models there need no account. Some makers want you to sign in and agree to their terms first: you do that on the page of the model. The Hub may then only read such public models, nothing private.</p>
+      <p className="text-muted">Most models there need no account. Some makers want you to sign in and agree to their terms first: you do that on the page of the model. The Hub may then only read such public models, nothing private.</p>
       {view?.ended && <div className="mt-4"><Note tone="warn">Your sign-in to Hugging Face has ended{view.key_hint && '; until you sign in again your key is used'}.</Note></div>}
       <div className="my-4 flex items-center gap-2">
         {view && view.who !== null ? <><span className="font-semibold text-good">✓ Signed in{view.who && ` as ${view.who}`}</span><Button look="quiet" onClick={() => void api.hfSignOut().then(look)}>Sign out</Button></>

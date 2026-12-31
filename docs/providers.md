@@ -29,6 +29,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
+| Pocket TTS | this computer | voice, 23 that each speak seven languages; comes with the Hub; no key | |
 | Kokoro | this computer | voice, 54 in eight languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |
 | Supertonic | this computer | voice, ten that each speak 31 languages; no key | |
@@ -42,7 +43,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
 
-**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
+**Pocket TTS, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
 
 **Edge voices** are the ones Microsoft Edge reads pages with. Microsoft made them for its browser and can close them at any time;
 the text goes to Microsoft. They are spoken by [edge-tts](https://github.com/rany2/edge-tts) (LGPL-3.0), which is not a part of the

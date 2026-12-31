@@ -83,7 +83,7 @@ const CHAPTERS: Chapter[] = [
       'Video packs, on the same page, are a video model with LoRAs that go with it: camera moves, effects and styles. Look inside, take away what you do not want, and press once.',
       'Delete, beside a model under Models, removes its files from your disk, with the LoRAs, the text encoder and the VAE that only it uses. You see the whole list first. One LoRA is deleted with the bin beside it, under LoRAs.',
       'You have a LoRA of your own? Providers, ComfyUI, LoRAs: press Add a LoRA under the model it is for and choose the file. In the Playground the same button is in the settings on the right.',
-      'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
+      'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it when nobody has used it for a while, or when the last program that used it closes.'],
   },
   {
     id: 'tts',
@@ -94,7 +94,8 @@ const CHAPTERS: Chapter[] = [
       { need: 'One voice in every language', name: 'Supertonic', get: 'supertonic/supertonic-3', why: '31 languages, Bulgarian too.', size: '0.4 GB', from: ['supertonic'], best: true },
       { need: 'Characters', name: 'Kitten', get: 'kitten/kitten-tts-2-mini', why: '73 voices in 16 languages: a grandmother, an officer, a blues singer, a sports announcer.', size: '0.15 GB', from: ['kitten'] },
       { need: 'A copy of your own voice', name: 'MOSS', get: 'moss/moss-tts-nano', why: 'The only one here that learns a voice, from 5 to 20 seconds of recording. 20 languages. Slower than the others.', size: '0.75 GB', from: ['moss'] },
-      { need: 'The lightest and quickest', name: 'Piper', why: 'Many languages. Sounds simpler.', size: '60 MB a voice', from: ['piper'] },
+      { need: 'Comes with the Hub', name: 'Pocket TTS', get: 'pocket/pocket-tts', why: 'Speaks when another voice fails. 23 voices in English, French, German, Portuguese, Italian, Spanish and Dutch. Quick on the processor. Its page lists every voice: listen at once, tick some or all, download, delete.', size: '0.25 GB a language', from: ['pocket'] },
+      { need: 'Many languages, very light', name: 'Piper', why: 'Bulgarian too. Sounds simpler. Steps in for what Pocket TTS does not speak.', size: '60 MB a voice', from: ['piper'] },
     ],
     online: [
       { need: 'Feeling and expression', name: 'ElevenLabs', from: ['elevenlabs'], best: true },

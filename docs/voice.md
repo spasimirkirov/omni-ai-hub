@@ -23,6 +23,7 @@ nothing you say or hear leaves the computer.
 
 | | Does | Languages | Download |
 |---|---|---|---|
+| **Pocket TTS** | comes with the Hub: 23 small natural voices, each the same person in every language; the quickest on the processor | 7: English, French, German, Portuguese, Italian, Spanish, Dutch | 0.25 GB a language: English at the first start, the others when they are first used |
 | **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi, Japanese, Chinese | 0.35 GB |
 | **Piper** | light, very quick voices | many, Bulgarian too | about 60 MB a voice, when it is first used |
 | **Supertonic** | ten natural voices, each the same person in every language; quick without a graphics card | 31, Bulgarian too, not Chinese | 0.4 GB |
@@ -32,9 +33,15 @@ nothing you say or hear leaves the computer.
 | **Whisper** | understands speech; the one to begin with | nearly 100; say which one on its page | 0.6 GB (1.1 GB on Linux and Mac) |
 | **Cohere Nano** | understands speech, the lightest | 14: Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese, Chinese | 0.55 GB |
 
-**Piper steps in.** When the voice in use fails, Piper speaks: it is the lightest (about 500 MB of memory, no graphics card). It must be on, with
-a voice for that language already downloaded; the Hub downloads nothing for this. Under **If it fails** you can choose another model to
-be asked before it. To have no such spare, turn Piper off.
+**Pocket TTS steps in.** When the voice in use fails, Pocket TTS speaks: it is light (about 340 MB of memory, no graphics card) and begins at
+once. The Hub gets it by itself at its first start, with English. For a language that is not downloaded, or that it does not speak, such as
+Bulgarian, **Piper** speaks, if it is on and has a voice for it here; the Hub downloads nothing in the middle of a talk. To have another
+language of Pocket TTS ready, download it on its page. Under **If it fails** you can choose another model to be asked before them.
+To have no such spare, turn both off. Who deletes Pocket TTS does not get it again.
+
+**The voices** of each are listed on its page under Providers: gender, licence, size, and **Listen**, which first downloads a voice
+that is not here. For Pocket TTS and Piper tick the voices you want, or all with the box on top, and press **Download selected** or
+**Delete selected**.
 
 What they run on is chosen on the same page, and Python and the libraries for it are downloaded too. Whisper (on Windows) and Cohere Nano
 begin on the graphics card, the others on the processor. None changes its place by itself unless you choose **Automatic**.
@@ -55,6 +62,7 @@ Measured on one computer (Ryzen 7 9800X3D, RTX 5080), once started. The time is 
 
 | | Processor | NVIDIA (CUDA) | Held on the card |
 |---|---|---|---|
+| Pocket TTS, until it begins to speak | 0.1 s | runs only on the processor | |
 | Kokoro | 0.25 s | 0.08 s | 1.0 GB |
 | Supertonic | 0.27 s | 0.07 s | 1.1 GB |
 | Kitten | 0.5 s | 0.04 s | 0.5 GB |
@@ -75,6 +83,9 @@ Cohere Nano and Piper are not measured here yet.
 - MOSS sometimes says the first word of a sentence unclearly, mostly in Portuguese and Chinese.
 - Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.
 - They stay in memory for the next question and leave it after 10 idle minutes, or sooner when a picture, a video or a big model needs the card.
+- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) is made by Kyutai: the program is MIT, the models are
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Of its voices the Hub offers those that are free for any use
+  ([where they come from](https://huggingface.co/kyutai/tts-voices): VCTK, Alba MacKenna and CML-TTS under CC BY 4.0, the others CC0). It does not copy voices here.
 - Voices of Piper have different licences. "Not for commercial use" and "licence unclear" are written beside their names, as
   their makers' pages say it.
 

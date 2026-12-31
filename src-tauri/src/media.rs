@@ -20,7 +20,7 @@ use crate::tiktok;
 use crate::relay::mark;
 use crate::remembered::{self, Chosen};
 use crate::sound::Sound;
-use crate::routing::{find, or_piper, split_model, try_targets, Need, Target};
+use crate::routing::{find, or_spare, split_model, try_targets, Need, Target};
 use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
 use crate::upstream::{
     auth_headers, connection_error, map_status, read_limited, send_retry, upstream_url, UpstreamError, MAX_ERROR_BODY,
@@ -345,7 +345,7 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
         let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("tts"));
         let said = |name: &str| body.get(name).and_then(Value::as_str);
         let language = said("language").filter(|l| crate::language::is_code(l));
-        let route = or_piper(&state, &caller, route, language, said("input").unwrap_or(""))?;
+        let route = or_spare(&state, &caller, route, language, said("input").unwrap_or(""))?;
         Ok((body, route))
     }) {
         Ok(found) => found,
@@ -532,13 +532,13 @@ async fn speaker(state: &AppState, caller: &Caller, provider: &Provider, named: 
     let among = known.as_ref().map(|list| spoken_in(list)).unwrap_or_default();
     // Nobody has a use for it when there is no choice by it.
     let spoken = language.map(String::from).or_else(|| (!among.is_empty() || !likely.is_empty()).then(|| crate::language::of(text, &among, &likely)).flatten());
-    // Each voice of Piper is a download: as a spare it takes one that is here (or_piper has seen that there is one).
+    // Each voice of these is a download: as a spare one takes one that is here (or_spare has seen that there is one).
     let mine = |model: &String| model.starts_with(&format!("{}/", provider.id));
-    let spare = any && provider.preset == "piper" && !caller.chosen(&config, "tts").first().is_some_and(mine);
+    let spare = any && crate::speech::SPARES.contains(&provider.preset.as_str()) && !caller.chosen(&config, "tts").first().is_some_and(mine);
     let (spoken, known) = match state.speech.get().filter(|_| spare) {
         Some(speech) => {
-            let spoken = language.map(crate::language::short).or_else(|| crate::language::one_of(text, &spoken_in(&speech.here("piper", None)))).or(spoken);
-            let here = speech.here("piper", spoken.as_deref());
+            let spoken = language.map(crate::language::short).or_else(|| crate::language::one_of(text, &spoken_in(&speech.here(&provider.preset, None)))).or(spoken);
+            let here = speech.here(&provider.preset, spoken.as_deref());
             (spoken, if here.is_empty() { known } else { Some(here) })
         }
         None => (spoken, known),

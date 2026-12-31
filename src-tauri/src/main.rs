@@ -40,6 +40,7 @@ mod pal;
 mod address;
 mod offering;
 mod presets;
+mod presence;
 mod prices;
 mod programs;
 mod rated;

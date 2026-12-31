@@ -101,7 +101,7 @@ export function Packs({ sets, folder, onDone }: { sets: ComfyView['sets']; folde
   return (
     <div className="flex flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="max-w-[100ch] text-muted">A model for videos together with LoRAs that go with it. Look inside, take away what you do not want, and press once. What you have already is not downloaded again.</p>
+      <p className="text-muted">A model for videos together with LoRAs that go with it. Look inside, take away what you do not want, and press once. What you have already is not downloaded again.</p>
       {!folder && <Note>Choose your ComfyUI under Setup first: the files go in its own folder.</Note>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">{KITS.map((kit) => {
         const set = sets.find((s) => s.id === kit.set);

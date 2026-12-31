@@ -243,7 +243,7 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   return (
     <div className="flex flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="max-w-[110ch] text-muted">Workflows from ComfyUI, from its community, from GitHub and from Civitai. Choose one to see what it needs; nothing is downloaded before you press Download.</p>
+      <p className="text-muted">Workflows from ComfyUI, from its community, from GitHub and from Civitai. Choose one to see what it needs; nothing is downloaded before you press Download.</p>
       <div className="flex flex-wrap items-center gap-2">
         <Tabs label="What it makes" value={group} onChange={(g) => { setGroup(g); setWish({ ...wish, kinds: [] }); }} tabs={[['all', 'All'], ['videos', 'Videos'], ['pictures', 'Pictures'], ['rest', 'Sound and 3D']]} />
         <Input aria-label="Search workflows" placeholder="Search: upscale, anime, Qwen, Wan…" className="!w-auto min-w-40 flex-1" value={words} onChange={(e) => setWords(e.target.value)} />

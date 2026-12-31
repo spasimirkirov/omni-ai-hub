@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ModelFile, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, CivitaiView, ComfyView, FoundLora, FoundModel, RatedView, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFile, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, CivitaiView, ComfyView, FoundLora, FoundModel, RatedView, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechShelf, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -77,6 +77,10 @@ export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos' | 'uploads', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
 export const speechView = (engine: string) => invoke<SpeechView>('speech_view', { engine });
+export const speechShelf = (engine: string, language: string) => invoke<SpeechShelf>('speech_shelf', { engine, language });
+export const speechGetVoices = (engine: string, language: string, voices: string[]) => invoke<void>('speech_get_voices', { engine, language, voices });
+/** `voice` '': the whole language. */
+export const speechDropVoice = (engine: string, language: string, voice: string) => invoke<void>('speech_drop_voice', { engine, language, voice });
 /** Ends when it was tried there. */
 export const speechRunOn = (engine: string, device: string) => invoke<void>('speech_run_on', { engine, device });
 /** '' = found out from the recording. */
@@ -99,6 +103,8 @@ export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });
 export const forgetVoice = (id: string) => invoke<void>('forget_voice', { id });
 export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
+/** The programs that are open, and what they need now; null: they do not say. */
+export const programsOpen = () => invoke<{ app: string; needs: string[] | null }[]>('programs_open');
 /** Where a program wants the window to go; told once. */
 export const going = () => invoke<string | null>('going');
 export const toolsView = () => invoke<ToolsView>('tools_view');

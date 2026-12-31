@@ -327,6 +327,18 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
+        id: "pocket",
+        name: "Pocket TTS",
+        base_url: "http://127.0.0.1/pocket",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Comes with the Hub and speaks when another voice fails. Small natural voices for the processor: 23 of them, each in English, French, German, Portuguese, Italian, Spanish and Dutch. By Kyutai (CC BY 4.0), free, works without internet. About 0.25 GB a language.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
         id: "kokoro",
         name: "Kokoro",
         base_url: "http://127.0.0.1/kokoro",

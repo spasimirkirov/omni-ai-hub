@@ -20,12 +20,12 @@ function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string;
   const most = Math.max(...rows.map((r) => valueOf(r, measure)), 0);
   return <DataTable id="usage" label="Who used what" rows={rows} keyOf={(r) => r.name} of={`${rows.length} ${rows[0]?.name}`} empty="Nothing yet." columns={[
     { id: 'name', title: 'Name', by: (r) => name(r).toLowerCase(), cell: (r) => <span className="block truncate" title={name(r)}>{name(r)}</span> },
-    { id: 'bar', title: 'How much of the most', quiet: true, className: 'w-32 max-[1000px]:hidden', cell: (r) => <div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /> },
+    { id: 'bar', title: 'How much of the most', quiet: true, className: 'w-32 @max-[700px]:hidden', cell: (r) => <div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /> },
     { id: 'cost', title: 'Cost', by: (r) => r.cost_nano, right: true, biggest: true, className: 'w-24', cell: (r) => <>{sumMoney(r)}{r.unknown > 0 && r.cost_nano > 0 && <span className="text-muted" title={`${r.unknown} requests without a known price`}> + ?</span>}</> },
     { id: 'requests', title: 'Requests', by: (r) => r.requests, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.requests) },
-    { id: 'failed', title: 'Failed', by: (r) => r.errors, right: true, biggest: true, className: 'w-20 max-[1000px]:hidden', cell: (r) => count(r.errors) },
+    { id: 'failed', title: 'Failed', by: (r) => r.errors, right: true, biggest: true, className: 'w-20 @max-[700px]:hidden', cell: (r) => count(r.errors) },
     { id: 'in', title: 'Tokens in', by: (r) => r.input, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.input) },
-    { id: 'out', title: 'Tokens out', by: (r) => r.output, right: true, biggest: true, className: 'w-28 max-[1000px]:hidden', cell: (r) => count(r.output) },
+    { id: 'out', title: 'Tokens out', by: (r) => r.output, right: true, biggest: true, className: 'w-28 @max-[700px]:hidden', cell: (r) => count(r.output) },
   ]} />;
 }
 

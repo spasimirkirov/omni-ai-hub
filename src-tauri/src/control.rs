@@ -372,11 +372,12 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
             };
             let model = speech::models(e).remove(0).id;
             let there = on(&config, e, &model);
+            let voice = speech::file_of(e, &voice, language);
             let has_voice = voice.is_empty() || state.speech.get().is_some_and(|s| s.has(preset.id, &voice));
             if let Some(there) = there.clone().filter(|_| has_voice) {
                 return Ok(Here(there));
             }
-            let name = if voice.is_empty() || e != "piper" { preset.name.to_string() } else { format!("{}, voice {voice}", preset.name) };
+            let name = if voice.is_empty() || !speech::SPARES.contains(&e) { preset.name.to_string() } else { format!("{}, voice {voice}", preset.name) };
             Ok(ToGet(Wish { preset: preset.id, model, name, about: preset.description.into(), warning: preset.warning.into(), size: if there.is_some() { 0 } else { speech::size(e) }, installed: false, voice, key: format!("speech/{e}") }))
         }
         comfy::PRESET if name.starts_with(READY) => {

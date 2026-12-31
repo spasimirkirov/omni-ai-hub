@@ -19,9 +19,10 @@ import SignIn from '../SignIn.tsx';
 import { useHub } from '../state.tsx';
 import { partOf } from '../downloads.ts';
 import { saysOf, useDownload, useWork } from '../working.ts';
+import { EngineVoices } from '../EngineVoices.tsx';
 import { OwnVoices } from '../OwnVoices.tsx';
 import { SpeechHere } from '../SpeechHere.tsx';
-import { AllSwitches, DataTable, Filters } from '../Table.tsx';
+import { AllSwitches, DataTable, Filters, usePicked } from '../Table.tsx';
 import type { Column } from '../Table.tsx';
 import type { KeyChange, ModelEntry, OfferedModel, Preset, Provider, ProviderDraft, Service } from '../types.ts';
 import { Button, Card, Chips, Confirm, cx, Field, Input, Link, Loading, Mark, Modal, Note, Screen, Tabs as Switch, Toast, Toggle, useSwitched } from '../ui.tsx';
@@ -213,7 +214,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
   const [allowHttp, setAllowHttp] = useState(provider?.allow_key_over_http ?? false);
   const [key, setKey] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
-  const [deleting, setDeleting] = useState('');
+  const [deleting, setDeleting] = useState<string[] | null>(null);
   const [models, setModels] = useState<ModelEntry[]>(provider?.models ?? []);
   const [offered, setOffered] = useState<OfferedModel[] | null>(null);
   const [search, setSearch] = useState('');
@@ -317,6 +318,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       </Card>
   );
   const whatIs = (id: string) => (isComfy ? comfyModel(mine.view, id) : null);
+  const picked = usePicked(isComfy ? shown.filter((l) => !l.id.startsWith('workflow/')).map((l) => l.id) : []);
   const every = (ids: string[], on: boolean) => setModels((all) => on ? [...all, ...lines.filter((l) => ids.includes(l.id) && !all.some((m) => m.id === l.id)).map(entry)] : all.filter((m) => !ids.includes(m.id)));
   const has_ = allowed.filter((k) => lines.some((l) => does(l).includes(k)));
   const price = (l: ModelLine) => l.price ?? l.catalogPrice ?? (l.free ? { in: 0, out: 0 } : null);
@@ -336,7 +338,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
           {offered && !l.listed && !l.manual && <span className="text-warn">{isComfy ? 'not in this ComfyUI' : 'not in the list any more'}</span>}
         </span>
       </span>) },
-    { id: 'does', title: 'What it does', by: (l) => does(l).join(' '), className: costs ? 'w-1/4 max-[1000px]:hidden' : 'w-1/3', cell: (l) => (changing === l.id && l.on
+    { id: 'does', title: 'What it does', by: (l) => does(l).join(' '), className: costs ? 'w-1/4 @max-[700px]:hidden' : 'w-1/3', cell: (l) => (changing === l.id && l.on
       ? <Abilities allowed={allowed} services={does(l)} onChange={(services) => services.length && put(doing(entry(l), services))} /> : <Chips services={does(l)} />) },
     ...(costs ? [
       { id: 'in', title: '$ in', by: (l) => price(l)?.in, right: true, className: 'w-20', cell: (l) => (price(l) ? perMillion(price(l)!.in) : <span className="text-muted">–</span>) },
@@ -346,7 +348,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       <span className="inline-flex flex-wrap justify-end gap-1">
         {isComfy && provider && <ComfyUse id={`${provider.id}/${l.id}`} services={does(l)} />}
         {allowed.length > 1 && <Button look="quiet" className={cx('!px-1.5 !py-0 text-[13px]', !l.on && 'invisible')} aria-label={`Change what ${l.id} does`} onClick={() => setChanging(changing === l.id ? '' : l.id)}>{changing === l.id ? 'Done' : 'Change'}</Button>}
-        {isComfy && !!mine.view?.folder && !l.id.startsWith('workflow/') && <Button look="quiet" className="!px-1.5 !py-0 text-[13px]" aria-label={`Delete ${l.id} from the disk`} onClick={() => setDeleting(l.id)}>Delete</Button>}
+        {isComfy && !!mine.view?.folder && !l.id.startsWith('workflow/') && <Button look="quiet" className="!px-1.5 !py-0 text-[13px]" aria-label={`Delete ${l.id} from the disk`} onClick={() => setDeleting([l.id])}>Delete</Button>}
       </span>) }] satisfies Column<ModelLine>[] : []),
   ];
   const list = (
@@ -355,12 +357,13 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
         <Button onClick={() => setDialog('manual')}>Add by hand</Button>
         {!mine.view?.models.length && <Button look={offered || quiet === 'asking' ? 'plain' : 'main'} busy={state.busy === 'load'} disabled={!!state.busy} onClick={() => void look()}>{offered || quiet ? 'Load again' : 'Test and load models'}</Button>}
       </>}>
-        {isComfy && <p className="-mt-2 mb-4 max-w-[100ch] text-muted">These are on your disk. A switch that is on means the Hub has the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
+        {isComfy && <p className="-mt-2 mb-4 text-muted">These are on your disk. A switch that is on means the Hub has the model; nothing is loaded by it. Which one makes your pictures and videos is chosen with Use.</p>}
         {lines.length > 0 && <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {which}
             <Input aria-label="Search models" placeholder="Search" className="!w-auto min-w-40 flex-1" value={search} onChange={(e) => setSearch(e.target.value)} />
             <AllSwitches rows={shown} onSwitch={every} />
+            {isComfy && !!mine.view?.folder && <Button disabled={!picked.list.length} onClick={() => setDeleting(picked.list)}>Delete selected{picked.list.length > 0 && ` (${picked.list.length})`}</Button>}
           </div>
           {has_.length > 1 && <div className="mb-3"><Filters label="What a model has to do" value={kinds} onChange={setKinds}
             options={has_.map((k) => ({ id: k, name: SERVICE_LABELS[k], count: lines.filter((l) => does(l).includes(k)).length, title: `Only those that do ${SERVICE_LABELS[k]}. Press more than one for models that do all of them.` }))} /></div>}
@@ -368,7 +371,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
         {!lines.length && <p className="text-muted">Load the models of this provider, then turn on those you want in the Hub.</p>}
         {!isComfy && lines.length > 0 && <p className="-mt-1 mb-3 text-[13px] text-muted">Those that are on come under Models in use. There you choose which of them the Playground and your programs see.</p>}
         {isComfy && !!mine.view?.missing.length && <p className="mb-2 text-[13px] text-warn">! {mine.view.missing.map(([id, name]) => `${id} also needs ${name}`).join('; ')}.</p>}
-        {lines.length > 0 && <DataTable id={`models-${isComfy ? 'comfy' : 'all'}`} label="Models" rows={shown} columns={columns} keyOf={(l) => l.id} of={`${which_} ${kinds} ${search}`} empty="Nothing here. Look under another tab, or press fewer filters." />}
+        {lines.length > 0 && <DataTable id={`models-${isComfy ? 'comfy' : 'all'}`} label="Models" rows={shown} columns={columns} keyOf={(l) => l.id} of={`${which_} ${kinds} ${search}`} {...(isComfy && !!mine.view?.folder && { picked })} empty="Nothing here. Look under another tab, or press fewer filters." />}
         {lines.some((l) => l.price ?? l.catalogPrice) && <p className="mt-2 text-[13px] text-muted">Prices are in $ per million tokens, in and out, and approximate. {preset.pricing_url && <Link url={preset.pricing_url}>Prices of the provider</Link>}</p>}
       </Card>
   );
@@ -399,6 +402,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
       {own ? <>
         <SpeechHere engine={preset.id} name={preset.name} {...(!provider && { onAdd: async () => { const made = await api.quickAdd(preset.id, ''); await reload(); return made; }, onAdded })} />
         {provider?.preset === 'moss' && <OwnVoices />}
+        {provider?.models[0] && !['parakeet', 'whisper', 'cohere-nano'].includes(preset.id) && <EngineVoices engine={preset.id} model={`${provider.id}/${provider.models[0].id}`} />}
         {provider && <>{connection}{list}{remove}</>}
       </> : isComfy || provider ? (
         <Tabs label={title} open={tab} onOpen={setTab} tabs={tabs}>
@@ -416,7 +420,7 @@ function Editor({ provider, preset, another, onAdded, onAnother, onDone }:
           </div>
         </Tabs>
       ) : <>{connection}{list}</>}
-      {deleting && <DeleteModel id={deleting} name={whatIs(deleting)?.name ?? deleting} onClose={() => setDeleting('')} onDone={() => { setModels((all) => all.filter((m) => m.id !== deleting)); void mine.look(); void reload(); void look(); }} />}
+      {deleting && <DeleteModel ids={deleting} name={deleting.length > 1 ? `${deleting.length} models` : whatIs(deleting[0]!)?.name ?? deleting[0]!} onClose={() => setDeleting(null)} onDone={() => { setModels((all) => all.filter((m) => !deleting.includes(m.id))); picked.clear(); void mine.look(); void reload(); void look(); }} />}
       {dialog === 'manual' && <Manual allowed={allowed} onClose={() => setDialog(null)} onAdd={(m) => { put(m); setDialog(null); }} />}
       {dialog === 'delete' && provider && (
         <Confirm title={`Delete ${provider.name}?`} text="Its key and its model choices are deleted here. Your account with the provider stays." action="Delete"

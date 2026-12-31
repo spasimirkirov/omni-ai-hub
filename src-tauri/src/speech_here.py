@@ -36,7 +36,7 @@ if device == "cpu":
 # Whisper runs in whisper.cpp where there is a build of it (speech.rs), Cohere in transcribe.cpp, everything else on ONNX Runtime.
 CPP = next(iter(glob.glob(f"{glob.escape(folder)}/whisper-cpp-{'cpu' if device == 'cpu' else 'vulkan'}*/**/whisper-server.exe", recursive=True)), "") if engine == "whisper" else ""
 
-if not CPP and engine != "cohere-nano":
+if not CPP and engine not in ("cohere-nano", "pocket"):
     import onnxruntime
 
     WANTED = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "gpu": "WebGpuExecutionProvider"}[device]
@@ -123,6 +123,33 @@ def files(parts, kind):
         yield from (written(audio, rate, kind) for audio, rate in parts)
     elif parts := list(parts):
         yield written(np.concatenate([audio for audio, _ in parts]), parts[0][1], kind)
+
+
+def slower(parts, speed, rate):
+    """The model has no speed of its own; the height of the voice stays."""
+    graph = av.filter.Graph()
+    source = graph.add_abuffer(sample_rate=rate, format="flt", layout="mono", time_base=Fraction(1, rate))
+    change, sink = graph.add("atempo", str(speed)), graph.add("abuffersink")
+    source.link_to(change)
+    change.link_to(sink)
+    graph.configure()
+
+    def ready():
+        while True:
+            try:
+                yield graph.pull().to_ndarray().ravel().astype(np.float32), rate
+            except (av.BlockingIOError, av.EOFError):
+                return
+
+    at = 0
+    for audio, _ in parts:
+        frame = av.AudioFrame.from_ndarray(audio[None], format="flt", layout="mono")
+        frame.sample_rate, frame.pts, frame.time_base = rate, at, Fraction(1, rate)
+        at += len(audio)
+        graph.push(frame)
+        yield from ready()
+    graph.push(None)
+    yield from ready()
 
 
 def sentences(text):
@@ -335,32 +362,6 @@ elif engine == "moss":
                     found.append(part)
         return found
 
-    def slower(parts, speed):
-        """The model has no speed of its own; the height of the voice stays."""
-        graph = av.filter.Graph()
-        source = graph.add_abuffer(sample_rate=RATE, format="flt", layout="mono", time_base=Fraction(1, RATE))
-        change, sink = graph.add("atempo", str(speed)), graph.add("abuffersink")
-        source.link_to(change)
-        change.link_to(sink)
-        graph.configure()
-
-        def ready():
-            while True:
-                try:
-                    yield graph.pull().to_ndarray().ravel().astype(np.float32), RATE
-                except (av.BlockingIOError, av.EOFError):
-                    return
-
-        at = 0
-        for audio, _ in parts:
-            frame = av.AudioFrame.from_ndarray(audio[None], format="flt", layout="mono")
-            frame.sample_rate, frame.pts, frame.time_base = RATE, at, Fraction(1, RATE)
-            at += len(audio)
-            graph.push(frame)
-            yield from ready()
-        graph.push(None)
-        yield from ready()
-
     def spoken(text, codes):
         for n, part in enumerate(sentences(text)):
             if not any(c.isalnum() for c in part):
@@ -390,7 +391,84 @@ elif engine == "moss":
             with open(f"{folder}/own/{voice}.json", encoding="utf-8") as file:
                 ready_voices[voice] = json.load(file)["codes"]
         parts = spoken(text, ready_voices[voice])
-        return parts if abs(speed - 1) < 0.02 else slower(parts, speed)
+        return parts if abs(speed - 1) < 0.02 else slower(parts, speed, RATE)
+
+elif engine == "pocket":
+    import http.client
+    import secrets
+    import socket
+    import subprocess
+    import time
+
+    PROGRAM = next(p for p in glob.glob(f"{glob.escape(folder)}/pocket-tts-*/**/pocket-tts*", recursive=True) if os.path.isfile(p) and os.path.basename(p) in ("pocket-tts.exe", "pocket-tts"))
+    server, port, at_hand = None, 0, None
+
+    def started(language, voice):
+        """Its own server, with the model of one language at a time."""
+        global server, port, at_hand
+        if at_hand == language and server.poll() is None:
+            return
+        if server:
+            server.kill()
+            server.wait()
+        place = f"{folder}/{language}"
+        with open(f"{place}/config.yaml", encoding="utf-8") as file:
+            lines = file.read().splitlines()
+        # It takes its files from here and asks nobody for them.
+        paths = {"weights_path:": f"{place}/model.safetensors", "tokenizer_path:": f"{place}/tokenizer.json"}
+        lines = [next((line[: line.index(k)] + k + " " + json.dumps(v) for k, v in paths.items() if line.strip().startswith(k)), line) for line in lines if not line.startswith("weights_path_without")]
+        with open(f"{place}/here.yaml", "w", encoding="utf-8") as file:
+            file.write("\n".join(lines))
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        how = [PROGRAM, "serve", "--host", "127.0.0.1", "--port", str(port), "--config", f"{place}/here.yaml", "--default-voice", voice]
+        # Half the memory, and quicker too, but not on the processors without AVX2.
+        if "-v2" not in PROGRAM:
+            how.append("--quantize")
+        # It ends with this program: the Hub keeps both in one job.
+        server = subprocess.Popen(how, env={**os.environ, "RAYON_NUM_THREADS": str(THREADS), "HF_HUB_OFFLINE": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        at_hand = language
+
+    def pocket(text, language, voice):
+        path = f"{folder}/{language}/embeddings/{voice}.safetensors"
+        started(language, path)
+        with open(path, "rb") as file:
+            speaker = file.read()
+        edge = secrets.token_hex(16)
+        body = f'--{edge}\r\nContent-Disposition: form-data; name="text"\r\n\r\n{text}\r\n--{edge}\r\nContent-Disposition: form-data; name="voice_wav"; filename="voice.safetensors"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        for _ in range(1200):
+            if server.poll() is not None:
+                raise RuntimeError("its program did not start here")
+            link = http.client.HTTPConnection("127.0.0.1", port, timeout=110)
+            try:
+                link.connect()
+                break
+            except OSError:
+                time.sleep(0.05)
+        try:
+            link.request("POST", "/tts", body.encode() + speaker + f"\r\n--{edge}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={edge}"})
+            said = link.getresponse()
+            if said.status != 200:
+                raise RuntimeError(f"its program answered {said.status}")
+            # The head of a wav file.
+            said.read(44)
+            left = b""
+            while piece := said.read1(65536):
+                piece = left + piece
+                even = len(piece) // 2 * 2
+                left = piece[even:]
+                yield np.frombuffer(piece[:even], "<i2").astype(np.float32) / 32768, 24000
+        finally:
+            # Who stops listening stops it.
+            link.close()
+
+    def speak(text, voice, speed, _):
+        language, voice = voice.split("/")
+        # It loses sounds beside these.
+        text = " ".join(text.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "„": '"', "–": ",", "—": ","})).split())
+        parts = pocket(text, language, voice)
+        return parts if abs(speed - 1) < 0.02 else slower(parts, speed, 24000)
 
 else:
     RATE = 16000
@@ -513,7 +591,7 @@ def answer(ask):
             raise ValueError("this recording could not be read") from None
         return {"text": hear(recording, ask["language"])}
     made = False
-    for part in files(speak(ask["text"], ask["voice"], ask["speed"], ask.get("language", "")), ask["format"]):
+    for part in files(speak(ask["text"], ask["file"] if engine == "pocket" else ask["voice"], ask["speed"], ask.get("language", "")), ask["format"]):
         if part:
             made = True
             say({"part": base64.b64encode(part).decode()})

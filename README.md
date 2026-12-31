@@ -44,7 +44,7 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Venice AI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Cohere Nano, Ollama and LM Studio on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Pocket TTS, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Cohere Nano, Ollama and LM Studio on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio or Ollama. The Hub finds LM Studio and Ollama by itself when they run, and
@@ -70,7 +70,7 @@ leaves it running in the tray.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
-- **Voices and hearing on this computer:** Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet, Whisper and Cohere Nano understand, without internet, on the processor or a
+- **Voices and hearing on this computer:** Pocket TTS comes with the Hub and steps in when another voice fails; Kokoro, Piper, Supertonic, MOSS and Kitten speak too, Parakeet, Whisper and Cohere Nano understand, without internet, on the processor or a
   graphics card. [How it works](docs/voice.md#on-this-computer)
 - **Your own voice:** record some seconds, and MOSS speaks 20 languages with it. [How it works](docs/voice.md#a-voice-of-your-own)
 - **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the

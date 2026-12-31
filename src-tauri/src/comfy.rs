@@ -988,7 +988,6 @@ impl Comfy {
         *self.working.lock().unwrap() > 0
     }
 
-    /// After so many idle minutes our copy ends.
     /// Looks at one that runs already; it is not started for this, and its rest is not put off.
     pub async fn notice_new(&self) {
         let Some(provider) = mine(&self.store.config()).cloned() else { return };
@@ -1002,12 +1001,27 @@ impl Comfy {
         }
     }
 
+    /// After so many idle minutes our copy ends.
     pub async fn rest_when_idle(&self, minutes: u64) {
         let idle = !self.is_working();
         let mut up = self.up.lock().await;
         if idle && minutes > 0 && up.as_ref().is_some_and(|u| !u.open && u.asked.elapsed() > Duration::from_secs(minutes * 60)) {
             info!("ComfyUI on port {} ends: nobody asks for it", up.as_ref().map_or(0, |u| u.port));
             up.take();
+        }
+    }
+
+    /// No open program needs it: our copy ends. One the user opened stays and only forgets its models.
+    pub async fn not_needed(&self) {
+        let mut up = self.up.lock().await;
+        if self.is_working() {
+            return;
+        }
+        if up.as_ref().is_some_and(|u| !u.open) {
+            info!("ComfyUI ends: the programs that used it are closed");
+            up.take();
+        } else if let Some(provider) = mine(&self.store.config()) {
+            self.free(provider).await;
         }
     }
 

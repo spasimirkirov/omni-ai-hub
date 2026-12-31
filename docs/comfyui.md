@@ -70,7 +70,7 @@ looked up in Civitai when you open a pack. Take away what you do not want and pr
 **Delete** beside a model under **Models** removes its files from the disk for good, together with the LoRAs, the text encoder and the VAE only it uses. The whole list is shown
 first, with sizes. What another model you have, or a saved workflow, uses stays; so does everything when you have a model the Hub does not know.
 What earlier models left behind is shown on the same page: **Look and delete**.
-A LoRA alone is deleted with the bin beside it, under **LoRAs**, or a whole group with **Delete all**.
+A LoRA alone is deleted with the bin beside it, under **LoRAs**, or tick several, or a whole group with **Select all**, and press **Delete selected**. Models can be ticked and deleted together in the same way.
 
 ## LoRAs
 

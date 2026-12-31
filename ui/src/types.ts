@@ -63,6 +63,9 @@ export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 /** A download that goes on, or that ended with a problem. */
 export interface Job { id: string; done: number; size: number; problem: string | null }
 /** A voice made from a recording. `by`: the program that made it, '' = the user. */
+/** `size` 0: it comes with the model. `licence` '': the one of the model. */
+export interface ShelfVoice { id: string; name: string; language: string; gender: string; licence: string; from: string; size: number; here: boolean }
+export interface SpeechShelf { languages: { code: string; size: number; here: boolean; voices: number }[]; voices: ShelfVoice[] }
 export interface OwnVoice { id: string; name: string; by: string }
 /** Where voices and hearing of this computer run (src-tauri/src/speech.rs). */
 export interface SpeechView { runs_on: string; language: string | null; devices: { id: string; name: string; note: string }[]; progress: { note: string; done: number; size: number } }

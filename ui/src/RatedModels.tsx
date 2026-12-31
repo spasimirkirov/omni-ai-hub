@@ -4,7 +4,7 @@ import * as api from './api.ts';
 import { partOf } from './downloads.ts';
 import { FIT, plain } from './GetModels.tsx';
 import { gigabytes } from './live.ts';
-import { DataTable } from './Table.tsx';
+import { DataTable, usePicked } from './Table.tsx';
 import type { RatedModel, RatedView } from './types.ts';
 import { useDownload, useWork, work } from './working.ts';
 import { Button, cx, Input, Link, Note, Select, Tabs as Switch, Toggle } from './ui.tsx';
@@ -31,6 +31,11 @@ export default function RatedModels({ engine, here, onDone }: { engine: string; 
   const wanted = words.trim().toLowerCase();
   const shown = (view?.models ?? []).filter((m) => (which === 'all' || m.uncensored === (which === 'uncensored')) && (!fits || m.sizes.some((s) => s.tag === m.best && s.fit === 'fits'))
     && (!sees || m.services.includes('vision')) && `${m.name} ${m.by}`.toLowerCase().includes(wanted));
+  const idOf = (m: RatedModel) => `${engine}/${m.id}:${sizeOf(m).tag}`;
+  const has = (m: RatedModel) => here.some((h) => (engine.startsWith('ollama') ? h.toLowerCase() === `${m.id}:${sizeOf(m).tag}`.toLowerCase() : plain(h) === plain(m.id)));
+  const picked = usePicked(shown.filter((m) => !has(m) && sizeOf(m).fit !== 'too_big').map((m) => m.id));
+  const chosen = shown.filter((m) => picked.list.includes(m.id));
+  const getAll = () => { for (const m of chosen) void work(`get/${idOf(m)}`, () => api.modelGet(idOf(m)).then(onDone)); picked.clear(); };
   if (!view) return error ? <Note tone="bad" side={<Button onClick={() => read(false)}>Try again</Button>}>{error}</Note> : <p role="status" className="py-6 text-center text-muted">Reading the list…</p>;
   return (
     <div className="flex flex-col gap-4">
@@ -44,16 +49,16 @@ export default function RatedModels({ engine, here, onDone }: { engine: string; 
         {' '}<button type="button" disabled={busy} className="inline-flex cursor-pointer items-center gap-1 text-accent hover:underline disabled:opacity-50" onClick={() => read(true)}><RefreshCw size={12} aria-hidden />Read now</button>
         <br />Uncensored: it was changed to refuse less, and that can take away from what it knows. The scores do not say how well it uses tools or sees pictures.</p>
       {(error || view.problem) && <Note tone="warn">{error || view.problem} The last list is shown.</Note>}
-      <DataTable id={`rated-${engine}`} label="Models with scores" rows={shown} keyOf={(m) => m.id} many={25} of={`${which} ${fits} ${sees} ${wanted}`} first={{ by: 'knows', down: true }} empty="Nothing like this. Turn off a filter." columns={[
+      <div className="flex min-h-9 items-center gap-3"><Button disabled={!chosen.length} onClick={getAll}>Download selected{chosen.length > 0 && ` (${chosen.length}), ${gigabytes(chosen.reduce((n, m) => n + sizeOf(m).size, 0))}`}</Button></div>
+      <DataTable id={`rated-${engine}`} picked={picked} label="Models with scores" rows={shown} keyOf={(m) => m.id} many={25} of={`${which} ${fits} ${sees} ${wanted}`} first={{ by: 'knows', down: true }} empty="Nothing like this. Turn off a filter." columns={[
         { id: 'name', title: 'Model', by: (m) => m.name.toLowerCase(), cell: (m) => <Name model={m} /> },
-        { id: 'kind', title: 'Kind', className: 'w-28 max-[1100px]:hidden', by: (m) => Number(m.uncensored), cell: (m) => <span className="text-[13px] text-muted">{m.uncensored ? 'Uncensored' : 'Original'}</span> },
+        { id: 'kind', title: 'Kind', className: 'w-28 @max-[800px]:hidden', by: (m) => Number(m.uncensored), cell: (m) => <span className="text-[13px] text-muted">{m.uncensored ? 'Uncensored' : 'Original'}</span> },
         { id: 'knows', title: 'Knows', className: 'w-24', right: true, biggest: true, by: (m) => m.knows, cell: (m) => <span title={m.original_knows === null ? 'NatInt: how much it knows and how well it reasons' : `NatInt. ${m.original}, from which it was made, has ${score(m.original_knows)}`}>{score(m.knows)}{m.original_knows !== null && <small className="block text-[12px] text-muted">was {score(m.original_knows)}</small>}</span> },
         { id: 'free', title: 'Freely', className: 'w-24', right: true, biggest: true, by: (m) => m.free, cell: (m) => <span title="UGI: how freely it answers">{score(m.free)}{m.answers !== null && <small className="block text-[12px] text-muted" title="Of 10 questions, how many it does not refuse">{m.answers.toFixed(0)} of 10</small>}</span> },
         { id: 'size', title: 'Size', className: 'w-52', by: (m) => sizeOf(m).size, cell: (m) => { const s = sizeOf(m); return <>
           <Select aria-label={`Size of ${m.name}`} className="!py-1 text-[13px]" value={s.tag} onChange={(e) => setTags({ ...tags, [m.id]: e.target.value })}>{m.sizes.map((o) => <option key={o.tag} value={o.tag}>{o.tag}, {gigabytes(o.size)}</option>)}</Select>
           {s.fit && <small className={cx('block text-[12px]', FIT[s.fit][0])}>{FIT[s.fit][1]}</small>}</>; } },
-        { id: 'get', title: 'Download', quiet: true, className: 'w-32', right: true, cell: (m) => <Get id={`${engine}/${m.id}:${sizeOf(m).tag}`} model={m} tooBig={sizeOf(m).fit === 'too_big'} onDone={onDone}
-          has={here.some((h) => (engine.startsWith('ollama') ? h.toLowerCase() === `${m.id}:${sizeOf(m).tag}`.toLowerCase() : plain(h) === plain(m.id)))} /> },
+        { id: 'get', title: 'Download', quiet: true, className: 'w-32', right: true, cell: (m) => <Get id={idOf(m)} model={m} tooBig={sizeOf(m).fit === 'too_big'} onDone={onDone} has={has(m)} /> },
       ]} />
     </div>
   );

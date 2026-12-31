@@ -2,7 +2,7 @@
 //! user's own (an alias) or the models chosen for an ability, one after another until one works.
 //!
 //! A model asked for as "<provider>/<model>" is never swapped for another, but a voice that cannot speak leaves the
-//! text to Piper: better another voice than none.
+//! text to Pocket TTS or Piper: better another voice than none.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -190,35 +190,36 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
     }
 }
 
-/// Voices: Piper, the lightest here, speaks when the chosen one cannot. Only when it is on and a voice of it
-/// for this language is here already: nothing is downloaded for it.
-pub fn or_piper(state: &AppState, caller: &Caller, found: Result<Route, UpstreamError>, language: Option<&str>, text: &str) -> Result<Route, UpstreamError> {
+/// Voices: Pocket TTS speaks when the chosen one cannot, and Piper what that does not speak. Only one that is on and
+/// has a voice for this language here already: nothing is downloaded for it.
+pub fn or_spare(state: &AppState, caller: &Caller, found: Result<Route, UpstreamError>, language: Option<&str>, text: &str) -> Result<Route, UpstreamError> {
     let need = Need { service: "tts", ..Default::default() };
-    let here = state.speech.get().map(|s| crate::media::spoken_in(&s.here("piper", None))).unwrap_or_default();
-    let speaks = match language {
-        Some(language) => here.contains(&crate::language::short(language)),
-        None => crate::language::one_of(text, &here).is_some(),
-    };
-    if state.pal() || !caller.allows_service("tts") || !speaks {
-        return found;
-    }
+    let Some(speech) = state.speech.get().filter(|_| !state.pal() && caller.allows_service("tts")) else { return found };
     let config = state.store.config();
-    let ids = config.providers.iter().filter(|p| p.preset == "piper").flat_map(|p| p.models.iter().map(move |m| format!("{}/{}", p.id, m.id)));
-    let Some(piper) = ids.filter(|id| caller.allows_model(id)).find_map(|id| target(state, &id, need).ok()) else { return found };
+    let there = |preset: &'static str| {
+        let ids = config.providers.iter().filter(|p| p.preset == preset).flat_map(|p| p.models.iter().map(move |m| format!("{}/{}", p.id, m.id)));
+        let target = ids.filter(|id| caller.allows_model(id)).find_map(|id| target(state, &id, need).ok())?;
+        Some((target, crate::media::spoken_in(&speech.here(preset, None))))
+    };
+    let spares: Vec<_> = crate::speech::SPARES.into_iter().filter_map(there).collect();
+    // Of all they speak together, so that one language is not taken for another.
+    let all: Vec<String> = spares.iter().flat_map(|(_, spoken)| spoken.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let Some(spoken) = language.map(crate::language::short).or_else(|| crate::language::one_of(text, &all)) else { return found };
+    let Some((spare, _)) = spares.into_iter().find(|(_, speaks)| speaks.contains(&spoken)) else { return found };
     match found {
         Ok(mut route) => {
-            if !route.targets.iter().any(|t| t.id() == piper.id()) {
+            if !route.targets.iter().any(|t| t.id() == spare.id()) {
                 // The others failed a moment ago: a program is not kept waiting for them with every sentence.
                 if caller.app().is_some() && route.targets.iter().all(|t| state.health.resting(&t.id())) {
-                    route.targets.insert(0, piper);
+                    route.targets.insert(0, spare);
                 } else {
-                    route.last = Some(piper);
+                    route.last = Some(spare);
                 }
             }
             Ok(route)
         }
         Err(error) if matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found" | "missing_api_key") => {
-            Ok(Route { targets: vec![piper], alias: Some("tts".into()), last: None, agent: None })
+            Ok(Route { targets: vec![spare], alias: Some("tts".into()), last: None, agent: None })
         }
         Err(error) => Err(error),
     }
@@ -268,6 +269,7 @@ where
             continue;
         }
         call.asks(target);
+        state.presence.uses(&call.row.app, &target.id(), &call.row.kind);
         let work = ask(target.clone());
         let answer = match call.here() {
             Some(here) => here.run(work).await.unwrap_or_else(|| Err(UpstreamError::stopped())),

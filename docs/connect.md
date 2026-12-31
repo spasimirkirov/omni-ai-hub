@@ -17,6 +17,7 @@ Your program needs no keys of providers and no list of models.
 | You want | Request | Part |
 |---|---|---|
 | to be connected | `hub.json`, `POST /connect` | [1 to 3](#1-find-omni-ai-hub) |
+| to have models loaded when a conversation begins, and out of the memory after it | `/v1/hub/presence` | [5](#say-that-your-program-is-open-and-what-it-needs) |
 | to know what can be used now | `GET /v1/hub`, `GET /v1/models` | [4](#4-use-it), [5](#5-see-what-the-hub-gives-you) |
 | to let the user change the model, and to keep your voice and settings | `POST /v1/hub/open`, `PUT /v1/hub/abilities/{id}` | [5](#one-choice-for-all-programs) |
 | to list, download, load and unload models | `GET /v1/hub/models`, `POST /v1/hub/requests`, `/v1/hub/load`, `/v1/hub/unload` | [6](#6-get-and-control-models) |
@@ -239,6 +240,41 @@ The user should not have to look for things in two programs. Give the Hub one ta
 - What is switched on here must also reach your model: put the tools of `/mcp` in its request ([part 7](#7-use-the-shared-tools)), and let it take enough steps. A browser needs about 15 for one thing.
 - When a tool of the Hub and one of your own do the same, offer the model one of them.
 
+### Say that your program is open, and what it needs
+
+The Hub keeps a model in memory while a program needs it, and gives the memory back when none does. For that it has to know two things: that you are open, and when a conversation begins and ends.
+
+```http
+GET /v1/hub/presence                                      hold it open while your program runs
+PUT /v1/hub/presence   { "needs": ["chat", "stt", "tts"] }     each time that changes; [] when you are idle
+```
+
+**The connection** is an event stream (`text/event-stream`) that only says `: here` every 15 seconds. Read it and throw it away. When it closes, the Hub knows that your
+program is gone, also after a crash, so there is nothing to send at the end.
+
+- Open it once your program is connected, with **no time limit for reading**, one for the whole program. It closed? The Hub was closed or started again: find it again, open a new
+  one and send your needs again, not more often than every few seconds. Never start the Hub for it.
+- `404`: an older Hub, do without. `405` to `PUT`: it knows only the connection. `403 not_a_program`: a key that several programs may share.
+
+**What you need** is the whole list each time, with the `id`s of `abilities`. `204` is the answer; `409 not_open`: hold the connection first.
+
+| Moment | Send |
+|---|---|
+| Your program starts, or nothing happens | `{ "needs": [] }` |
+| A spoken conversation begins: a button, a wake word, a call | `{ "needs": ["chat", "stt", "tts"] }` |
+| It ends: hung up, "stop", or silence for as long as you decide | `{ "needs": [] }` |
+| A written conversation | nothing, or `["chat"]` while the user writes in it |
+| A picture or a video | nothing: the request says it. `["images"]` only while the user makes one after another |
+
+- **What begins is loaded at once**, so that the first word does not wait. When you will ask for a certain voice or model, name it, so that this one is loaded: `"models": ["supertonic/supertonic-3"]`.
+- While it is on your list a model stays, also when nobody says a word for an hour.
+- **What ends leaves 20 seconds later**, unless another open program needs it. What is at work is never cut off.
+- A single request outside of your list is always answered. Its model stays five minutes after it for chat, two for voices, hearing, pictures and videos.
+- Models for decisions, embeddings and reranking are small: they stay while your program is open.
+- **Listen for a wake word with something of your own**, not with `stt` of the Hub: else the hearing model never rests.
+- A program that never sends `needs` keeps what it has used until it closes. One without a connection keeps it for as long as the user has set under **Hardware Usage**, "Leave the memory when idle".
+- Models the Hub was never asked for are not touched. With "One model for each thing" turned off, those in Ollama and LM Studio are left alone.
+
 ### When several programs ask at once
 
 Nobody is refused: the Hub puts the questions in a line, and yours waits until its turn comes. You do nothing for it.
@@ -317,7 +353,7 @@ POST /v1/hub/requests
 { "model": "ollama/gemma4:e4b" }        or        { "model": "piper/piper", "language": "bg" }
 ```
 
-For Piper every voice is a file of its own: say the `language`, or the `voice`, to have the right one. The Hub downloads it, adds what
+For Piper every voice is a file of its own, for Pocket TTS every language: say the `language`, or the `voice`, to have the right one. The Hub downloads it, adds what
 is missing (such as Ollama as a provider) and turns the model on. It is not put in use for anybody: choose it with
 [`PUT /v1/hub/abilities/{id}`](#change-the-model-from-your-program), or let the user do it.
 
@@ -473,8 +509,8 @@ POST /v1/audio/speech
   if it speaks it, the user's voice for it, any voice that speaks it. When the model in use does not speak the language and one of its
   backups does, the backup speaks. This works for the voices of this computer, Edge and TikTok (`"auto": true` in
   `GET /v1/audio/voices`); the others need a voice.
-- **If the voice fails**, also one your request names, its backups speak, and after them Piper, when the user has it on and a voice of it for
-  this language is downloaded. `x-omni-model` says who spoke. So do not build a fallback of your own (from 0.11.0).
+- **If the voice fails**, also one your request names, its backups speak, and after them Pocket TTS, which comes with the Hub, or Piper for a
+  language that is not here in Pocket TTS. `x-omni-model` says who spoke. So do not build a fallback of your own (from 0.11.0).
 - `language` (`"bg"`, `"pt-BR"`) says it for sure. Send it when you know it: two words are hard to tell.
 - A person with one voice in all languages: `supertonic/supertonic-3`, whose voices speak 31. Characters: `kitten/kitten-tts-2-mini`, with a
   grandmother, an officer, a blues singer and others. A person with a voice of their own in a request: name `model` and `voice`.
@@ -503,7 +539,7 @@ The user knows the languages, not the makers of voices. `GET /v1/hub/voices?lang
 
 ### A voice from a recording
 
-Only MOSS copies a voice on this computer; Kokoro, Piper, Supertonic, Kitten, Edge and TikTok speak with their own voices. With MOSS (`moss/moss-tts-nano`, [install it](#download) if it is missing) your program can have voices of its own:
+Only MOSS copies a voice on this computer; Pocket TTS, Kokoro, Piper, Supertonic, Kitten, Edge and TikTok speak with their own voices. With MOSS (`moss/moss-tts-nano`, [install it](#download) if it is missing) your program can have voices of its own:
 
 ```http
 POST /v1/audio/voices            multipart: name, file (5 to 20 seconds of one person speaking), consent=true
@@ -550,7 +586,7 @@ POST /v1/chat/completions
 | You send | Who answers |
 |---|---|
 | nothing, or a word: `chat`, `vision`, `image`, `tts`, `stt`, `decision`, `embeddings`, `rerank`, `video` | what your program has chosen for it, else what the user has. If it fails, its backups |
-| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another, except a voice that cannot speak ([Piper](#8-voices-and-hearing-from-the-hub) does). If it is gone from the Hub, a connected program gets what the user has in use, for chat, pictures and hearing (with `one_choice`; `404` before 0.11.0) |
+| `ollama-local/gemma4:e4b`, an `id` of `GET /v1/models` | only this one. It is never quietly swapped for another, except a voice that cannot speak ([Pocket TTS or Piper](#8-voices-and-hearing-from-the-hub) does). If it is gone from the Hub, a connected program gets what the user has in use, for chat, pictures and hearing (with `one_choice`; `404` before 0.11.0) |
 | a name the user made up, such as `fast` | the models the user put behind it |
 
 - The answer's header `x-omni-model` says which model it was, `x-omni-attempts` how many were asked.

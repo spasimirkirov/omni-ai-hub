@@ -176,17 +176,35 @@ export function LeftOver({ models }: { models: number }) {
 }
 
 /** Deletes a model from the disk, with what only it uses: LoRAs, text encoder, VAE. Every file is shown first. */
-export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
-  const [going, setGoing] = useState<ModelFiles | null>(null);
+export function DeleteModel({ ids, name, onClose, onDone }: { ids: string[]; name: string; onClose: () => void; onDone: () => void }) {
+  const [each, setEach] = useState<ModelFiles[] | null>(null);
   const [error, setError] = useState('');
   const [loras, setLoras] = useState(true);
   const [parts, setParts] = useState(true);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.comfyModelFiles(id).then(setGoing, (e) => setError(api.errorText(e))); }, [id]);
+  const wanted = ids.join('\n');
+  useEffect(() => { Promise.all(wanted.split('\n').map(api.comfyModelFiles)).then(setEach, (e) => setError(api.errorText(e))); }, [wanted]);
+  const going = each && {
+    files: each.flatMap((m) => m.files).filter((f, i, all) => all.findIndex((o) => o.path === f.path) === i),
+    shared: [...new Set(each.flatMap((m) => m.shared))], workflows: [...new Set(each.flatMap((m) => m.workflows))],
+  };
   const its = going?.files.filter((f) => f.kind === 'LoRA') ?? [];
   const others = going?.files.filter((f) => f.kind === 'text encoder' || f.kind === 'VAE') ?? [];
   const files = going?.files.filter((f) => f.kind === 'model' || (f.kind === 'LoRA' ? loras : parts)) ?? [];
-  const go = () => { setBusy(true); setError(''); api.comfyModelDelete(id, files.map((f) => f.path)).then(() => { onDone(); onClose(); }, (e) => { setError(api.errorText(e)); setBusy(false); }); };
+  const go = async () => {
+    setBusy(true);
+    setError('');
+    const left = new Set(files.map((f) => f.path));
+    try {
+      for (const [i, id] of ids.entries()) {
+        // A file two of them have goes with the first.
+        const its = each![i]!.files.map((f) => f.path).filter((p) => left.delete(p));
+        if (its.length) await api.comfyModelDelete(id, its);
+      }
+      onDone();
+      onClose();
+    } catch (e) { setError(api.errorText(e)); setBusy(false); onDone(); }
+  };
   return (
     <Modal title={`Delete ${name}?`} onClose={onClose}>
       <div className="flex min-h-32 flex-col gap-3">
@@ -202,7 +220,7 @@ export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: s
         </>}
       </div>
       <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button>
-        <Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete{files.length > 0 && `, ${fileSize(together(files))}`}</Button></div>
+        <Button look="danger" busy={busy} disabled={!files.length} onClick={() => void go()}>Delete{files.length > 0 && `, ${fileSize(together(files))}`}</Button></div>
     </Modal>
   );
 }
@@ -215,7 +233,7 @@ export function ComfyGet({ comfy }: { comfy: ComfyState }) {
   const stop = (id: string) => void api.comfyCancel(id).then(comfy.look);
   return (
     <>
-      <p className="mb-3 max-w-[100ch] text-muted">More models, only if you want them: one for pictures is enough. “Fits” means that your graphics card can hold it. What you download appears under Models.</p>
+      <p className="mb-3 text-muted">More models, only if you want them: one for pictures is enough. “Fits” means that your graphics card can hold it. What you download appears under Models.</p>
       <ul className="divide-y divide-line rounded-2xl border border-line bg-panel px-5 py-1">
         {view.sets.map((s) => {
           const [fit, tone] = FITS[s.fit];

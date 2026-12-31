@@ -509,6 +509,25 @@ async fn add_with(hub: &Hub, preset: &str, change: KeyChange) -> Answer<Provider
     hub.save_provider(hub.provider_from(&draft)?, &change, &key)
 }
 
+/// The voice that comes with the Hub: got once, in the background. Without internet it is tried at the next start.
+async fn own_voice(hub: &Hub) {
+    if hub.store.config().settings.own_voice {
+        return;
+    }
+    match add_known(hub, crate::speech::POCKET, String::new()).await {
+        Ok(_) => {
+            let _ = hub.store.update(|config| {
+                config.settings.own_voice = true;
+                Ok(())
+            });
+            if let Ok(speech) = hub.speech() {
+                speech.leave(crate::speech::POCKET);
+            }
+        }
+        Err(problem) => warn!("Pocket TTS is not here yet: {problem}"),
+    }
+}
+
 /// The user signs in in the browser and the key comes by itself: nothing to copy.
 #[tauri::command]
 async fn openrouter_sign_in(app: AppHandle, hub: State<'_, Hub>) -> Answer<ProviderView> {
@@ -682,6 +701,27 @@ async fn speech_view(hub: State<'_, Hub>, engine: String) -> Answer<crate::speec
     Ok(hub.speech()?.view(&engine).await)
 }
 
+/// The voices of an engine of this computer, with their sizes, licences and what is downloaded.
+#[tauri::command]
+fn speech_shelf(hub: State<'_, Hub>, engine: String, language: String) -> Answer<crate::speech::Shelf> {
+    if !crate::speech::ENGINES.contains(&engine.as_str()) {
+        return Err("There is no such engine".into());
+    }
+    Ok(hub.speech()?.shelf(&engine, &language))
+}
+
+/// No voices named = the best one for the language.
+#[tauri::command]
+async fn speech_get_voices(hub: State<'_, Hub>, engine: String, language: String, voices: Vec<String>) -> Answer<()> {
+    hub.speech()?.get_voices(&engine, &language, &voices).await
+}
+
+/// "" = the whole language.
+#[tauri::command]
+async fn speech_drop_voice(hub: State<'_, Hub>, engine: String, language: String, voice: String) -> Answer<()> {
+    hub.speech()?.drop_voice(&engine, &language, &voice).await
+}
+
 /// Ends when it has spoken or heard there.
 #[tauri::command]
 async fn speech_run_on(hub: State<'_, Hub>, engine: String, device: String) -> Answer<()> {
@@ -783,6 +823,12 @@ async fn comfy_rest(hub: State<'_, Hub>) -> Answer<()> {
 #[tauri::command]
 async fn status(hub: State<'_, Hub>) -> Answer<crate::graphics::Status> {
     crate::control::status(&hub.state).await
+}
+
+/// The programs that are open, and what they need now.
+#[tauri::command]
+fn programs_open(hub: State<'_, Hub>) -> Vec<crate::presence::Open> {
+    hub.state.presence.open()
 }
 
 /// The next question to it loads it again.
@@ -2021,11 +2067,20 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
                     tokio::time::sleep(Duration::from_secs(60)).await;
                     let idle = speaking.store.config().settings.rest_minutes.max(1);
                     if let Some(speech) = speaking.speech.get() {
-                        speech.rest_when_idle(idle);
+                        let config = speaking.store.config();
+                        speech.rest_when_idle(idle, |engine| speaking.presence.holds(&config, engine));
                     }
                     comfy.notice_new().await;
-                    comfy.rest_when_idle(idle).await;
+                    if !speaking.presence.holds(&speaking.store.config(), crate::comfy::PRESET) {
+                        comfy.rest_when_idle(idle).await;
+                    }
                 }
+            });
+            tauri::async_runtime::spawn(crate::presence::watch(hub.state.clone()));
+            let window = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                own_voice(&window.state::<Hub>()).await;
             });
             // Pal Engine replaces its own copy itself.
             if hub.announces {
@@ -2094,8 +2149,8 @@ pub fn run(store: Store, usage: Usage, local_dir: std::path::PathBuf, args: &[St
         .invoke_handler(tauri::generate_handler![
             catalog, load, save_provider, delete_provider, fetch_models, quick_add, openrouter_sign_in, cancel_sign_in, detect_local, set_voice, forget_settings, save_alias, delete_alias, use_model, switch_model, switch_models,
             context_size, market_view, market_find, workflow_plan, workflow_set_up, model_options, loras_delete, comfy_left_over, comfy_left_over_delete, lora_picture, lora_picture_set,
-            models_ready, models_find, models_rated, models_licences, model_get, speech_view, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, lora_add, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
-            answer_wish, answer_want, forget_want, going, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
+            models_ready, models_find, models_rated, models_licences, model_get, speech_view, speech_shelf, speech_get_voices, speech_drop_voice, speech_run_on, speech_language, own_voices, learn_voice, forget_voice, load_model, doings, doing_stop, downloads, download_stop, downloads_clear, download_folder, status, unload, comfy_view, comfy_search, comfy_open, comfy_use, comfy_rest, comfy_save_workflow, comfy_delete_workflow, comfy_model_files, comfy_model_delete, loras_view, lora_set, lora_add, loras_folder, civitai_view, civitai_save, civitai_sign_in, civitai_sign_out, hugging_face_view, hugging_face_save, hugging_face_sign_in, hugging_face_sign_out, lora_search, lora_get, comfy_get, comfy_cancel, keep_made, made_list, library, sessions, read_session, save_session, delete_session, read_made, delete_made, show_made, full_screen, open_made, chats, read_chat, save_chat, delete_chat,
+            answer_wish, answer_want, forget_want, going, programs_open, tools_view, tools_read, tools_add, tools_install, tools_set_up, pick_folder, tools_bundle, tools_search, tools_remove, tools_switch, tools_auto_start, tools_set, tools_start, tools_stop, tools_sign_in, tool_call, tool_call_stop,
             forget_unknown, save_app, delete_app, app_key, new_key, answer_program, programs, open_program, set_port, free_port, save_settings, update_prices, look_for_update, install_update, set_autostart,
             usage_report, usage_recent, usage_clear, usage_csv, play, play_stop, open_link, quit
         ])

@@ -5,7 +5,7 @@ import { Trash2 } from 'lucide-react';
 import type { Lora, LorasView } from './types.ts';
 import { addedText } from './addLoras.ts';
 import { DeleteFiles } from './Comfy.tsx';
-import { AllSwitches } from './Table.tsx';
+import { AllSwitches, PickAll, Tick, usePicked } from './Table.tsx';
 import { Button, Card, Input, Select, Toast, Toggle } from './ui.tsx';
 
 /** The LoRAs of the user's ComfyUI, those for the model in use first. */
@@ -18,6 +18,7 @@ export default function Loras({ using }: { using: string }) {
   const [going, setGoing] = useState<Lora[]>([]);
   const look = useCallback(() => api.lorasView().then(setView, (e) => setError(api.errorText(e))), []);
   useEffect(() => { void look(); const timer = setInterval(() => { if (!document.hidden) void look(); }, 5000); return () => clearInterval(timer); }, [look]);
+  const picked = usePicked((view?.loras ?? []).filter((l) => !l.helper).map((l) => l.id));
   if (!view) return error ? <Toast onClose={() => setError('')}>{error}</Toast> : <Card><p className="text-muted">Reading your LoRAs…</p></Card>;
   const run = (job: Promise<void>) => void job.then(look, (e) => setError(api.errorText(e)));
   const save = (l: Lora) => api.loraSet(l.id, { on: l.on, strength: Math.round(l.strength * 100), words: l.words });
@@ -48,23 +49,31 @@ export default function Loras({ using }: { using: string }) {
   const known = new Set(view.bases.map(([id]) => id));
   const old = [...new Set(own.map((l) => l.for).filter((id) => !known.has(id)))].map((id): [string, string] => [id, id === 'sd15' ? 'Stable Diffusion 1.5' : 'Stable Diffusion XL']);
   const groups = [...view.bases.filter(([id]) => own.some((l) => l.for === id) || (id && have.has(id))).sort((a, b) => Number(b[0] === now) - Number(a[0] === now)), ...old];
+  /** The boxes of one kind of model. */
+  const within = (base: string) => {
+    const ids = own.filter((l) => l.for === base).map((l) => l.id);
+    const list = ids.filter(picked.has);
+    const all = ids.length > 0 && list.length === ids.length;
+    return { ...picked, list, all, none: !ids.length, every: () => (all ? ids : ids.filter((id) => !picked.has(id))).forEach(picked.toggle) };
+  };
   const trash = (which: Lora[], what: string) => view.folder && <button type="button" aria-label={what} title={what} onClick={() => setGoing(which)} className="cursor-pointer rounded p-1.5 text-muted hover:text-bad"><Trash2 size={15} aria-hidden /></button>;
   return (
     <div className="flex flex-col gap-4">
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       {good && <Toast tone="good" onClose={() => setGood('')}>{good}</Toast>}
       <Card title="LoRAs" side={<><Button disabled={!view.folder} onClick={() => run(api.lorasFolder())}>Open the folder</Button><Button look="main" busy={adding === ''} disabled={!view.folder || adding !== null} onClick={() => void add('')}>Add files</Button></>}>
-        <p className="max-w-[100ch] text-muted">Small files that teach a model a style, a character or a thing. One works only with the kind of model it was made for. Those that are on are added to every picture made with that model, also for your programs. Add your own files (.safetensors) here, under the model they are for. The Hub copies them to your ComfyUI, and they stay off until you turn them on.</p>
+        <p className="text-muted">Small files that teach a model a style, a character or a thing. One works only with the kind of model it was made for. Those that are on are added to every picture made with that model, also for your programs. Add your own files (.safetensors) here, under the model they are for. The Hub copies them to your ComfyUI, and they stay off until you turn them on.</p>
       </Card>
       {!own.length && !groups.length && <Card><p className="text-muted">You have none yet. Press Add files, or look under Get LoRAs.</p></Card>}
       {groups.map(([base, name]) => {
         const with_ = view.models.filter(([, of]) => of === base).map(([id]) => id);
         return (
-          <Card key={base} title={base ? `For ${name}` : 'Not recognised'} side={<>{own.filter((l) => l.for === base).length > 1 && <>{base && (known.has(base) || have.has(base)) && <AllSwitches rows={own.filter((l) => l.for === base)} onSwitch={every} />}<Button disabled={!view.folder} onClick={() => setGoing(own.filter((l) => l.for === base))}>Delete all</Button></>}{base && known.has(base) && <Button busy={adding === base} disabled={!view.folder || adding !== null} aria-label={`Add a LoRA for ${name}`} onClick={() => void add(base)}>Add a LoRA</Button>}</>}>
+          <Card key={base} title={base ? `For ${name}` : 'Not recognised'} side={<>{own.filter((l) => l.for === base).length > 1 && <>{base && (known.has(base) || have.has(base)) && <AllSwitches rows={own.filter((l) => l.for === base)} onSwitch={every} />}<PickAll disabled={!view.folder} picked={within(base)} /><Button disabled={!view.folder || !within(base).list.length} onClick={() => setGoing(own.filter((l) => l.for === base && picked.has(l.id)))}>Delete selected</Button></>}{base && known.has(base) && <Button busy={adding === base} disabled={!view.folder || adding !== null} aria-label={`Add a LoRA for ${name}`} onClick={() => void add(base)}>Add a LoRA</Button>}</>}>
             <p className="-mt-1 mb-2 text-[13px] text-muted">{!base ? 'Say which model each one is for, under Change.' : base === now ? 'For the model you use now.' : with_.length ? `Used when a picture is made with ${with_.join(', ')}.` : known.has(base) ? 'You have no such model turned on.' : 'The Hub does not offer such models. Delete these, or say under Change which other model one is for.'}</p>
             <ul>{own.filter((l) => l.for === base).map((l) => (
               <li key={l.id} className="border-t border-line py-2">
                 <div className="flex min-h-8 items-center gap-3">
+                  {view.folder && own.filter((x) => x.for === base).length > 1 && <Tick name={`Select ${l.id}`} on={picked.has(l.id)} onChange={() => picked.toggle(l.id)} />}
                   <Toggle label={l.id} on={l.on} disabled={!base || (!known.has(base) && !have.has(base))} onChange={(on) => set(l, { on })} />
                   <span className="min-w-0 flex-1 truncate" title={l.id}>{l.id}{l.words && <span className="ml-2 text-[13px] text-muted">{l.words}</span>}</span>
                   <input type="range" min={0.1} max={1.5} step={0.05} value={l.strength} aria-label={`How strong ${l.id} is`} className="slider w-36" style={{ '--at': `${((l.strength - 0.1) / 1.4) * 100}%` } as CSSProperties}

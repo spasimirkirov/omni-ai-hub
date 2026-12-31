@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { Step, useDoings } from '../Doings.tsx';
 import { gigabytes } from '../live.ts';
+import { SERVICE_LABELS } from '../logic.ts';
 import { Sections } from '../Sections.tsx';
 import type { Loaded, Status } from '../types.ts';
 import { useHub } from '../state.tsx';
@@ -23,9 +24,10 @@ export default function StatusScreen() {
   // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
   const steps = useDoings(1000).slice(-12).reverse();
   const seen = useRef(new Map((last?.loaded ?? []).map((m) => [keyOf(m), m])));
+  const [open, setOpen] = useState<Awaited<ReturnType<typeof api.programsOpen>>>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const look = () => api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); last = s; setNow(s); }, (e) => setError(api.errorText(e)));
+  const look = () => { void api.programsOpen().then(setOpen, () => {}); return api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); last = s; setNow(s); }, (e) => setError(api.errorText(e))); };
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 4000);
@@ -60,6 +62,14 @@ export default function StatusScreen() {
           </div>
         </Card>
       )}
+      {open.length > 0 && (
+        <Card title="Open programs">
+          <ul>{open.map((p) => (
+            <li key={p.app} className="flex h-10 items-center gap-4 border-t border-line first:border-0"><b className="min-w-0 flex-1 truncate">{appName(all.apps, p.app)}</b>
+              <span className="text-muted">{!p.needs ? 'Keeps its models while it is open' : p.needs.length ? `Needs now: ${p.needs.map((n) => (SERVICE_LABELS as Record<string, string>)[n] ?? n).join(', ')}` : 'Idle'}</span></li>
+          ))}</ul>
+        </Card>
+      )}
       <Card title="Loaded models" side={<Button busy={busy === 'all'} disabled={!now.loaded.length || !!busy} onClick={() => void unload(now.loaded, 'all')}>Unload all</Button>}>
         {!lines.length && <p className="text-muted">Nothing is loaded now.</p>}
         <ul>
@@ -80,7 +90,7 @@ export default function StatusScreen() {
           <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
         </div>
         <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
-          <p className="min-w-0 flex-1">Leave the memory when idle<span className="block text-[13px] text-muted">Voices, hearing and a ComfyUI started by the Hub. They load again at the next question. Ollama and LM Studio decide for themselves.</span></p>
+          <p className="min-w-0 flex-1">Leave the memory when idle<span className="block text-[13px] text-muted">Voices, hearing and a ComfyUI started by the Hub. They load again at the next question. Ollama and LM Studio decide for themselves. What a program needs for a conversation stays until its end, and leaves soon after it.</span></p>
           <div className="w-40"><Select aria-label="Leave the memory when idle" value={all.rest_minutes} onChange={(e) => change({ restMinutes: Number(e.target.value) })}>
             {choices([2, 5, 10, 15, 30, 60], all.rest_minutes).map((n) => <option key={n} value={n}>after {n} minutes</option>)}
           </Select></div>
