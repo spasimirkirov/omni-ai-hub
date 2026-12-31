@@ -304,7 +304,7 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
         <Small title="Everything as the model likes it; the model stays" disabled={!touched} onClick={() => put(kind, { ...NOTHING, ...(wishes.model && { model: wishes.model }) })}><RotateCcw size={12} aria-hidden />Reset</Small>
         <button type="button" aria-expanded title="Fold the settings" onClick={() => fold(false)} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"><PanelRightClose size={17} aria-hidden /><span className="sr-only">Fold the settings</span></button></div>
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <div className="thin min-h-0 flex-1 overflow-y-auto">
+      <div className="thin min-h-0 flex-1 overflow-y-auto [will-change:scroll-position]">
         {top && <div className="px-4 py-3">{top}</div>}
         <Part title="Model"><ModelSelect label="Model" value={model} options={options.map((o) => ({ ...o, label: o.label.replace(/^workflow\//, '') }))} onChange={(id) => set({ model: id && id !== inUse(all.uses, kind)[0] ? { id, over: inUse(all.uses, kind)[0] ?? '' } : undefined })} />
           <div className="flex items-center gap-2 text-[13px]" title={better.writer ? better.about ?? `${better.writer} corrects your words and writes them the way the model likes them.` : 'Choose a chat model first, under Models in use.'}>
@@ -315,7 +315,7 @@ export default function SettingsBar({ kind, place, visible, given, like, free, t
             <span className="min-w-0 flex-1">Let the AI choose<span className="block truncate text-[12px] text-muted">{better.writer ? chooses.what : 'needs a chat model'}</span></span>
             <Toggle label="Let the AI choose" disabled={!better.writer} on={chooses.on && !!better.writer} onChange={chooses.set} />
           </div>
-          {chooses.on && free && <p className="line-clamp-2 h-9 text-[12px] leading-[18px] text-muted" title={used && withText(used)}>{used && (used.ai.model || used.ai.loras.length) ? <><ByAi /> {[used.ai.model && short(used.model), ...used.ai.loras.map((id) => id.replaceAll(/[-_]+/g, ' '))].filter(Boolean).join(' · ')}</> : 'What the AI chooses is shown here. Your own switches stay as they are.'}</p>}</Part>
+          {chooses.on && free && <p className="line-clamp-2 h-[36px] text-[12px] leading-[18px] text-muted" title={used && withText(used)}>{used && (used.ai.model || used.ai.loras.length) ? <><ByAi /> {[used.ai.model && short(used.model), ...used.ai.loras.map((id) => id.replaceAll(/[-_]+/g, ' '))].filter(Boolean).join(' · ')}</> : 'What the AI chooses is shown here. Your own switches stay as they are.'}</p>}</Part>
         {takes && <>
           {(kind === 'video' ? !!takes.seconds : true) && <Part title={kind === 'video' ? 'What to make' : 'Format'}>
             {kind === 'video' ? <Films takes={takes} wishes={wishes} set={set} like={like} /> : <Shapes takes={takes} wishes={wishes} set={set} given={given} />}

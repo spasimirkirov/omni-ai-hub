@@ -155,7 +155,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {narrow ? <div className="mt-1"><Item here={false} icon={Power} name="Close Omni AI Hub" onClick={() => void api.quit()} /></div> : <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>}
       </nav>
-      <main className={cx('min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && place !== 'library' && '[scrollbar-gutter:stable]')}>
+      <main className={cx('rolls min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && place !== 'library' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
           {place === 'handbook' && <Handbook />}

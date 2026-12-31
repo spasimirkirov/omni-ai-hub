@@ -122,7 +122,7 @@ export default function Library() {
           <Button onClick={() => setGoing(open)}><Trash2 size={15} aria-hidden />Delete</Button>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5">
+      <div className="rolls min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5">
         {error && <Note tone="bad">{error}</Note>}
         {shelves && !(view === 'folders' && !open ? folders : wall).length && <p className="rounded-2xl border border-line bg-panel px-5 py-4 text-muted">{only.length ? 'Nothing of this kind here.' : 'Nothing yet. The pictures and videos you make in the Playground are kept here.'}</p>}
         {view === 'folders' && !open ? (
