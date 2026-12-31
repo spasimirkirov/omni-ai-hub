@@ -45,7 +45,15 @@ pub struct UpstreamError {
     pub failover: Failover,
 }
 
+/// As the statistics write it too.
+pub const STOPPED: &str = "stopped";
+
 impl UpstreamError {
+    /// The person pressed Stop. Not a status that programs try again by themselves.
+    pub fn stopped() -> Self {
+        Self::new(400, "It was stopped in Omni AI Hub.", STOPPED, "invalid_request_error")
+    }
+
     pub fn new(status: u16, message: impl Into<String>, code: &'static str, err_type: &'static str) -> Self {
         UpstreamError { status, message: message.into(), code, err_type, failover: Failover::No }
     }
@@ -237,12 +245,12 @@ fn status_error(provider: &Provider, status: u16, raw: &[u8], keys: &[String]) -
             let suffix = if detail.is_empty() { String::new() } else { format!(" {detail}") };
             UpstreamError::new(429, format!("Rate limited by {name}.{suffix}"), "rate_limited", "rate_limit_error")
         }
-        500..=599 => UpstreamError::new(
-            502,
-            format!("{name} is unavailable right now (HTTP {status}). Try again later."),
-            "upstream_unavailable",
-            "api_error",
-        ),
+        500..=599 => {
+            // Why a model of this computer does not load, only its own program knows.
+            let detail = if provider.is_local() { upstream_message(raw, keys) } else { String::new() };
+            let text = if detail.is_empty() { format!("{name} is unavailable right now (HTTP {status}). Try again later.") } else { format!("{name}: {detail}") };
+            UpstreamError::new(502, text, "upstream_unavailable", "api_error")
+        }
         _ => {
             let detail = upstream_message(raw, keys);
             let detail = if detail.is_empty() { format!("HTTP {status}") } else { detail };
@@ -292,6 +300,8 @@ pub struct OfferedModel {
     pub recommended: bool,
     /// "2026-11-09", where known.
     pub released: String,
+    /// As in `ModelEntry`.
+    pub privacy: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -299,6 +309,26 @@ pub struct GivenModel {
     pub id: String,
     pub free: bool,
     pub services: Vec<String>,
+}
+
+/// How many tokens a model reads, as its provider's list says it: each calls it something else.
+fn reads(entry: &Value) -> Option<u64> {
+    let spec = ["context_length", "context_window", "max_context_length", "max_model_len"].iter().map(|k| &entry[*k]);
+    spec.chain([&entry["model_spec"]["availableContextTokens"]]).find_map(Value::as_u64).filter(|n| *n >= 512)
+}
+
+/// What the lists said, by "<provider>/<model>". 0 = its provider does not say.
+static SIZES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How many tokens a model reads, for one the catalog does not know. Its provider is asked once.
+pub async fn context(client: &reqwest::Client, provider: &Provider, key: &str, model: &str) -> Option<u64> {
+    let id = format!("{}/{model}", provider.id);
+    let known = || SIZES.lock().unwrap().get(&id).copied();
+    if known().is_none() {
+        tokio::time::timeout(Duration::from_secs(8), list_models(client, provider, key)).await.ok()?.ok()?;
+        SIZES.lock().unwrap().entry(id.clone()).or_insert(0);
+    }
+    known().filter(|n| *n > 0)
 }
 
 pub fn parse_model_list(raw: &[u8], provider: &Provider) -> Result<Vec<OfferedModel>, UpstreamError> {
@@ -324,6 +354,9 @@ pub fn parse_model_list(raw: &[u8], provider: &Provider) -> Result<Vec<OfferedMo
         };
         let Some(id) = id.filter(|id| !id.is_empty()) else { continue };
         let Some(mut model) = catalog::describe(provider, id, entry) else { continue };
+        if let Some(size) = reads(entry) {
+            SIZES.lock().unwrap().insert(format!("{}/{id}", provider.id), size);
+        }
         model.free = is_free(entry) || models.get(id).is_some_and(|m| m.free);
         models.insert(id.to_string(), model);
     }
@@ -343,6 +376,7 @@ fn models_url(provider: &Provider) -> String {
         // Without this it lists only the models that write text.
         "openrouter" => upstream_url(provider, "models?output_modalities=all"),
         "cohere" => format!("{}/v1/models?page_size=1000", cohere_root(provider)),
+        "venice" => upstream_url(provider, "models?type=all"),
         _ => upstream_url(provider, "models"),
     }
 }
@@ -352,32 +386,23 @@ pub fn cohere_root(provider: &Provider) -> &str {
     provider.base_url.trim_end_matches("/compatibility/v1")
 }
 
-/// OpenRouter shows its model list to anyone, so a wrong key must be found another way. The TikTok
+/// OpenRouter and Venice show their model list to anyone, so a wrong key must be found another way. The TikTok
 /// voices have no list to ask for: one word tells whether the service is still there.
 pub async fn check_key(client: &reqwest::Client, provider: &Provider, key: &str) -> Result<(), UpstreamError> {
     if provider.adapter() == "tiktok" {
         return crate::tiktok::speech(client, provider, "Hello", "en_us_001").await.map(drop);
     }
-    if provider.preset != "openrouter" {
-        return Ok(());
-    }
-    let request = client.get(upstream_url(provider, "key")).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30));
+    let path = match provider.preset.as_str() {
+        "openrouter" => "key",
+        "venice" => "api_keys/rate_limits",
+        _ => return Ok(()),
+    };
+    let request = client.get(upstream_url(provider, path)).headers(auth_headers(provider, key)).timeout(Duration::from_secs(30));
     let response = send_retry(request).await.map_err(|e| connection_error(provider, &e))?;
     match response.status().as_u16() {
         status @ (401 | 403) => Err(map_status(provider, status, b"", &[])),
         _ => Ok(()),
     }
-}
-
-/// Is it this program that answers there? Asked of Basalt only: many other servers use its port.
-pub async fn is_running(client: &reqwest::Client, provider: &Provider) -> bool {
-    if provider.preset != "basalt" {
-        return true;
-    }
-    let url = format!("{}/health", provider.base_url.trim_end_matches("/v1"));
-    let Ok(response) = client.get(url).timeout(Duration::from_secs(5)).send().await else { return false };
-    let Ok(raw) = read_limited(response, MAX_ERROR_BODY).await else { return false };
-    serde_json::from_slice::<Value>(&raw).is_ok_and(|health| health["service"] == "basalt")
 }
 
 /// The models the provider offers (ids without the prefix), sorted.
@@ -412,7 +437,9 @@ pub async fn list_models(client: &reqwest::Client, provider: &Provider, key: &st
         let keys = vec![key.to_string()];
         return Err(map_status(provider, status, &raw[..raw.len().min(MAX_ERROR_BODY)], &keys));
     }
-    parse_model_list(&raw, provider)
+    let mut models = parse_model_list(&raw, provider)?;
+    models.retain(|m| !m.id.starts_with(crate::control::SIZED));
+    Ok(models)
 }
 
 /// The models apps may use: exactly the ticked ones (the provider's list only adds the
@@ -427,7 +454,7 @@ pub async fn provider_models(client: &reqwest::Client, provider: &Provider, key:
         return Ok(offered.into_iter().map(|m| GivenModel { id: m.id, free: m.free, services: vec!["chat".into()] }).collect());
     }
     let offered = list_models(client, provider, key).await.unwrap_or_default();
-    let mut ticked = provider.models.clone();
+    let mut ticked: Vec<_> = provider.models.iter().filter(|m| !m.services.is_empty()).cloned().collect();
     ticked.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(ticked
         .into_iter()
@@ -452,6 +479,14 @@ mod tests {
             preset: preset.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_list_says_how_much_a_model_reads() {
+        let of = |v: Value| reads(&v);
+        assert_eq!(of(json!({"context_length": 1000000, "model_spec": {"availableContextTokens": 5000}})), Some(1000000));
+        assert_eq!(of(json!({"model_spec": {"availableContextTokens": 128000}})), Some(128000));
+        assert_eq!((of(json!({"context_window": 131072})), of(json!({"id": "x"})), of(json!({"context_length": 0}))), (Some(131072), None, None));
     }
 
     #[test]

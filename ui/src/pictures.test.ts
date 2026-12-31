@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filmSize, isMeant, pictureOf, usePictures } from './pictures.ts';
+import { choosing, isMeant, pickedFrom, PICTURE_TOOLS, pictureOf, usePictures, whatIsHere } from './pictures.ts';
 import type { World } from './pictures.ts';
-import type { ComfyView } from './types.ts';
+import type { ComfyView, Lora } from './types.ts';
 
 const set = (id: string, more: object = {}) => ({ id, model: `${id}-file`, name: id, good_for: 'Photos.', changes: true, license: 'MIT', page: '', size: 2 ** 33, missing: 2 ** 33, fit: 'fits', ...more });
 function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
@@ -12,10 +12,65 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
     readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
-    make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
+    makesNew: async () => true, make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
   };
   return { w, done };
 }
+
+const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, new_only: false, helper: false, ...more });
+const INK = [lora('ink', 'z', { about: 'Ink drawings', triggers: ['ink style', 'red ink'] }), lora('late', 'z', { new_only: true, on: true }), lora('walk', 'wan')];
+
+test('a chat model reads what is here, and which are for new pictures only', () => {
+  const said = whatIsHere([{ id: 'c/z', film: false, for: 'z', good_for: 'photos' }, { id: 'c/z2', film: false, for: 'z', good_for: '' }, { id: 'c/wan', film: true, for: 'wan', good_for: 'videos' }], INK);
+  assert.match(said, /c\/z \(pictures, the usual one\): photos\n {2}- LoRA ink: Ink drawings \[trigger words: ink style, red ink\]\n.*late.*\n- c\/z2 \(pictures\)\. Takes the same/);
+  assert.match(said, /c\/wan \(videos, the usual one\): videos\n {2}- LoRA walk/);
+  assert.match(said, /LoRA late \(always on\) \(only for new pictures/);
+  assert.equal(whatIsHere([], INK), '');
+  assert.deepEqual(pickedFrom(['INK', 'nothing'], 'A fox, Ink style', INK), [{ id: 'ink', words: ['ink style'] }]);
+  assert.deepEqual(pickedFrom([{ name: 'ink' }], 'A fox', INK), [{ id: 'ink' }]);
+  const [make] = choosing(PICTURE_TOOLS).filter((t) => t.function.name === 'make_picture');
+  assert.ok('loras' in (make!.function.parameters as { properties: object }).properties);
+});
+
+test('a LoRA brings the model it works with, and goes with no other', async () => {
+  const kinds: Record<string, string> = { 'c/z': 'z', 'c/other': 'o' };
+  const more = { ready: async () => [{ id: 'c/other', local: true }, { id: 'c/z', local: true }], loras: INK, kindOf: (id: string) => kinds[id] };
+  const { w, done } = world(more);
+  await usePictures('make_picture', { prompt: 'A fox, ink style', loras: ['ink'] }, w);
+  assert.deepEqual((done[0] as [{ model: string; loras: unknown }])[0].model, 'c/z');
+  assert.deepEqual((done[0] as [{ loras: unknown }])[0].loras, [{ id: 'ink', words: ['ink style'] }]);
+  await usePictures('make_picture', { prompt: 'A fox', loras: ['ink'], model: 'c/other' }, w);
+  assert.ok(!('loras' in (done[1] as [object])[0]));
+});
+
+test('a LoRA goes on a change too, with a model that can change pictures', async () => {
+  const kinds: Record<string, string> = { 'c/other': 'q', 'c/new': 'z', 'c/edit': 'z' };
+  const { w, done } = world({ ready: async () => Object.keys(kinds).map((id) => ({ id, local: true })), loras: INK, kindOf: (id: string) => kinds[id], takesPicture: async (id: string) => id !== 'c/new', picture: async () => ['data:x'] });
+  await usePictures('change_picture', { change: 'Make it a drawing, ink style', loras: ['ink'] }, w);
+  const [body] = done[0] as [{ model: string; loras: unknown }];
+  assert.deepEqual([body.model, body.loras], ['c/edit', [{ id: 'ink', words: ['ink style'] }]]);
+  const said = await usePictures('change_picture', { change: 'Brighter', loras: ['late'], model: 'c/edit' }, w);
+  assert.ok(!('loras' in (done[1] as [object])[0]) && /Without late/.test(said.text));
+});
+
+test('a LoRA for new pictures only is used when the user has turned it on, and never on a picture that is there', async () => {
+  for (const on of [true, false]) {
+    const { w, done } = world({ loras: [lora('late', 'z', { new_only: true, on })] });
+    await usePictures('make_picture', { prompt: 'words', loras: ['late'] }, w);
+    assert.deepEqual([done.length, 'loras' in (done[0] as [object])[0]], [1, on], 'and nothing is asked');
+  }
+  const { w, done } = world({ loras: [lora('late', 'z', { new_only: true, on: true })], aimed: true, takesPicture: async () => true });
+  await usePictures('make_picture', { prompt: 'words', loras: ['late'] }, w);
+  assert.ok(done.length === 1 && !('loras' in (done[0] as [object])[0]));
+});
+
+test('the picture the user has chosen is what is worked on', async () => {
+  const { w, done } = world({ aimed: true, takesPicture: async () => true });
+  await usePictures('make_picture', { prompt: 'the fox wears a hat' }, w);
+  assert.deepEqual((done[0] as [{ images: unknown }, boolean])[0].images, [{ image_url: 'data:last' }]);
+  await usePictures('make_video', { prompt: 'it runs' }, w);
+  assert.equal((done[1] as { image: string }).image, 'data:last');
+});
 
 test('the model hears what is ready and what it can get', async () => {
   const said = JSON.parse((await usePictures('picture_models', {}, world().w)).text);
@@ -124,6 +179,8 @@ test('a video is made here from a picture, online only from words and after a ye
   assert.deepEqual((await usePictures('make_video', { prompt: 'it runs', start: 'last', seconds: 60, shape: 'tall' }, here.w)).made, ['v.mp4']);
   assert.deepEqual(here.done, [{ model: 'comfyui/wan', prompt: 'it runs', size: '704x1280', seconds: 10, image: 'data:last' }]);
   const online = world();
+  await usePictures('make_video', { prompt: 'she waves', start: 'last', quick: true }, here.w);
+  assert.deepEqual(here.done[1], { model: 'comfyui/wan', prompt: 'she waves', quick: true, image: 'data:last' }, 'its shape is that of the picture');
   await usePictures('make_video', { prompt: 'it runs', model: 'far/film' }, online.w);
   assert.match(String((online.done[0] as string[])[1]), /a few dollars/);
   assert.deepEqual(online.done[1], { model: 'far/film', prompt: 'it runs' });
@@ -140,6 +197,12 @@ test('a model by its address is always asked for, and said to be unchecked', asy
   assert.deepEqual(no.done, []);
 });
 
-test('a video keeps the shape of its first picture', () => {
-  assert.deepEqual([filmSize('comfyui/wan2.2_i2v_high_noise_14B', 1920, 1080), filmSize('comfyui/wan2.2_ti2v_5B', 1080, 1920), filmSize('x-14b', 1000, 1000)], ['832x480', '704x1280', '640x640']);
+test('a model that only changes pictures gets the one the user works on, also when a new one was asked for', async () => {
+  const { w, done } = world({ makesNew: async () => false });
+  await usePictures('make_picture', { prompt: 'a fox in the snow' }, w);
+  assert.deepEqual(done.at(-1), [{ model: 'comfyui/here-file', prompt: 'a fox in the snow', images: [{ image_url: 'data:last' }] }, true]);
+  // Without one it is asked for as it is, and ComfyUI's side says what is missing.
+  const none = world({ makesNew: async () => false, picture: async () => [] });
+  await usePictures('make_picture', { prompt: 'a fox' }, none.w);
+  assert.equal((none.done.at(-1) as unknown[])[1], false);
 });

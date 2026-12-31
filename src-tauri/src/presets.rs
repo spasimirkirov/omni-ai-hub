@@ -31,7 +31,7 @@ pub struct Preset {
     #[serde(skip)]
     pub adapter: &'static str,
     /// How image requests are shaped: "openai" (size, response_format), "together"
-    /// (width/height) or "openrouter" (its own /images).
+    /// (width/height), "venice" (one picture, a few sizes) or "openrouter" (its own /images).
     #[serde(skip)]
     pub images_style: &'static str,
     /// Formats of coding agents it answers itself: "responses" (Codex), "messages" (Claude Code).
@@ -246,6 +246,20 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
+        id: "venice",
+        name: "Venice AI",
+        base_url: "https://api.venice.ai/api/v1",
+        services: &["chat", "vision", "reasoning", "tts", "images", "stt", "embeddings"],
+        images_style: "venice",
+        agents: &["responses"],
+        // Of Kokoro, its usual voice; the other models have their own, and the Hub reads them from its list.
+        voices: &["af_sky"],
+        description: "Many models, with private ones that keep nothing of what you send. Each model says how private it is.",
+        key_url: "https://venice.ai/settings/api",
+        pricing_url: "https://docs.venice.ai/pricing",
+        ..BASE
+    },
+    Preset {
         id: "cohere",
         name: "Cohere",
         base_url: "https://api.cohere.ai/compatibility/v1",
@@ -301,16 +315,6 @@ pub const PRESETS: &[Preset] = &[
         ..BASE
     },
     Preset {
-        id: "basalt",
-        name: "Basalt",
-        base_url: "http://localhost:8080/v1",
-        category: "local",
-        address_hint: "http://localhost:8080/v1",
-        key_optional: true,
-        description: "A fast engine for big open models on NVIDIA RTX 50 cards. Install and start it yourself; the port is the one in its config file.",
-        ..BASE
-    },
-    Preset {
         id: crate::comfy::PRESET,
         name: "ComfyUI",
         base_url: "http://127.0.0.1:8188",
@@ -330,7 +334,7 @@ pub const PRESETS: &[Preset] = &[
         services: &["tts"],
         adapter: "speech",
         key_optional: true,
-        description: "Natural voices on this computer: English, Spanish, French, Italian, Portuguese and Hindi. Free, works without internet. About 0.4 GB.",
+        description: "Natural voices on this computer: English, Spanish, French, Italian, Portuguese, Hindi, Japanese and Chinese. Free, works without internet. About 0.4 GB.",
         stream_usage: false,
         ..BASE
     },
@@ -343,6 +347,42 @@ pub const PRESETS: &[Preset] = &[
         adapter: "speech",
         key_optional: true,
         description: "Light and quick voices on this computer in many languages, Bulgarian too. Free, works without internet. About 60 MB a voice.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "supertonic",
+        name: "Supertonic",
+        base_url: "http://127.0.0.1/supertonic",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Ten natural voices on this computer, and each speaks 31 languages, Bulgarian too: the same voice in all of them. Free, quick without a graphics card, works without internet. About 0.4 GB. Its licence (OpenRAIL-M) forbids harmful uses, such as posing as a real person without their consent.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "moss",
+        name: "MOSS",
+        base_url: "http://127.0.0.1/moss",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Voices on this computer in 20 languages, Chinese, Japanese and Korean too, and voices of your own: it learns one from some seconds of a recording. Starts to speak at once, without a graphics card. Free, works without internet. About 0.8 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "kitten",
+        name: "Kitten",
+        base_url: "http://127.0.0.1/kitten",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "73 voices on this computer in 16 languages, eleven of them characters: a grandmother, an officer, a blues singer, a sports announcer. Small and quick without a graphics card. Free, works without internet. About 0.3 GB.",
         stream_usage: false,
         ..BASE
     },
@@ -366,7 +406,19 @@ pub const PRESETS: &[Preset] = &[
         services: &["stt"],
         adapter: "speech",
         key_optional: true,
-        description: "Understands speech on this computer in nearly 100 languages, best when you say which one. Large v3 Turbo; a graphics card helps much. Free, nothing you say leaves it. About 1.1 GB.",
+        description: "Understands speech on this computer in nearly 100 languages, best when you say which one. Large v3 Turbo, on any graphics card; it holds less than 1 GB of it. Free, nothing you say leaves it. About 0.6 GB.",
+        stream_usage: false,
+        ..BASE
+    },
+    Preset {
+        id: "cohere-nano",
+        name: "Cohere Nano",
+        base_url: "http://127.0.0.1/cohere-nano",
+        category: "own",
+        services: &["stt"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Understands speech on this computer in 14 languages, Chinese, Japanese and Korean among them, but not Russian or Turkish. Light, on any graphics card. Free, nothing you say leaves it. About 0.55 GB.",
         stream_usage: false,
         ..BASE
     },
@@ -464,7 +516,7 @@ mod tests {
     #[test]
     fn the_local_section_is_what_runs_on_your_own_computer() {
         let local: Vec<_> = PRESETS.iter().filter(|p| p.category == "local").map(|p| p.name).collect();
-        assert_eq!(local, ["LM Studio", "Ollama (Local)", "Basalt", "ComfyUI"]);
+        assert_eq!(local, ["LM Studio", "Ollama (Local)", "ComfyUI"]);
         // Connections saved with the old "on another computer" presets still find theirs.
         assert!(preset_for("lmstudio-network").is_some() && preset_for("ollama-network").is_some());
     }

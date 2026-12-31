@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 
-use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Config, Provider, PAL_SERVICES, SERVICES};
+use crate::config::{abilities, ability_named, sha256_hex, AppEntry, Config, Provider, COMPACT, PAL_SERVICES, SERVICES};
 use crate::routing::Health;
 use crate::store::Store;
 use crate::upstream::{provider_models, GivenModel, UpstreamError};
@@ -82,8 +82,12 @@ pub struct AppState {
     /// Voices and hearing on this computer. Not under Pal Engine.
     pub speech: OnceLock<crate::speech::Speech>,
     pub films: video::Films,
+    /// What was made for programs, to go on from.
+    pub pictures: crate::improve::Pictures,
     /// Which models the Hub keeps on the graphics card.
     pub room: crate::room::Room,
+    /// Entries of the Hub in Ollama with a size of context, made since the start.
+    pub sized: tokio::sync::Mutex<std::collections::HashSet<String>>,
     pub doings: crate::doings::Doings,
     pub window: crate::offering::Window,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
@@ -117,7 +121,9 @@ impl AppState {
             edge: OnceLock::new(),
             speech: OnceLock::new(),
             films: Default::default(),
+            pictures: Default::default(),
             room: Default::default(),
+            sized: Default::default(),
             doings: Default::default(),
             window: Default::default(),
             unknown: Mutex::default(),
@@ -172,10 +178,13 @@ impl Caller {
         Caller { app: config.apps.iter().find(|a| a.id == self.id).map(|a| Arc::new(a.clone())), ..self.clone() }
     }
     /// The model this program has for itself; None when everybody's choice answers.
-    pub fn own(&self, ability: &str) -> Option<&String> {
+    pub fn own(&self, config: &Config, ability: &str) -> Option<&String> {
+        if config.settings.one_choice {
+            return None;
+        }
         self.app.as_ref()?.uses.as_ref()?.get(ability)?.first()
     }
-    /// Its own choice, set by the program itself. It could name the same model in every request, so this gives it nothing new.
+    /// Set by the program itself: the model in use for every program, or only its own one where each has its own.
     pub fn choose(&self, state: &AppState, ability: &str, model: Option<&str>) -> Result<Caller, UpstreamError> {
         // Behind a key without a program there may be several: one must not choose for the others.
         if !self.app.as_ref().is_some_and(|a| a.program.is_some()) {
@@ -190,6 +199,15 @@ impl Caller {
             if !services.is_some_and(|s| s.iter().any(|s| s == ability)) {
                 return Err(bad_request(format!("\"{model}\" is not on for this. GET /v1/models lists the models and their services."), "unknown_model"));
             }
+        }
+        if config.settings.one_choice {
+            // null is everybody's choice, and that is what it has.
+            if let Some(model) = model {
+                let backups = config.uses.get(ability).into_iter().flatten().skip(1).filter(|m| *m != model).cloned();
+                let list = std::iter::once(model.to_string()).chain(backups).collect();
+                state.store.update(|config| config.use_for(ability, list)).map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
+            }
+            return Ok(self.now(&state.store.config()));
         }
         let saved = state.store.update(|config| {
             let app = config.apps.iter_mut().find(|a| a.id == self.id).ok_or("This program was disconnected")?;
@@ -206,13 +224,38 @@ impl Caller {
         saved.map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
         Ok(self.now(&state.store.config()))
     }
+    /// Keeps settings of its own for an ability; None forgets them all.
+    pub fn set(&self, state: &AppState, ability: &str, new: Option<&crate::remembered::Settings>) -> Result<Caller, UpstreamError> {
+        // The same doors as for a model.
+        if !self.app.as_ref().is_some_and(|a| a.program.is_some()) {
+            return Err(UpstreamError::new(403, "Only a program that connected by itself can choose here. Choose in Omni AI Hub, Connections.", "not_a_program", "permission_error"));
+        }
+        if !self.allows_service(ability) {
+            return Err(UpstreamError::new(403, format!("{} may not use this. Change it in Omni AI Hub, Connections.", self.name), "not_allowed", "permission_error"));
+        }
+        let config = state.store.config();
+        let provider = self.chosen(&config, ability).first().and_then(|m| m.split_once('/')).map_or("", |(p, _)| p);
+        let old = self.app().and_then(|a| a.settings.get(ability));
+        let kept = new.map(|new| crate::remembered::change(ability, old, new, provider)).transpose().map_err(|why| bad_request(why, "invalid_setting"))?.unwrap_or_default();
+        let saved = state.store.update(|config| {
+            let app = config.apps.iter_mut().find(|a| a.id == self.id).ok_or("This program was disconnected")?;
+            if kept.is_empty() {
+                app.settings.remove(ability);
+            } else {
+                app.settings.insert(ability.into(), kept);
+            }
+            Ok(())
+        });
+        saved.map_err(|why| UpstreamError::new(500, why, "not_saved", "api_error"))?;
+        Ok(self.now(&state.store.config()))
+    }
     /// The models that answer this program for an ability: its own choice, or everybody's.
     pub fn chosen<'a>(&'a self, config: &'a Config, ability: &str) -> &'a [String] {
-        let own = |ability: &str| self.app.as_ref().and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
+        let own = |ability: &str| self.app.as_ref().filter(|_| !config.settings.one_choice).and_then(|a| a.uses.as_ref()?.get(ability)).map(Vec::as_slice).unwrap_or_default();
         let every = |ability: &str| config.uses.get(ability).map(Vec::as_slice).unwrap_or_default();
         let mut lists = vec![own(ability), every(ability)];
-        // Seeing and deciding are left to the chat model when nothing else was chosen.
-        if matches!(ability, "vision" | "decision") {
+        // Seeing, deciding and shortening are left to the chat model when nothing else was chosen.
+        if matches!(ability, "vision" | "decision" | COMPACT) {
             lists.extend([own("chat"), every("chat")]);
         }
         lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default()
@@ -319,7 +362,7 @@ async fn health(State(state): State<Shared>) -> Response {
 async fn given_models(state: &Shared, provider: &Provider) -> Result<Vec<GivenModel>, UpstreamError> {
     if !state.pal && !provider.legacy_all_chat {
         let given = |m: &crate::config::ModelEntry| GivenModel { id: m.id.clone(), free: m.id.ends_with(":free"), services: m.services.clone() };
-        return Ok(provider.models.iter().map(given).collect());
+        return Ok(provider.models.iter().filter(|m| !m.services.is_empty()).map(given).collect());
     }
     let key = state.store.key(&provider.id);
     let signature = format!("{}|{}|{}", provider.base_url, serde_json::to_string(&provider.models).unwrap_or_default(), !key.is_empty());
@@ -363,7 +406,7 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
             }
         }
         // "chat" and the like: whatever is in use for it.
-        for (ability, name) in abilities().filter(|(_, name)| config.alias(name).is_none()) {
+        for (ability, name) in abilities().filter(|(ability, name)| *ability != COMPACT && config.alias(name).is_none()) {
             if caller.allows_service(ability) && caller.chosen(&config, ability).iter().any(|m| caller.allows_model(m)) {
                 let title = if ability == "chat" { "Omni AI Hub Default".into() } else { format!("Omni AI Hub Default ({name})") };
                 data.push(json!({"id": name, "name": title, "object": "model", "created": 0, "owned_by": "Omni AI Hub", "services": [ability]}));
@@ -371,7 +414,7 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         }
     }
     let in_use = |id: &str| -> Vec<&str> {
-        abilities().filter(|(ability, _)| caller.chosen(&config, ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
+        abilities().filter(|(ability, _)| *ability != COMPACT && caller.chosen(&config, ability).first().is_some_and(|m| m == id)).map(|(_, name)| name).collect()
     };
     for (provider, result) in futures_util::future::join_all(jobs).await {
         match result {
@@ -385,6 +428,11 @@ async fn list(state: &Shared, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
                         if !state.pal {
                             model["name"] = json!(entry.id);
                             model["in_use"] = json!(in_use(&id));
+                            // Where what is sent goes: only what is known is said.
+                            let private = if provider.is_local() { "local" } else { provider.models.iter().find(|m| m.id == entry.id).map_or("", |m| m.privacy.as_str()) };
+                            if !private.is_empty() {
+                                model["privacy"] = json!(private);
+                            }
                         }
                         data.push(model);
                     }
@@ -467,7 +515,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()) };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::compact::routes()).merge(crate::improve::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))
@@ -487,7 +535,8 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/images/generations", post(media::images))
         .route("/v1/images/edits", post(media::edits))
         .route("/v1/audio/speech", post(media::speech))
-        .route("/v1/audio/voices", get(media::voices))
+        .route("/v1/audio/voices", get(media::voices).post(media::make_voice).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)))
+        .route("/v1/audio/voices/{id}", axum::routing::delete(media::delete_voice))
         .route("/v1/audio/transcriptions", post(media::transcriptions).layer(recordings))
         .route("/v1/videos", post(video::create))
         .route("/v1/videos/{id}", get(video::status))

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::{FromRequest, Multipart, Query, Request, State};
+use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderName};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -15,8 +15,10 @@ use serde_json::{json, Map, Value};
 use crate::calls::Call;
 use crate::config::Provider;
 use crate::elevenlabs;
+use crate::improve::{self, Purpose};
 use crate::tiktok;
 use crate::relay::mark;
+use crate::remembered::{self, Chosen};
 use crate::sound::Sound;
 use crate::routing::{find, split_model, try_targets, Need, Target};
 use crate::server::{bad_request, error_answer, parse_object, purpose_for, AppState, Caller, Shared, PURPOSE_HEADER};
@@ -76,7 +78,7 @@ const IMAGE_OPTIONS: [&str; 6] = ["quality", "background", "style", "output_form
 fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>) -> (&'static str, Value) {
     let style = target.provider.preset().map(|p| p.images_style);
     let mut body = json!({"model": target.model, "prompt": prompt, "n": n});
-    if style != Some("together") {
+    if !matches!(style, Some("together" | "venice")) {
         for name in IMAGE_OPTIONS {
             if let Some(value) = asked.get(name) {
                 body[name] = value.clone();
@@ -90,6 +92,19 @@ fn image_request(target: &Target, prompt: &str, n: u64, size: Option<&str>, aske
             body["height"] = json!(height);
             body["response_format"] = json!("base64");
             ("images/generations", body)
+        }
+        Some("venice") => {
+            // One at a time, and it refuses what it does not know.
+            let (width, height) = parse_size(size.unwrap_or("1024x1024"));
+            let ratio = f64::from(width) / f64::from(height.max(1));
+            let size = match () {
+                _ if ratio > 1.6 => "1792x1024",
+                _ if ratio > 1.2 => "1536x1024",
+                _ if ratio < 0.625 => "1024x1792",
+                _ if ratio < 0.83 => "1024x1536",
+                _ => "1024x1024",
+            };
+            ("images/generations", json!({"model": target.model, "prompt": prompt, "size": size, "response_format": "b64_json"}))
         }
         Some("openrouter") => {
             // Not every model there takes a size in pixels: only what the program asked for.
@@ -127,7 +142,7 @@ fn picture_in(value: &Value) -> Result<Vec<u8>, UpstreamError> {
 }
 
 /// The form of OpenAI (image or image[], prompt, ...), or JSON with "images".
-async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u8>>), UpstreamError> {
+async fn edit_request(state: &AppState, caller: &Caller, request: Request) -> Result<(Map<String, Value>, Vec<Vec<u8>>), UpstreamError> {
     let kind = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let broken = || bad_request("The request could not be read, or it is too big.", "invalid_input");
     let (mut body, mut pictures) = (Map::new(), Vec::new());
@@ -147,10 +162,11 @@ async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u
         }
     } else {
         body = parse_object(&Bytes::from_request(request, &()).await.map_err(|_| broken())?)?;
+        let picture_of = |value: &Value| crate::improve::named(state, caller, value).unwrap_or_else(|| picture_in(value));
         for name in ["images", "image"] {
             match body.remove(name) {
-                Some(Value::Array(list)) => pictures.extend(list.iter().map(picture_in).collect::<Result<Vec<_>, _>>()?),
-                Some(one) => pictures.push(picture_in(&one)?),
+                Some(Value::Array(list)) => pictures.extend(list.iter().map(picture_of).collect::<Result<Vec<_>, _>>()?),
+                Some(one) => pictures.push(picture_of(&one)?),
                 None => {}
             }
         }
@@ -165,7 +181,7 @@ async fn edit_request(request: Request) -> Result<(Map<String, Value>, Vec<Vec<u
 }
 
 pub async fn edits(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
-    match edit_request(request).await {
+    match edit_request(&state, &caller, request).await {
         Ok((body, pictures)) => make_pictures(state, caller, body, pictures).await,
         Err(error) => error_answer(&error),
     }
@@ -191,18 +207,22 @@ fn edit_form(model: &str, prompt: &str, n: u64, size: Option<&str>, asked: &Map<
 }
 
 /// With the user's ComfyUI. Its own words beside OpenAI's: seed, steps, cfg, negative_prompt.
-async fn with_comfy(state: &AppState, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
+async fn with_comfy(state: &Shared, target: &Target, prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Value>, pictures: &[Vec<u8>]) -> Result<Vec<Value>, UpstreamError> {
     let comfy = comfy_ready(state, target).await?;
+    let _card = crate::room::lend(state, &target.provider).await;
     let mut made = Vec::new();
     for wish in wishes(prompt, n, size, asked) {
-        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64})));
+        let seed = wish.seed;
+        made.extend(comfy.make(&target.provider, &target.model, wish, pictures).await?.into_iter().map(|b64| json!({"b64_json": b64, "seed": seed})));
     }
     Ok(made)
 }
 
 /// A video made on this computer, as base64.
-pub async fn film(state: &AppState, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
-    let made = comfy_ready(state, target).await?.make(&target.provider, &target.model, wish, first).await?;
+pub async fn film(state: &Shared, target: &Target, wish: crate::comfy_recipes::Wish, first: &[Vec<u8>]) -> Result<String, UpstreamError> {
+    let comfy = comfy_ready(state, target).await?;
+    let _card = crate::room::lend(state, &target.provider).await;
+    let made = comfy.make(&target.provider, &target.model, wish, first).await?;
     made.into_iter().next().ok_or_else(|| UpstreamError::bad_answer("No video was made.".into()))
 }
 
@@ -221,18 +241,22 @@ pub fn wishes(prompt: &str, n: u64, size: Option<&str>, asked: &Map<String, Valu
     let first = asked.get("seed").and_then(Value::as_u64).unwrap_or_else(|| rand::random::<u32>().into());
     (0..n).map(|i| crate::comfy_recipes::Wish {
             prompt: prompt.into(), negative: asked.get("negative_prompt").and_then(Value::as_str).map(String::from), width: whole(width), height: whole(height),
-            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0,
+            seed: first.wrapping_add(i), steps: asked.get("steps").and_then(Value::as_u64), cfg: asked.get("cfg").and_then(Value::as_f64), pictures: vec![], frames: 0, fps: None, loose: false,
+            loras: crate::comfy_loras::asked(asked),
     }).collect()
 }
 
-async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
+async fn make_pictures(state: Shared, caller: Caller, mut body: Map<String, Value>, sources: Vec<Vec<u8>>) -> Response {
+    remembered::fill(caller.app(), "images", &mut body);
     let route = match find(&state, &caller, body.get("model").and_then(Value::as_str), need("images")) {
         Ok(route) => route,
         Err(error) => return error_answer(&error),
     };
-    let Some(prompt) = body.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
+    if body.get("prompt").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
         return error_answer(&bad_request("The prompt is missing.", "invalid_prompt"));
-    };
+    }
+    let better = improve::on_the_way(&state, &caller, &mut body, route.targets.first(), if sources.is_empty() { Purpose::Picture } else { Purpose::Change }).await;
+    let prompt = better.as_deref().or(body.get("prompt").and_then(Value::as_str)).unwrap_or_default();
     let n = body.get("n").and_then(Value::as_u64).filter(|n| (1..=10).contains(n)).unwrap_or(1);
     let size = body.get("size").and_then(Value::as_str);
     let mut call = Call::new(&state, &caller, "images", route.alias.clone());
@@ -245,6 +269,9 @@ async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, 
         if provider.adapter() == "elevenlabs" {
             let message = format!("{} does not make pictures.", provider.name);
             return Err(bad_request(message, "unsupported_service"));
+        }
+        if n > 1 && provider.preset().is_some_and(|p| p.images_style == "venice") {
+            return Err(bad_request(format!("{} makes one picture at a time: ask for n = 1.", provider.name), "invalid_request"));
         }
         let response = if sources.is_empty() {
             let (path, upstream) = image_request(&target, prompt, n, size, body);
@@ -278,8 +305,17 @@ async fn make_pictures(state: Shared, caller: Caller, body: Map<String, Value>, 
     })
     .await;
     match result {
-        Ok((pictures, tokens)) => {
+        Ok((mut pictures, tokens)) => {
             call.tokens = tokens;
+            for picture in &mut pictures {
+                if let Some(better) = &better {
+                    picture["revised_prompt"] = json!(better);
+                }
+                let raw = picture["b64_json"].as_str().and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
+                if let Some(raw) = raw.filter(|_| !state.pal()) {
+                    picture["id"] = json!(state.pictures.keep(&caller.id, raw));
+                }
+            }
             call.units(pictures.len() as u64, "pictures");
             let created = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let mut headers = HeaderMap::new();
@@ -304,7 +340,8 @@ const AUDIO_FORMATS: [(&str, &str); 6] = [
 ];
 
 pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Caller>, raw: Bytes) -> Response {
-    let (body, route) = match parse_object(&raw).and_then(|body| {
+    let (body, mut route) = match parse_object(&raw).and_then(|mut body| {
+        remembered::fill(caller.app(), "tts", &mut body);
         let route = find(&state, &caller, body.get("model").and_then(Value::as_str), need("tts"))?;
         Ok((body, route))
     }) {
@@ -314,7 +351,17 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
     let Some(text) = body.get("input").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) else {
         return error_answer(&bad_request("The input text is missing.", "invalid_input"));
     };
-    let voice = body.get("voice").and_then(Value::as_str).unwrap_or("");
+    let named = body.get("voice").and_then(Value::as_str).filter(|v| *v != "auto").unwrap_or("");
+    let language = body.get("language").and_then(Value::as_str).filter(|l| crate::language::is_code(l));
+    // A voice that cannot say it leaves it to a backup that can: Kokoro for English, another for Bulgarian.
+    if named.is_empty() && !state.pal() && route.targets.len() > 1 {
+        let can: Vec<_> = route.targets.iter().map(|t| languages(&t.provider, "tts")).collect();
+        let among: Vec<String> = can.iter().flatten().flatten().cloned().collect();
+        let spoken = language.map(crate::language::short).or_else(|| if among.is_empty() { None } else { crate::language::of(text, &[], &among) });
+        if let Some(spoken) = spoken {
+            route.targets.sort_by_key(|t| languages(&t.provider, "tts").is_some_and(|l| !l.contains(&spoken)));
+        }
+    }
     let asked = body.get("response_format").and_then(Value::as_str).unwrap_or("mp3");
     let Some((asked, asked_type)) = AUDIO_FORMATS.iter().find(|(name, _)| *name == asked) else {
         return error_answer(&bad_request("The format is one of mp3, wav, opus, aac, flac and pcm.", "invalid_format"));
@@ -322,9 +369,11 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
     let instructions = body.get("instructions").and_then(Value::as_str);
     let speed = body.get("speed").and_then(Value::as_f64);
     let mut call = Call::new(&state, &caller, "tts", route.alias.clone());
-    let state_ref: &Arc<AppState> = &state;
+    let (state_ref, caller_ref): (&Arc<AppState>, _) = (&state, &caller);
     let result = try_targets(&state, &route, &mut call, |target| async move {
         let provider = &target.provider;
+        let (voice, language) = speaker(state_ref, caller_ref, provider, named, language, text).await;
+        let voice = voice.as_str();
         // OpenRouter makes no wav.
         let (format, content_type) = if *asked == "wav" && provider.preset == "openrouter" { ("mp3", "audio/mpeg") } else { (*asked, *asked_type) };
         if provider.adapter() == "elevenlabs" {
@@ -343,7 +392,7 @@ pub async fn speech(State(state): State<Shared>, Extension(caller): Extension<Ca
             return Ok((edge(state_ref)?.speech(text, voice, speed).await?, "audio/mpeg"));
         }
         if provider.adapter() == "speech" {
-            return Ok((speech_here(state_ref)?.speech(&provider.preset, text, voice, speed, format).await?, content_type));
+            return Ok((speech_here(state_ref)?.speech(&provider.preset, text, voice, language.as_deref(), speed, format).await?, content_type));
         }
         if provider.adapter() == "tiktok" {
             if !["mp3", "wav"].contains(&format) {
@@ -439,6 +488,46 @@ struct Recording {
     format: Option<String>,
 }
 
+/// The languages an engine of this computer speaks or hears; None when it is not known here.
+pub fn languages(provider: &Provider, ability: &str) -> Option<Vec<String>> {
+    match (provider.adapter(), ability) {
+        ("speech", "tts" | "stt") => crate::speech::languages(&provider.preset),
+        ("tiktok", "tts") => Some(spoken_in(&tiktok::voices())),
+        _ => None,
+    }
+}
+
+/// The short codes of all these voices.
+pub fn spoken_in(voices: &[Value]) -> Vec<String> {
+    let all = voices.iter().flat_map(|v| v["languages"].as_array().into_iter().flatten().chain([&v["language"]])).filter_map(Value::as_str).map(crate::language::short);
+    all.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+}
+
+/// Who says this text, and in which language: what the request names, else what the program has set, what the user has
+/// set for the language, and a voice that speaks it.
+async fn speaker(state: &AppState, caller: &Caller, provider: &Provider, named: &str, language: Option<&str>, text: &str) -> (String, Option<String>) {
+    if state.pal() {
+        return (named.into(), None);
+    }
+    let config = state.store.config();
+    let chosen = Chosen::of(caller.app(), &config, &provider.id);
+    let known = match provider.adapter() {
+        "speech" => state.speech.get().map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))),
+        "tiktok" => Some(tiktok::voices()),
+        "edge" if named.is_empty() => match state.edge.get() {
+            Some(edge) => edge.voices().await.ok(),
+            None => None,
+        },
+        _ => None,
+    };
+    let likely = chosen.languages();
+    let among = known.as_ref().map(|list| spoken_in(list)).unwrap_or_default();
+    // Nobody has a use for it when there is no choice by it.
+    let spoken = language.map(String::from).or_else(|| (!among.is_empty() || !likely.is_empty()).then(|| crate::language::of(text, &among, &likely)).flatten());
+    let voice = if named.is_empty() { chosen.voice(spoken.as_deref(), known.as_deref()) } else { named.into() };
+    (voice, spoken)
+}
+
 /// Two ways in: the usual OpenAI form (file, model, ...), or the recording itself as the body with
 /// ?model=&language=&prompt= (Pal Engine).
 async fn recording(request: Request) -> Result<Recording, UpstreamError> {
@@ -473,10 +562,16 @@ async fn recording(request: Request) -> Result<Recording, UpstreamError> {
 
 pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
     let incoming = request.headers().clone();
-    let recording = match recording(request).await {
+    let mut recording = match recording(request).await {
         Ok(recording) => recording,
         Err(error) => return error_answer(&error),
     };
+    for (name, value) in remembered::shown(caller.app(), "stt") {
+        let said = recording.fields.entry(name).or_default();
+        if said.trim().is_empty() {
+            *said = value.as_str().unwrap_or_default().into();
+        }
+    }
     let route = match find(&state, &caller, recording.fields.get("model").map(String::as_str), need("stt")) {
         Ok(route) => route,
         Err(error) => return error_answer(&error),
@@ -534,9 +629,18 @@ pub async fn transcriptions(State(state): State<Shared>, Extension(caller): Exte
     })
     .await;
     match result {
-        Ok((content_type, body)) => {
-            if let Ok(data) = serde_json::from_slice::<Value>(&body) {
+        Ok((content_type, mut body)) => {
+            if let Ok(mut data) = serde_json::from_slice::<Value>(&body) {
                 call.tokens.observe(&data);
+                // In which language it was: said beforehand, or seen in the text.
+                if recording.format.is_none() && !state.pal() && data["language"].is_null() {
+                    let named = transcription_fields(&recording.fields).into_iter().find(|(name, _)| *name == "language").map(|(_, l)| crate::language::short(&l));
+                    let among = state.store.provider(&call.row.provider).and_then(|p| languages(&p, "stt")).unwrap_or_default();
+                    if let Some(language) = named.or_else(|| crate::language::of(data["text"].as_str()?, &among, &[])) {
+                        data["language"] = json!(language);
+                        body = Bytes::from(data.to_string());
+                    }
+                }
             }
             let mut headers = HeaderMap::new();
             mark(&mut headers, &call);
@@ -582,10 +686,16 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             Err(error) => return error_answer(&error),
         }
     } else if provider.adapter() == "speech" {
-        crate::speech::voices(&provider.preset)
+        speech_here(&state).map(|s| s.voices(&provider.preset, caller.app().map(|a| a.id.as_str()))).unwrap_or_else(|_| crate::speech::voices(&provider.preset))
     } else if provider.adapter() == "tiktok" {
         tiktok::voices()
     } else {
+        if provider.preset == "venice" {
+            let own = venice_voices(&state, provider, key, model).await;
+            if !own.is_empty() {
+                return Json(json!({ "data": own, "auto": false })).into_response();
+            }
+        }
         let fixed = provider.preset().map(|p| p.voices).unwrap_or(&[]);
         if fixed.is_empty() && provider.preset().is_none_or(|p| p.category != "cloud") {
             // A server of your own (a TTS server, LM Studio on the laptop) may list its voices.
@@ -594,7 +704,50 @@ pub async fn voices(State(state): State<Shared>, Extension(caller): Extension<Ca
             fixed.iter().map(|name| json!({"id": name, "name": name})).collect()
         }
     };
-    Json(json!({ "data": voices })).into_response()
+    // Without a voice in the request the Hub finds one for the language.
+    let auto = matches!(provider.adapter(), "speech" | "edge" | "tiktok");
+    Json(json!({ "data": voices, "auto": auto })).into_response()
+}
+
+/// POST /v1/audio/voices, a form with `name`, `file` and `consent=true`: a new voice for this program alone.
+pub async fn make_voice(State(state): State<Shared>, Extension(caller): Extension<Caller>, request: Request) -> Response {
+    let made = async {
+        let Some(app) = caller.app() else { return Err(bad_request("Only a program with a key of its own can make a voice.", "not_a_program")) };
+        if !caller.allows_service("tts") {
+            return Err(UpstreamError::new(403, format!("{} may not use voices. Change it in Omni AI Hub, Connections.", caller.name), "not_allowed", "permission_error"));
+        }
+        if !state.store.config().providers.iter().any(|p| p.preset == "moss") {
+            return Err(UpstreamError::new(409, "MOSS is not there yet. Ask for it: POST /v1/hub/requests {\"model\": \"moss/moss-tts-nano\"}.", "not_installed", "api_error"));
+        }
+        let form = recording(request).await?;
+        if form.fields.get("consent").map(|c| c.trim()) != Some("true") {
+            return Err(bad_request("Send consent=true when the person who speaks has agreed, or when it is nobody's voice.", "consent_required"));
+        }
+        speech_here(&state)?.learn(form.fields.get("name").map_or("", String::as_str), &app.id, &form.audio).await
+    };
+    match made.await {
+        Ok(own) => Json(json!({"id": own.id, "object": "audio.voice", "name": own.name})).into_response(),
+        Err(error) => error_answer(&error),
+    }
+}
+
+/// Only one this program has made.
+pub async fn delete_voice(State(state): State<Shared>, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> Response {
+    let gone = caller.app().is_some_and(|a| speech_here(&state).is_ok_and(|s| s.forget(&id, Some(&a.id))));
+    if gone { Json(json!({"id": id, "deleted": true})).into_response() } else { error_answer(&UpstreamError::new(404, format!("There is no voice \"{id}\" of yours."), "voice_not_found", "invalid_request_error")) }
+}
+
+/// Each voice model of Venice has its own, in the list of models.
+async fn venice_voices(state: &AppState, provider: &Provider, key: &str, model: &str) -> Vec<Value> {
+    let request = state.client.get(upstream_url(provider, "models?type=tts")).headers(auth_headers(provider, key)).timeout(Duration::from_secs(15));
+    let Ok(response) = request.send().await else { return vec![] };
+    let Ok(raw) = read_limited(response, MAX_ERROR_BODY * 64).await else { return vec![] };
+    voices_of(&serde_json::from_slice(&raw).unwrap_or_default(), model)
+}
+
+fn voices_of(list: &Value, model: &str) -> Vec<Value> {
+    let found = list["data"].as_array().into_iter().flatten().find(|m| m["id"] == model);
+    found.and_then(|m| m["model_spec"]["voices"].as_array()).into_iter().flatten().filter_map(Value::as_str).map(|v| json!({"id": v, "name": v})).collect()
 }
 
 /// GET <base>/audio/voices of an own server, in any of the usual shapes; nothing on failure
@@ -652,6 +805,18 @@ mod tests {
         assert_eq!(parse_voices(br#"{"voices": [{"voice_id": "v1", "name": "Anna"}]}"#), vec![json!({"id": "v1", "name": "Anna"})]);
         assert_eq!(parse_voices(br#"{"data": [{"id": "x"}, 5, {"id": ""}]}"#), vec![json!({"id": "x", "name": "x"})]);
         assert!(parse_voices(b"not json").is_empty());
+    }
+
+    #[test]
+    fn venice_gets_only_what_it_takes_and_each_model_has_its_voices() {
+        let provider = Provider { id: "venice".into(), preset: "venice".into(), ..Default::default() };
+        let target = Target { provider, model: "z".into(), key: String::new() };
+        let asked = json!({"quality": "high", "steps": 9});
+        let (path, body) = image_request(&target, "a fox", 1, Some("1344x768"), asked.as_object().unwrap());
+        assert_eq!((path, body), ("images/generations", json!({"model": "z", "prompt": "a fox", "size": "1792x1024", "response_format": "b64_json"})));
+        let list = json!({"data": [{"id": "a", "model_spec": {"voices": ["x"]}}, {"id": "b", "model_spec": {"voices": ["y", "z"]}}, {"id": "c", "model_spec": {}}]});
+        assert_eq!(voices_of(&list, "b"), [json!({"id": "y", "name": "y"}), json!({"id": "z", "name": "z"})]);
+        assert!(voices_of(&list, "c").is_empty() && voices_of(&Value::Null, "a").is_empty());
     }
 
     #[test]

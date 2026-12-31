@@ -2,6 +2,7 @@ import { Database, Network, Power, RefreshCw, Tag } from 'lucide-react';
 import { useState } from 'react';
 import * as api from '../api.ts';
 import { pricesFrom } from '../logic.ts';
+import { ping, pings, setPings } from '../ping.ts';
 import Names from './Names.tsx';
 import { Row, Rows, Sections } from '../Sections.tsx';
 import { useHub } from '../state.tsx';
@@ -13,6 +14,7 @@ export default function SettingsScreen() {
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const run = (job: Promise<unknown>, done = '') =>
     job.then(() => setMessage(done ? { tone: 'good', text: done } : null), (e) => setMessage({ tone: 'bad', text: api.errorText(e) })).then(reload);
+  const [sound, setSound] = useState(pings);
   const [looking, setLooking] = useState(false);
   const look = async () => {
     setLooking(true);
@@ -28,9 +30,10 @@ export default function SettingsScreen() {
       {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
       <Sections label="Parts of Settings" parts={[
         {
-          id: 'app', title: 'General', icon: Power, about: 'When the Hub runs.', body: (
+          id: 'app', title: 'General', icon: Power, about: 'When the Hub runs, and what you hear of it.', body: (
             <Rows>
               <Row title="Start with the computer" about="It starts hidden, in the tray."><Toggle label="Start with the computer" on={all.autostart} onChange={(on) => void run(api.setAutostart(on))} /></Row>
+              <Row title="A sound when something is ready" about="For what you make in the Playground, only while you are not looking at it."><Toggle label="A sound when something is ready" on={sound} onChange={(on) => { setPings(on); setSound(on); if (on) ping(); }} /></Row>
               <Row title="When you close the window" about={all.stays ? 'Your programs keep their models: the Hub goes on in the tray. The button at the bottom left ends it.' : 'Another program opened this window: closing it ends the Hub.'} />
             </Rows>
           ),
@@ -71,7 +74,7 @@ export default function SettingsScreen() {
               <Row title="What your programs send and get" about="Never saved." />
               <Row title="Chats, pictures and videos of the Playground" about="They stay on this computer." />
               <Row title="The rest of the setup" about={<code className="font-mono break-all select-text">{all.config_path}</code>}><Copy text={all.config_path} label="Copy the path" /></Row>
-              <Row title="Free and open source" about={`Omni AI Hub ${all.version}, MIT licence.`}><Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link><Link url="https://ko-fi.com/skirov">Support on Ko-fi</Link></Row>
+              <Row title="Free and open source" about={`Omni AI Hub ${all.version}, MIT licence. If you like it, you can treat its maker.`}><Link url="https://github.com/spasimirkirov/omni-ai-hub">GitHub</Link><Link url="https://ko-fi.com/skirov">Buy me a coffee</Link></Row>
             </Rows>
           ),
         },

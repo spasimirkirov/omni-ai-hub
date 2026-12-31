@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::calls::Call;
 use crate::config::Provider;
+use crate::remembered;
 use crate::room::Busy;
 use crate::routing::{find, try_targets, Need, Target};
 use crate::server::{error_answer, parse_object, purpose_for, AppState, Caller, Shared, PASS_HEADERS, PURPOSE_HEADER};
@@ -174,17 +175,19 @@ enum Answer {
     Stream(HeaderMap, reqwest::Response, bool, Option<Busy>),
 }
 
-/// Asks one target. A stream comes back once the provider agreed to answer.
+/// Asks one target. A stream comes back once the provider agreed to answer. `context`: how many tokens it should read.
 async fn ask(
     state: Arc<AppState>,
     format: Format,
+    context: Option<u64>,
     mut body: Map<String, Value>,
     incoming: HeaderMap,
     target: Target,
 ) -> Result<Answer, UpstreamError> {
     let provider = &target.provider;
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    body.insert("model".into(), json!(target.model));
+    let name = crate::control::sized(&state, &target, context).await;
+    body.insert("model".into(), json!(name));
     let mut hide = false;
     if format == Format::Chat && stream && provider.preset().is_some_and(|p| p.stream_usage) {
         let options = body.entry("stream_options").or_insert_with(|| json!({}));
@@ -196,7 +199,13 @@ async fn ask(
             options.insert("include_usage".into(), json!(true));
         }
     }
-    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service()).await };
+    // Venice puts words of its own before those of the program, unless it is told not to.
+    if format == Format::Chat && provider.preset == "venice" {
+        if let Some(own) = body.entry("venice_parameters").or_insert_with(|| json!({})).as_object_mut() {
+            own.entry("include_venice_system_prompt").or_insert(json!(false));
+        }
+    }
+    let busy = if format == Format::CountTokens { None } else { crate::room::make(&state, &target, format.service(), &name, context).await? };
     let mut request = state
         .client
         .post(format.url(provider))
@@ -239,19 +248,26 @@ struct Streaming {
     call: Call,
     over: bool,
     /// Until the last word its model is not unloaded.
-    _busy: Option<Busy>,
+    busy: Option<Busy>,
 }
 
 /// Chunk by chunk, as they arrive. Once it has begun it is never moved to another provider.
 fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Option<Busy>) -> Body {
     // Until the end is seen, a program that hangs up is what ended it.
     call.row.error = "stopped".into();
-    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false, _busy: busy };
+    let start = Streaming { upstream: upstream.bytes_stream().boxed(), tap: Tap { hide, ..Default::default() }, call, over: false, busy };
     Body::from_stream(futures_util::stream::unfold(start, |mut s| async move {
         if s.over {
             return None;
         }
-        let item = match s.upstream.next().await {
+        let unread = |s: &Streaming, yes| if let Some(busy) = &s.busy { busy.unread(yes) };
+        unread(&s, false);
+        let next = match s.call.here() {
+            // Stopped by the person: it ends here, with what was said so far.
+            Some(here) => here.run(s.upstream.next()).await?,
+            None => s.upstream.next().await,
+        };
+        let item = match next {
             Some(Ok(chunk)) => {
                 s.call.first_token();
                 let out = s.tap.pass(chunk, &mut s.call.tokens);
@@ -273,6 +289,7 @@ fn stream_body(upstream: reqwest::Response, hide: bool, mut call: Call, busy: Op
                 Ok(s.tap.rest(&mut s.call.tokens))
             }
         };
+        unread(&s, true);
         Some((item, s))
     }))
 }
@@ -295,7 +312,7 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
         }
         error_answer(&error)
     };
-    let body = match parse_object(&raw) {
+    let mut body = match parse_object(&raw) {
         Ok(body) => body,
         Err(error) => return answer_error(error),
     };
@@ -305,10 +322,19 @@ async fn relay(format: Format, state: Shared, caller: Caller, incoming: HeaderMa
         Ok(route) => route,
         Err(error) => return answer_error(error),
     };
+    // The formats of Codex and Claude Code have other names, and these programs always say what they want.
+    if format.agent().is_none() {
+        if vision {
+            remembered::fill(caller.app(), "vision", &mut body);
+        }
+        remembered::fill(caller.app(), format.service(), &mut body);
+    }
+    // Our own word: no provider knows it.
+    let context = if state.pal() || format != Format::Chat { None } else { body.remove("context_length").and_then(|n| n.as_f64()).filter(|n| (512.0..=2e6).contains(n)).map(|n| n as u64) };
     let mut call = Call::new(&state, &caller, format.service(), route.alias.clone());
     call.silent = format == Format::CountTokens;
     let answer = try_targets(&state, &route, &mut call, |target| {
-        ask(state.clone(), format, body.clone(), incoming.clone(), target)
+        ask(state.clone(), format, context, body.clone(), incoming.clone(), target)
     })
     .await;
     let (mut headers, body) = match answer {

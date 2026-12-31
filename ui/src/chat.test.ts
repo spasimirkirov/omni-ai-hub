@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addCalls, chatReader, sentences } from './chat.ts';
+import { addCalls, chatReader, loopsAt, sentences } from './chat.ts';
 import type { Call } from './chat.ts';
 
 test('a streamed answer is read wherever it is cut', () => {
@@ -35,4 +35,10 @@ test('an answer is spoken sentence by sentence while it is written', () => {
   assert.deepEqual(sentences('Здравей, как си днес? Добре', true), [['Здравей, как си днес?', 'Добре'], '']);
   assert.deepEqual(sentences('**Bold** and `code`, see [this](https://a.b/c).\n```js\nx.y()\n```\nDone now.', true)[0], ['Bold and code, see this.', 'Done now.']);
   assert.deepEqual(sentences('Look:\n```js\nx = 1. Y', false), [['Look:'], '```js\nx = 1. Y'], 'code that has not ended waits');
+});
+
+test('only the same words again and again are a loop', () => {
+  assert.ok(loopsAt(`Hello. ${'It goes on and on without end. '.repeat(30)}`) > 0);
+  const rows = Array.from({ length: 80 }, (_, i) => `| Row ${i} | the same words in each row of it | yes |`).join('\n');
+  for (const fine of ['Short. '.repeat(10), rows, `${'-'.repeat(900)}`, 'Different words all the time make a text which has no loop in it at all, however long it is. '.repeat(2)]) assert.equal(loopsAt(fine), -1);
 });

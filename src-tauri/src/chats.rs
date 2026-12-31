@@ -16,17 +16,31 @@ pub struct Entry {
     pub changed: u64,
 }
 
-fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
+fn file(dir: &Path, shelf: &str, id: &str) -> Result<PathBuf, String> {
     // It becomes a path.
     if !is_moment(id) {
         return Err("There is no such chat".into());
     }
-    Ok(dir.join("chats").join(format!("{id}.json")))
+    Ok(dir.join(shelf).join(format!("{id}.json")))
 }
 
-/// The newest first.
+const CHATS: &str = "chats";
 pub fn list(dir: &Path) -> Vec<Entry> {
-    let mut all: Vec<Entry> = std::fs::read_dir(dir.join("chats")).into_iter().flatten().flatten().filter_map(|entry| {
+    list_in(dir, CHATS)
+}
+pub fn read(dir: &Path, id: &str) -> Result<Value, String> {
+    read_in(dir, CHATS, id)
+}
+pub fn save(dir: &Path, id: &str, chat: &Value) -> Result<(), String> {
+    save_in(dir, CHATS, id, chat)
+}
+pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
+    delete_in(dir, CHATS, id)
+}
+
+/// The newest first. The sessions of the studio (sessions.rs) are kept in the same way, on a shelf of their own.
+pub fn list_in(dir: &Path, shelf: &str) -> Vec<Entry> {
+    let mut all: Vec<Entry> = std::fs::read_dir(dir.join(shelf)).into_iter().flatten().flatten().filter_map(|entry| {
         let path = entry.path();
         let id = path.file_name()?.to_str()?.strip_suffix(".json").filter(|id| is_moment(id))?.to_string();
         // Only the two fields, however long the chat is.
@@ -44,23 +58,23 @@ pub fn list(dir: &Path) -> Vec<Entry> {
     all
 }
 
-pub fn read(dir: &Path, id: &str) -> Result<Value, String> {
-    let raw = std::fs::read(file(dir, id)?).map_err(|_| "This chat is not there any more")?;
+pub fn read_in(dir: &Path, shelf: &str, id: &str) -> Result<Value, String> {
+    let raw = std::fs::read(file(dir, shelf, id)?).map_err(|_| "This chat is not there any more")?;
     serde_json::from_slice(&raw).map_err(|_| "This chat could not be read".into())
 }
 
-pub fn save(dir: &Path, id: &str, chat: &Value) -> Result<(), String> {
-    let path = file(dir, id)?;
+pub fn save_in(dir: &Path, shelf: &str, id: &str, chat: &Value) -> Result<(), String> {
+    let path = file(dir, shelf, id)?;
     let failed = |e: std::io::Error| format!("The chat could not be saved: {e}");
-    std::fs::create_dir_all(dir.join("chats")).map_err(failed)?;
+    std::fs::create_dir_all(dir.join(shelf)).map_err(failed)?;
     // Whole or not at all, also when the computer stops in the middle.
     let part = path.with_extension("part");
     std::fs::write(&part, chat.to_string()).map_err(failed)?;
     std::fs::rename(&part, &path).map_err(failed)
 }
 
-pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
-    match std::fs::remove_file(file(dir, id)?) {
+pub fn delete_in(dir: &Path, shelf: &str, id: &str) -> Result<(), String> {
+    match std::fs::remove_file(file(dir, shelf, id)?) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("The chat could not be deleted: {e}")),
         _ => Ok(()),
     }

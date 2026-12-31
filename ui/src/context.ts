@@ -48,6 +48,11 @@ export interface Plan {
   tooLong: boolean;
 }
 
+/** Letters of a result of a tool that always stay. */
+const SHORTEST = 1000;
+const CUT = '\n[The rest was cut off: it did not fit.]';
+const long = (m: Message | undefined) => (m?.role === 'tool' && typeof m.content === 'string' ? m.content.length : 0);
+
 const isBig = (m: Message) => m.role === 'tool' && typeof m.content === 'string' && m.content.length > 200;
 const hasPicture = (m: Message) => typeof m.content !== 'string' && m.content.some((p) => p.type === 'image_url');
 
@@ -84,6 +89,13 @@ export function plan(messages: Message[], { limit, reserve, fixed, scale }: Size
     const [less, more] = clear(list, 1);
     list = less;
     cleared += more;
+  }
+  // What a tool just gave can be longer than everything else: its beginning is enough, and the talk goes on.
+  while (size(list) > room) {
+    const at = list.reduce((most, m, i) => (long(m) > long(list[most]) ? i : most), 0);
+    if (long(list[at]) < SHORTEST * 2) break;
+    const text = list[at]!.content as string;
+    list = list.map((m, i) => (i === at ? { ...m, content: text.replace(CUT, '').slice(0, Math.floor(text.length / 2)) + CUT } : m));
   }
   return done(list, cleared, from);
 }

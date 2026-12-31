@@ -1,21 +1,23 @@
-import { FolderOpen, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api.ts';
 import { chatReader } from '../chat.ts';
 import ChatRoom from '../ChatRoom.tsx';
-import { choices, count, inUse, moment, money, seconds, SERVICE_LABELS } from '../logic.ts';
-import { filmSize } from '../pictures.ts';
+import { choices, count, inUse, money, seconds, SERVICE_LABELS } from '../logic.ts';
+import { readFile } from '../files.ts';
 import { asCurl } from '../snippets.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
 import { useHub } from '../state.tsx';
+import Studio from '../Studio.tsx';
+import { useStudio } from '../studioSessions.ts';
 import { Microphone, VoiceSelect } from '../Voice.tsx';
 import { Words } from '../Words.tsx';
+import { useWorks } from '../Works.tsx';
 import type { Row, Service } from '../types.ts';
 import { Button, Card, Copy, Field, Input, ModelSelect, Note, Select, Tabs, TextArea } from '../ui.tsx';
 
-type Kind = Exclude<Service, 'reasoning'> | 'generate';
-const KINDS: Kind[] = ['chat', 'vision', 'images', 'tts', 'stt', 'decision', 'generate', 'embeddings', 'rerank', 'video'];
+type Kind = Exclude<Service, 'reasoning'>;
+const KINDS: Kind[] = ['chat', 'vision', 'images', 'video', 'tts', 'stt', 'decision', 'embeddings', 'rerank'];
 /** What another page asked to try. */
 export type Wanted = { kind: Service; preset?: string } | null;
 
@@ -35,15 +37,6 @@ function Facts({ row, model }: { row: Row | null; model?: string }) {
         row.input !== null && `${count(row.input)} in / ${count(row.output)} out`, `cost ${money(row.cost_nano)}`, row.attempts > 1 && `${row.attempts} models tried`].filter(Boolean).join(' · ')}
     </p>
   );
-}
-
-function readFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('The file could not be read'));
-    reader.readAsDataURL(file);
-  });
 }
 
 interface Turn { role: 'user' | 'assistant'; text: string; thinking?: string; image?: string; error?: string; row?: Row | null }
@@ -219,61 +212,6 @@ function Single({ kind, path, body, ready, fields, show, audio }: {
 
 const parsed = <T,>(a: api.PlayAnswer): T => JSON.parse(a.text) as T;
 
-const SIZES = [['1024x1024', 'Square'], ['1216x832', 'Wide'], ['832x1216', 'Tall'], ['1344x768', 'Very wide'], ['768x1344', 'Very tall']];
-
-/** The pictures of one answer. They are kept as files at once. */
-function Pictures({ list, about, session }: { list: string[]; about: string; session: string }) {
-  const [kept, setKept] = useState<{ paths: string[]; error: string }>({ paths: [], error: '' });
-  const began = useRef(false);
-  useEffect(() => {
-    if (began.current) return;
-    began.current = true;
-    void (async () => {
-      const paths: string[] = [];
-      try { for (const one of list) paths.push(await api.keepMade('images', session, one)); setKept({ paths, error: '' }); } catch (e) { setKept({ paths, error: api.errorText(e) }); }
-    })();
-  }, [list, session]);
-  return (
-    <>
-      {list.map((b64, i) => {
-        const type = b64.startsWith('/9j/') ? 'jpeg' : b64.startsWith('UklGR') ? 'webp' : 'png';
-        return <img key={i} src={`data:image/${type};base64,${b64}`} alt={about} className="mb-2 max-h-[72vh] rounded-lg" />;
-      })}
-      {kept.paths.length > 0 && <p className="text-[13px] text-muted">Saved: <span className="select-text">{kept.paths.join(', ')}</span></p>}
-      {kept.error && <Note tone="warn">{kept.error}</Note>}
-    </>
-  );
-}
-
-function OpenMade({ kind }: { kind: 'images' | 'videos' }) {
-  const [error, setError] = useState('');
-  return <><Button onClick={() => { api.openMade(kind, null).then(() => setError(''), (e) => setError(api.errorText(e))); }}><FolderOpen size={15} aria-hidden />{kind === 'images' ? 'Images' : 'Videos'}</Button>{error && <span className="text-bad">{error}</span>}</>;
-}
-
-function Images() {
-  const [prompt, setPrompt] = useState('');
-  const [size, setSize] = useState(SIZES[0]![0]!);
-  const [sources, setSources] = useState<string[]>([]);
-  const [error, setError] = useState('');
-  const [session] = useState(() => moment(new Date()));
-  return (
-    <>
-      <Single key={sources.length ? 'change' : 'new'} kind="images" path={sources.length ? '/images/edits' : '/images/generations'} ready={!!prompt.trim()}
-        body={(model) => ({ model, prompt, size, ...(sources.length && { images: sources.map((image_url) => ({ image_url })) }) })}
-        fields={() => <>
-          <TextArea label="Prompt" placeholder={sources.length ? 'What should change in the picture?' : 'What should be in the picture?'} value={prompt} onChange={setPrompt} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Size" className="!w-48" value={size} onChange={(e) => setSize(e.target.value)}>{SIZES.map(([id, name]) => <option key={id} value={id}>{name}, {id!.replace('x', ' × ')}</option>)}</Select>
-            <Pick label={sources.length ? 'Add another picture' : 'Change a picture of mine'} accept="image/png,image/jpeg,image/webp" onFile={(f) => void readFile(f).then((url) => { setSources((all) => [...all, url].slice(0, 10)); setError(''); }, (e) => setError(api.errorText(e)))} />
-            {sources.map((url, i) => <button key={i} type="button" aria-label={`Remove picture ${i + 1}`} title="Remove" onClick={() => setSources(sources.filter((_, n) => n !== i))}><img src={url} alt="" className="h-12 rounded" /></button>)}
-            {error && <span className="text-bad">{error}</span>}
-          </div>
-          <div className="flex items-center gap-2 border-t border-line pt-4"><span className="flex-1 text-[13px] text-muted">Made before</span><OpenMade kind="images" /><OpenMade kind="videos" /></div></>}
-        show={(a) => <Pictures key={a.row?.at ?? Date.now()} list={parsed<{ data: { b64_json: string }[] }>(a).data.map((d) => d.b64_json)} about={prompt} session={session} />} />
-    </>
-  );
-}
-
 function Speech() {
   const [text, setText] = useState('');
   const [voice, setVoice] = useState('');
@@ -326,7 +264,7 @@ function Questions() {
   try { read = JSON.parse(questions); } catch { /* shown below */ }
   return <Single kind="decision" path="/decisions" ready={!!state.trim() && !!read} body={(model) => ({ model, state, questions: read })}
     fields={() => <><TextArea label="Text" value={state} onChange={setState} /><TextArea label="Questions" mono value={questions} onChange={setQuestions} rows={8} />{!read && <p className="text-bad">The questions are not valid JSON.</p>}</>}
-    show={(a) => <pre className="overflow-auto rounded-lg bg-raised p-3 font-mono text-[13px] select-text">{JSON.stringify(parsed<{ answers?: unknown }>(a).answers ?? parsed<unknown>(a), null, 2)}</pre>} />;
+    show={(a) => <pre className="overflow-hidden rounded-lg bg-raised p-3 font-mono text-[13px] break-words whitespace-pre-wrap select-text">{JSON.stringify(parsed<{ answers?: unknown }>(a).answers ?? parsed<unknown>(a), null, 2)}</pre>} />;
 }
 
 /** A decision model answers questions; a chat model that decides is simply asked. */
@@ -337,96 +275,28 @@ function Decision() {
   return real.length && (!chosen || real.some((o) => o.id === chosen)) ? <Questions /> : <Chat as="decision" />;
 }
 
-function Generate() {
-  const [prompt, setPrompt] = useState('');
-  return <Single kind="chat" path="/generate" ready={!!prompt.trim()} body={(model) => ({ model, prompt })}
-    fields={() => <TextArea label="Prompt" placeholder="One text in, one text out" value={prompt} onChange={setPrompt} />}
-    show={(a) => <Words text={parsed<{ text: string }>(a).text} />} />;
-}
+const PANELS: Record<Exclude<Kind, 'chat' | 'images' | 'video'>, () => ReactNode> = { vision: () => <Chat as="vision" />, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision };
 
-function VideoJob({ id }: { id: string }) {
-  const [job, setJob] = useState<{ status: string; error?: unknown; usage?: { cost?: number } }>({ status: 'pending' });
-  const [src, setSrc] = useState('');
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let timer = 0;
-    let current = true;
-    let failures = 0;
-    const look = async () => {
-      try {
-        const next = parsed<typeof job>(await api.ask({ path: `/videos/${id}` }));
-        if (!current) return;
-        failures = 0;
-        setJob(next);
-        if (next.status === 'completed') {
-          const film = await api.ask({ path: `/videos/${id}/content` });
-          if (current) setSrc(`data:${film.contentType || 'video/mp4'};base64,${film.base64}`);
-          return;
-        }
-        if (['failed', 'cancelled', 'expired'].includes(next.status)) return;
-      } catch (e) {
-        if (!current) return;
-        if (++failures > 5) return setError(api.errorText(e));
-      }
-      timer = window.setTimeout(() => void look(), 10_000);
-    };
-    void look();
-    return () => { current = false; clearTimeout(timer); };
-  }, [id]);
-  if (error) return <Note tone="bad">{error}</Note>;
-  if (src) return <><video controls src={src} className="max-h-[50vh] rounded-lg" />{job.usage?.cost !== undefined && <p className="text-[13px] text-muted">cost ${job.usage.cost}</p>}</>;
-  if (['failed', 'cancelled', 'expired'].includes(job.status)) return <Note tone="bad">The video was not made ({job.status}). {typeof job.error === 'string' ? job.error : ''}</Note>;
-  return <p role="status" className="text-muted">Working on it ({job.status.replace('_', ' ')}). A video takes a few minutes.</p>;
-}
-
-function Video() {
+function Talks({ visible, paths, look }: { visible: boolean; paths: string[]; look: () => Promise<void> }) {
   const { all } = useHub();
-  const [prompt, setPrompt] = useState('');
-  const [first, setFirst] = useState<{ url: string; width: number; height: number } | null>(null);
-  const [error, setError] = useState('');
-  const here = (model: string) => !!all.providers.find((p) => model.startsWith(`${p.id}/`))?.local;
-  const take = async (file: File) => {
-    try {
-      const url = await readFile(file);
-      const picture = new Image();
-      picture.src = url;
-      await picture.decode();
-      setFirst({ url, width: picture.naturalWidth, height: picture.naturalHeight });
-      setError('');
-    } catch (e) { setError(e instanceof DOMException ? 'This picture could not be read' : api.errorText(e)); }
-  };
-  return <Single kind="video" path="/videos" ready={!!prompt.trim()} body={(model) => ({ model, prompt, ...(first && here(model) && { image: first.url, size: filmSize(model, first.width, first.height) }) })}
-    fields={(model) => <>
-      <TextArea label="Prompt" placeholder="What should happen in the video?" value={prompt} onChange={setPrompt} />
-      {here(model) ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Pick label={first ? 'Another picture' : 'Start from a picture of mine'} accept="image/png,image/jpeg,image/webp" onFile={(f) => void take(f)} />
-          {first && <button type="button" aria-label="Remove the picture" title="Remove" onClick={() => setFirst(null)}><img src={first.url} alt="" className="h-12 rounded" /></button>}
-          {error && <span className="text-bad">{error}</span>}
-        </div>
-      ) : <p className="text-[13px] text-warn">! A video from an online provider can cost a few dollars.</p>}</>}
-    show={(a) => <VideoJob id={parsed<{ id: string }>(a).id} />} />;
-}
-
-const PANELS: Record<Exclude<Kind, 'chat'>, () => ReactNode> = { vision: () => <Chat as="vision" />, generate: Generate, images: Images, tts: Speech, stt: Hearing, embeddings: Embeddings, rerank: Rerank, decision: Decision, video: Video };
-
-function Talks({ visible }: { visible: boolean }) {
-  const { all } = useHub();
-  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom visible={visible} compare={<Chat both />} /> : <div className="p-5"><None kind="chat" /></div>;
+  return choices(all.providers, all.aliases, 'chat').length ? <ChatRoom visible={visible} paths={paths} look={look} compare={<Chat both />} /> : <div className="p-5"><None kind="chat" /></div>;
 }
 
 export default function Playground({ wanted, visible }: { wanted: Wanted; visible: boolean }) {
   const [kind, setKind] = useState<Kind>('chat');
   useEffect(() => { if (wanted && wanted.kind !== 'reasoning') setKind(wanted.kind); }, [wanted]);
-  const Panel = kind === 'chat' ? null : PANELS[kind];
+  const Panel = kind === 'chat' || kind === 'images' || kind === 'video' ? null : PANELS[kind];
+  const { paths, look } = useWorks(visible);
+  const studio = useStudio(visible);
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-line px-5 py-3">
         <h1 className="text-[17px] font-semibold">Playground</h1>
-        <Tabs label="Kind of model" tabs={KINDS.map((k) => (k === 'generate' ? [k, 'Generate', PenLine] : [k, SERVICE_LABELS[k], ABILITY_ICONS[k]]))} value={kind} onChange={setKind} />
+        <Tabs label="Kind of model" tabs={KINDS.map((k) => [k, SERVICE_LABELS[k], ABILITY_ICONS[k]])} value={kind} onChange={setKind} />
       </header>
       {/* Stays alive: an answer or a download goes on while you look at another tab. */}
-      <div hidden={kind !== 'chat'} className="min-h-0 flex-1"><Talks visible={visible && kind === 'chat'} /></div>
+      <div hidden={kind !== 'chat'} className="min-h-0 flex-1"><Talks visible={visible && kind === 'chat'} paths={paths} look={look} /></div>
+      {(['images', 'video'] as const).map((k) => <div key={k} hidden={kind !== k} className="min-h-0 flex-1"><Studio film={k === 'video'} visible={visible && kind === k} studio={studio} /></div>)}
       {Panel && <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5"><Panel key={kind} /></div>}
     </div>
   );

@@ -21,7 +21,7 @@ fn tools() -> (Tools, Place) {
     let place = Place(std::env::temp_dir().join(format!("omni-tools-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&place.0).unwrap();
     let store = Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![]));
-    (Tools::new(place.0.join("tools"), store), place)
+    (Tools::new(place.0.join("tools"), store, Default::default()), place)
 }
 
 /// An older server: it knows only `initialize`.
@@ -70,6 +70,22 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
 }
 
 #[tokio::test]
+async fn only_the_chosen_ones_start_with_the_hub() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/{name}", post(answer))).await });
+    let (tools, _place) = tools();
+    let ids: Vec<String> = ["a", "b", "c"].iter().map(|n| tools.add(from_text(&format!("{address}/{n}")).unwrap()).unwrap().remove(0)).collect();
+    tools.set_auto_start(&ids[0], true).unwrap();
+    tools.set_auto_start(&ids[1], true).unwrap();
+    tools.switch(&ids[1], false).await.unwrap();
+    tools.start_chosen().await;
+    let view = serde_json::to_value(tools.view()).unwrap();
+    let seen: Vec<_> = view["servers"].as_array().unwrap().iter().map(|s| (s["auto_start"] == true, s["status"]["state"] == "ready")).collect();
+    assert_eq!(seen, [(true, true), (true, false), (false, false)], "one that is turned off keeps its choice and does not start");
+}
+
+#[tokio::test]
 async fn a_program_uses_only_the_tools_it_was_given() {
     use crate::config::{sha256_hex, AppEntry};
     use crate::tool_door::Word;
@@ -79,7 +95,7 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     tokio::spawn(async move { axum::serve(small, Router::new().route("/mcp", post(answer))).await });
     let (_, place) = tools();
     let store = Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![]));
-    let tools = Arc::new(Tools::new(place.0.join("tools"), store.clone()));
+    let tools = Arc::new(Tools::new(place.0.join("tools"), store.clone(), Default::default()));
     let id = tools.add(from_text(&address).unwrap()).unwrap().remove(0);
     let give = |given: Value| store.update(|c| {
         c.apps = vec![AppEntry { id: "friend".into(), name: "Friend".into(), enabled: true, key_sha256: sha256_hex("omni-k"), tools: serde_json::from_value(given.clone()).unwrap(), ..Default::default() }];
@@ -159,16 +175,16 @@ async fn a_program_uses_only_the_tools_it_was_given() {
 #[tokio::test]
 async fn it_is_installed_once_without_questions_and_set_up_later() {
     let (tools, _place) = tools();
-    let gmail = ready().iter().find(|o| o.id == "gmail").unwrap();
-    let id = tools.install(gmail).unwrap();
-    assert_eq!(tools.install(gmail).unwrap_err(), "Gmail is installed already");
+    let mail = ready().iter().find(|o| o.id == "mail").unwrap();
+    let id = tools.install(mail).unwrap();
+    assert_eq!(tools.install(mail).unwrap_err(), "Mail is installed already");
     let seen = || serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
-    assert_eq!((seen()["status"]["state"].as_str(), seen()["fields"].as_array().unwrap().len()), (Some("set_up"), 2));
-    assert!(tools.start(&id).await.unwrap_err().contains("Client secret"));
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["fields"].as_array().unwrap().len()), (Some("set_up"), 3));
+    assert!(tools.start(&id).await.unwrap_err().contains("App password"));
     let set = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    tools.set_up(&id, &set(&[("client_id", "me"), ("client_secret", "hush")])).await.unwrap();
-    tools.set_up(&id, &set(&[("client_id", "you")])).await.unwrap();
-    assert_eq!((seen()["status"]["state"].as_str(), seen()["values"]["client_id"].as_str()), (Some(""), Some("you")));
+    tools.set_up(&id, &set(&[("MAIL_ADDRESS", "me"), ("MAIL_PASSWORD", "hush")])).await.unwrap();
+    tools.set_up(&id, &set(&[("MAIL_ADDRESS", "you")])).await.unwrap();
+    assert_eq!((seen()["status"]["state"].as_str(), seen()["values"]["MAIL_ADDRESS"].as_str()), (Some(""), Some("you")));
     assert!(!seen().to_string().contains("hush"));
 }
 
@@ -181,6 +197,23 @@ async fn real(id: &str, values: &[(&str, &str)], tool: &str, input: Value) -> St
     tools.stop(&id).await;
     assert!(!said.failed, "{}", said.text);
     said.text
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python"]
+async fn the_mail_starts_without_internet_and_says_what_is_wrong() {
+    let (tools, _place) = tools();
+    let id = tools.install(ready().iter().find(|o| o.id == "mail").unwrap()).unwrap();
+    let set = |address: &str| [("MAIL_ADDRESS", address), ("MAIL_PASSWORD", "hush"), ("MAIL_SERVER", if address.contains("outlook") { "" } else { "127.0.0.1:9" })].map(|(a, b)| (a.to_string(), b.to_string())).into();
+    tools.set_up(&id, &set("me@example.com")).await.unwrap();
+    let said = tools.call(1, &id, "search_mail", json!({"words": "среща"}), Allow::Once).await.unwrap();
+    assert!(said.failed && said.text.contains("127.0.0.1 could not be reached"), "{}", said.text);
+    let seen = serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
+    assert_eq!(seen["tools"].as_array().unwrap().iter().map(|t| t["reads_only"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true, false]);
+    // What cannot work is told at the start.
+    tools.set_up(&id, &set("me@outlook.com")).await.unwrap();
+    let problem = tools.start(&id).await.unwrap_err();
+    assert!(problem.contains("Microsoft") && !problem.contains("hush"), "{problem}");
 }
 
 #[tokio::test]

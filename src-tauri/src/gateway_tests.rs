@@ -48,6 +48,7 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
                 Json(json!({"ok": true, "tries": tries})).into_response()
             }
         }
+        "/v1/chat/completions" if request["model"] == "writer" => Json(json!({"choices": [{"message": {"content": "Make the car red"}, "finish_reason": "stop"}]})).into_response(),
         "/v1/chat/completions" if request["model"] == "broken" => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "oops"}}))).into_response()
         }
@@ -130,8 +131,12 @@ async fn start_gateway(providers: Vec<Provider>, keys: &[(&str, &str)]) -> Gatew
 
 /// `pal`: as Pal Engine starts it.
 async fn gateway(providers: Vec<Provider>, keys: &[(&str, &str)], pal: bool) -> Gateway {
+    gateway_of(Config { providers, ..Config::default() }, keys, pal).await
+}
+
+async fn gateway_of(config: Config, keys: &[(&str, &str)], pal: bool) -> Gateway {
     let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
-    save_config(&Config { providers, ..Config::default() }, &path).unwrap();
+    save_config(&config, &path).unwrap();
     let vault: Arc<dyn Vault> = Arc::new(MemoryVault::with(keys));
     let state = AppState::new(Arc::new(Store::new(vault, path, vec![])), None, TOKEN.into(), pal).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -449,65 +454,6 @@ async fn a_recording_goes_to_the_hearing_model_as_multipart() {
 }
 
 #[tokio::test]
-async fn basalt_is_known_by_its_own_words_not_by_its_port() {
-    let client = crate::upstream::api_client();
-    let here = |health: Value| async {
-        let app = Router::new().route("/health", get(move || async move { Json(health) }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        crate::upstream::is_running(&client, &provider("b", "basalt", &base, &[])).await
-    };
-    assert!(here(json!({"status": "ok", "service": "basalt", "loaded": true})).await);
-    assert!(!here(json!({"status": "ok"})).await, "a llama.cpp server on the same port");
-    assert!(crate::upstream::is_running(&client, &provider("o", "ollama-local", "http://127.0.0.1:1/v1", &[])).await, "only Basalt is asked");
-
-    let list = json!({"data": [
-        {"id": "Qwen4", "owned_by": "basalt", "architecture": {"input_modalities": ["text", "image"]}, "reasoning": {"supported_efforts": ["high", "none"]}},
-        {"id": "plain", "owned_by": "basalt", "architecture": {"input_modalities": ["text"]}},
-    ]});
-    let models = crate::upstream::parse_model_list(list.to_string().as_bytes(), &provider("b", "basalt", "http://x/v1", &[])).unwrap();
-    assert_eq!(models[0].services, ["chat", "vision", "reasoning"]);
-    assert_eq!(models[1].services, ["chat"]);
-}
-
-/// A Basalt running on this computer, by hand: cargo test a_running_basalt -- --ignored --nocapture
-#[tokio::test]
-#[ignore = "needs a running Basalt"]
-async fn a_running_basalt_answers_in_every_format() {
-    let base = "http://localhost:8080/v1";
-    let mut basalt = provider("basalt", "basalt", base, &[]);
-    let offered = crate::upstream::list_models(&crate::upstream::api_client(), &basalt, "").await.unwrap_or_else(|e| panic!("{}", e.message));
-    println!("offered: {offered:?}");
-    let model = &offered[0];
-    assert!(model.recommended && model.services.contains(&"reasoning".to_string()));
-    assert!(crate::upstream::is_running(&crate::upstream::api_client(), &basalt).await);
-    basalt.models = vec![ModelEntry { id: model.id.clone(), services: model.services.clone(), ..Default::default() }];
-    let gw = start_gateway(vec![basalt], &[]).await;
-    let id = format!("basalt/{}", model.id);
-    let ask = json!([{"role": "user", "content": "What is 2+3? Answer with the number only."}]);
-
-    let started = std::time::Instant::now();
-    let chat: Value = gw.post("/v1/chat/completions", json!({"model": id, "messages": ask, "max_tokens": 64, "reasoning_effort": "none"})).send().await.unwrap().json().await.unwrap();
-    println!("chat {:?}: {} {}", started.elapsed(), chat["choices"][0]["message"], chat["usage"]);
-    assert!(chat["choices"][0]["message"]["content"].as_str().unwrap().contains('5'), "{chat}");
-
-    let stream = gw.post("/v1/chat/completions", json!({"model": id, "messages": ask, "max_tokens": 64, "stream": true, "reasoning_effort": "none"})).send().await.unwrap().text().await.unwrap();
-    println!("stream: {} events, ends {:?}", stream.matches("data:").count(), &stream[stream.len().saturating_sub(260)..]);
-    assert!(stream.contains("[DONE]") && stream.contains("\"usage\""));
-
-    let tools = json!([{"type": "function", "function": {"name": "get_weather", "description": "The weather in a city", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]);
-    let call: Value = gw.post("/v1/chat/completions", json!({"model": id, "tools": tools, "max_tokens": 200, "reasoning_effort": "none", "messages": [{"role": "user", "content": "What is the weather in Sofia? Use the tool."}]})).send().await.unwrap().json().await.unwrap();
-    println!("tool: {}", call["choices"][0]["message"]["tool_calls"]);
-    assert_eq!(call["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "get_weather", "{call}");
-
-    let claude = gw.post("/v1/messages", json!({"model": id, "max_tokens": 400, "messages": ask})).send().await.unwrap();
-    println!("messages: {} {}", claude.status(), claude.text().await.unwrap().chars().take(500).collect::<String>());
-    let codex = gw.post("/v1/responses", json!({"model": id, "max_output_tokens": 400, "input": "What is 2+3? Answer with the number only."})).send().await.unwrap();
-    println!("responses: {} {}", codex.status(), codex.text().await.unwrap().chars().take(700).collect::<String>());
-}
-
-#[tokio::test]
 async fn another_chat_model_takes_the_place_of_the_one_before_it() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let note = |State(seen): State<Arc<Mutex<Vec<String>>>>, uri: Uri, Json(body): Json<Value>| async move {
@@ -527,7 +473,8 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
 
     for on in [true, false] {
         let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
-        let mut config = Config { providers: vec![ollama], ..Config::default() };
+        let far = provider("far", "ollama-local", "http://omni-no-such-pc:1/v1", &[("a", &["chat"])]);
+        let mut config = Config { providers: vec![far, ollama], ..Config::default() };
         config.settings.make_room = on;
         let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
         save_config(&config, &path).unwrap();
@@ -543,7 +490,102 @@ async fn another_chat_model_takes_the_place_of_the_one_before_it() {
             let answer = gateway.post(path, json!({"model": model, "messages": []})).send().await.unwrap();
             assert_eq!(answer.status(), 200, "{path} {}", answer.text().await.unwrap());
         }
+        // The one on another computer has its own card: nothing here leaves or is loaded for it.
+        let _ = gateway.post("/v1/chat/completions", json!({"model": "far/a", "messages": []})).send().await.unwrap();
         let list = seen.lock().unwrap().join(", ");
         assert_eq!(list, if on { "load a, ask a, load small, ask small, unload a, load b, ask b, ask b" } else { "ask a, ask small, ask b, ask b" });
+    }
+}
+
+#[tokio::test]
+async fn while_comfyui_makes_something_the_others_leave_and_then_they_come_back() {
+    #[derive(Default)]
+    struct Card { loaded: Vec<String>, log: Vec<String> }
+    type Fake = Arc<Mutex<Card>>;
+    let app = Router::new()
+        .route("/api/ps", get(|State(s): State<Fake>| async move { Json(json!({"models": s.lock().unwrap().loaded.iter().map(|m| json!({"name": m, "size_vram": 5})).collect::<Vec<_>>()})) }))
+        .route("/api/tags", get(|| async { Json(json!({"models": [{"name": "a", "size": 1}, {"name": "b", "size": 1}, {"name": "small", "size": 1}]})) }))
+        .route("/api/generate", post(|State(s): State<Fake>, Json(body): Json<Value>| async move {
+            let (mut s, model, out) = (s.lock().unwrap(), body["model"].as_str().unwrap().to_string(), body["keep_alive"] == 0);
+            s.loaded.retain(|m| *m != model);
+            if !out { s.loaded.push(model.clone()); }
+            s.log.push(format!("{} {model}", if out { "unload" } else { "load" }));
+            Json(json!({"ok": true}))
+        }))
+        .route("/v1/{*rest}", post(|| async { Json(json!({"ok": true})) }));
+    let fake = Fake::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    let app = app.with_state(fake.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ollama = provider("o", "ollama-local", &address, &[("a", &["chat"]), ("b", &["chat"]), ("small", &["decision"])]);
+    let (comfy, far) = (provider("c", "comfyui", "http://127.0.0.1:1", &[]), provider("c2", "comfyui", "http://omni-no-such-pc:1", &[]));
+    let path = std::env::temp_dir().join(format!("omni-gw-{}", rand::random::<u64>())).join("config.json");
+    save_config(&Config { providers: vec![ollama, comfy.clone(), far.clone()], ..Config::default() }, &path).unwrap();
+    let state = AppState::new(Arc::new(Store::new(Arc::new(MemoryVault::default()), path, vec![])), None, TOKEN.into(), false).unwrap();
+    let gateway = {
+        let (listener, state) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), state.clone());
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+        Gateway { url, client: reqwest::Client::new() }
+    };
+    let ask = |path: &'static str, model: &'static str| { let q = gateway.post(path, json!({"model": model, "messages": []})); async move { assert_eq!(q.send().await.unwrap().status(), 200) } };
+    let log = || std::mem::take(&mut fake.lock().unwrap().log).join(", ");
+    ask("/v1/chat/completions", "o/a").await;
+    ask("/v1/systemone", "o/small").await;
+    assert_eq!(log(), "load a, load small");
+
+    // One that draws on another computer needs nothing from this card.
+    assert!(crate::room::lend(&state, &far).await.is_none());
+    let first = crate::room::lend(&state, &comfy).await;
+    let second = crate::room::lend(&state, &comfy).await;
+    assert_eq!(log(), "unload a, unload small");
+    drop(first);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(log(), "", "another one is still being made");
+    drop(second);
+    // A question right after it does not load it a second time.
+    ask("/v1/chat/completions", "o/a").await;
+    assert_eq!(log(), "load a, load small");
+
+    // Somebody went on with another model meanwhile: the room is theirs.
+    let card = crate::room::lend(&state, &comfy).await;
+    ask("/v1/chat/completions", "o/b").await;
+    log();
+    drop(card);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(log(), "");
+}
+
+#[tokio::test]
+async fn a_program_can_have_its_words_improved_and_go_on_from_its_last_picture() {
+    let (fake_url, seen) = start_fake().await;
+    let all = || vec![provider("a", "openai", &format!("{fake_url}/v1"), &[("gpt-image-1", &["images"]), ("writer", &["chat"])])];
+    // Pal Engine gets what it always got.
+    let pal = start_gateway(all(), &[("a", KEY_A)]).await;
+    assert_eq!(pal.post("/v1/hub/improve", json!({"text": "x"})).send().await.unwrap().status(), 404);
+    let old: Value = pal.post("/v1/images/generations", json!({"model": "a/gpt-image-1", "prompt": "a kar", "improve": true})).send().await.unwrap().json().await.unwrap();
+    assert_eq!(old["data"], json!([{"b64_json": "aGk="}]));
+
+    let uses = [("chat", "a/writer"), ("images", "a/gpt-image-1")].map(|(ability, model)| (ability.to_string(), vec![model.to_string()])).into();
+    let gw = gateway_of(Config { providers: all(), uses, ..Config::default() }, &[("a", KEY_A)], false).await;
+    let said: Value = gw.post("/v1/hub/improve", json!({"text": "mak the car red", "for": "change"})).send().await.unwrap().json().await.unwrap();
+    assert_eq!((said["text"].as_str(), said["model"].as_str()), (Some("Make the car red"), Some("a/writer")), "{said}");
+    assert_eq!(gw.post("/v1/hub/improve", json!({"text": "x", "for": "cake"})).send().await.unwrap().status(), 400);
+
+    let ask = |path: &'static str, body: Value| { let request = gw.post(path, body); async move { let answer = request.send().await.unwrap(); (answer.status().as_u16(), answer.json::<Value>().await.unwrap()) } };
+    let early = ask("/v1/images/edits", json!({"prompt": "x", "images": ["last"]})).await;
+    assert_eq!((early.0, early.1["error"]["code"].as_str()), (404, Some("picture_not_found")));
+    // Without a word the prompt reaches the model as it was written.
+    let plain = ask("/v1/images/generations", json!({"prompt": "a kar"})).await.1;
+    assert!(plain["data"][0].get("revised_prompt").is_none());
+    assert!(String::from_utf8_lossy(&seen.last().2).contains("a kar"));
+
+    let id = plain["data"][0]["id"].as_str().unwrap().to_string();
+    for name in ["last", &id] {
+        let (status, made) = ask("/v1/images/edits", json!({"prompt": "mak the car red", "images": [name], "improve": true})).await;
+        assert_eq!((status, made["data"][0]["revised_prompt"].as_str()), (200, Some("Make the car red. Keep everything else exactly as it is in the picture.")));
+        let sent = String::from_utf8_lossy(&seen.last().2).to_string();
+        assert!(sent.contains("Make the car red. Keep") && !sent.contains("improve"), "{sent}");
     }
 }

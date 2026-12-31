@@ -19,6 +19,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | Cerebras | `https://api.cerebras.ai/v1` | chat, vision (pictures as data, not web links), reasoning | |
 | Mistral | `https://api.mistral.ai/v1` | chat, vision, reasoning, embeddings | |
 | xAI | `https://api.x.ai/v1` | chat, vision, reasoning, pictures | Codex |
+| Venice AI | `https://api.venice.ai/api/v1` | chat, vision, reasoning, voice, hearing, pictures, embeddings. [How private each model is](#how-private-a-model-is) | Codex |
 | Cohere | `https://api.cohere.ai/compatibility/v1` | chat, vision, reasoning, embeddings, reranking | |
 | DeepInfra | `https://api.deepinfra.com/v1/openai` | chat, vision, reasoning, voice, pictures, embeddings | |
 | Together AI | `https://api.together.ai/v1` | chat, vision, reasoning, voice, pictures, embeddings | |
@@ -28,22 +29,20 @@ A kind of model is offered only where the provider documents it (sources below).
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
-| Basalt | `http://localhost:8080/v1` | chat, vision, reasoning; key optional | yes, both formats |
-| Kokoro | this computer | voice, 41 in six languages; no key | |
+| Kokoro | this computer | voice, 54 in eight languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |
+| Supertonic | this computer | voice, ten that each speak 31 languages; no key | |
+| MOSS | this computer | voice, nine that each speak 20 languages, and [your own](voice.md#a-voice-of-your-own); no key | |
+| Kitten | this computer | voice, 73 in 16 languages, eleven of them characters; no key | |
 | Parakeet | this computer | hearing, 25 European languages, Bulgarian too; no key | |
 | Whisper | this computer | hearing, nearly 100 languages; no key | |
+| Cohere Nano | this computer | hearing, 14 languages; no key | |
 | Edge voices | `https://speech.platform.bing.com` | voice, over 300 in many languages; no key; mp3 only. **Unofficial:** see below | |
 | TikTok voices | `https://ottsy.weilbyte.dev` | voice (its own API, translated); no key; mp3 only, no speed. **Unofficial:** see below | |
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
 
-**Basalt** ([jesdga95/basalt](https://github.com/jesdga95/basalt), MIT) runs big open models on NVIDIA Blackwell
-cards (RTX 50 series), keeping in the computer's memory what does not fit on the card. It reads its own `.basalt`
-files, not GGUF. Install and start it yourself; the Hub connects to it. Tried with Qwen4-35B-A3B on an RTX 5080:
-chat, streaming, tools, and the formats of Claude Code and Codex.
-
-**Kokoro, Piper, Parakeet and Whisper** run on this computer: [how](voice.md#on-this-computer).
+**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
 
 **Edge voices** are the ones Microsoft Edge reads pages with. Microsoft made them for its browser and can close them at any time;
 the text goes to Microsoft. They are spoken by [edge-tts](https://github.com/rany2/edge-tts) (LGPL-3.0), which is not a part of the
@@ -53,6 +52,19 @@ Hub: it is downloaded with Python when you add these voices, and runs as a progr
 open TikTok-TTS project), and it can stop at any time. Do not send anything private. The list of voices comes from
 [TikTok-Voice-TTS](https://github.com/mark-rez/TikTok-Voice-TTS) (MIT).
 
+## How private a model is
+
+Venice AI says for each of its models what happens to what you send. The Hub shows it beside the model, and programs get it as `privacy` in `GET /v1/models`:
+
+| Shown | `privacy` | What Venice says |
+|---|---|---|
+| private, sealed | `tee` | it runs in a sealed part of the server (TEE), which its owner cannot look into |
+| private | `private` | nothing of what you send is kept |
+| anonymized | `anonymized` | the maker of the model does not learn who you are, but gets the words and may keep them |
+
+This is their word: the Hub cannot check it. Their models with end-to-end encryption (`e2ee-…`) work here as sealed ones, because the Hub does not encrypt the messages itself. Venice's own instructions to the model are
+turned off, so it gets only yours. Its videos and its changing of pictures are not supported yet. Only a model on your own computer sends nothing to anybody (`local`).
+
 ## Connect with OpenRouter
 
 **Connect with OpenRouter**, on the first screen and under **Providers**, opens OpenRouter in your own
@@ -60,6 +72,13 @@ browser. Sign in and allow Omni AI Hub: OpenRouter makes a key named "Omni AI Hu
 any other key. Nothing is copied. The app never sees your password, and you can delete the key on
 [OpenRouter's key page](https://openrouter.ai/keys) at any time. A new connection also turns on
 `openrouter/free`, which picks a free model, so it answers before you have added credit.
+
+## More models for Ollama and LM Studio
+
+**Providers › Ollama** (or LM Studio) **› Get models** looks on Hugging Face for models that run there. Each card says how big the model
+is, what it can do and whether it fits your computer; the usual size is chosen already. Press **Download**: Ollama or LM Studio downloads
+it, and it is turned on in the Hub. The page you were on is remembered. Models whose makers ask for an account first are not shown,
+because these programs do not have your sign-in. Anybody can put a model there and the Hub has not checked them.
 
 ## Another computer in your home network
 
@@ -69,9 +88,12 @@ chat on this PC and vision on the laptop:
 - **LM Studio** on the other computer: Developer › Server, turn on **Serve on Local Network**.
 - **Ollama** on the other computer: set the environment variable `OLLAMA_HOST=0.0.0.0` and restart Ollama.
 - Allow the port (1234 or 11434) in that computer's firewall for private networks.
-- Here: **Providers › LM Studio** (or **Ollama (Local)**), open **Address**
+- **ComfyUI** on the other computer: start it with `--listen` (port 8188). The Hub uses it while it runs; it does not start it there,
+  and downloads of models and LoRAs go only to the ComfyUI of this computer.
+- Here: **Providers › Chat** (or Pictures) **› Another Ollama** (LM Studio, ComfyUI)
   and type the other computer's address and port (`192.168.1.20`, `1234`), **Test and load
-  models**, turn on the models. (Connections saved by 0.3.x as "on another computer" keep working.)
+  models**, turn on the models. You can add as many as you have; each has a name of its own.
+  The Hub makes room on the graphics card only on this computer: every other one looks after its own. (Connections saved by 0.3.x as "on another computer" keep working.)
 
 Plain `http://` is accepted only for this computer and home-network addresses (`10.x`, `172.16–31.x`,
 `192.168.x`, `169.254.x`, `100.64–127.x` (Tailscale), IPv6 `fc00::/7` and `fe80::/10`, a bare
@@ -85,7 +107,13 @@ Models appear as `<provider id>/<model>`, e.g. `deepseek/deepseek-chat` or
 ## Registering models
 
 **Test and load models** shows the provider's models. For a new provider a few are turned on for you;
-turn on the others you want. Only models that are on are given to your apps. **Change** corrects what
+turn on the others you want. Press the name of a column to sort, for example by price, and the kinds (Chat, Vision…) to filter.
+**Enable all** and **Disable all** switch everything that is shown.
+
+There are two switches. The one here says which models **the Hub has**: only those come under **Models in use**. The switch there says
+which of them **the Playground and your programs see**. A model that was just turned on is seen at once.
+
+ **Change** corrects what
 a model does, and **Add by hand** adds one the provider does not list, with its price if you know it.
 
 - Prices come from the provider's own list, or from the public list of
@@ -106,6 +134,7 @@ a model does, and **Add by hand** adds one the provider does not list, with its 
 - DeepSeek: [API docs](https://api-docs.deepseek.com/) (chat; tick Vision for a model that sees pictures).
 - Groq: [text to speech](https://console.groq.com/docs/text-to-speech) (`/openai/v1/audio/speech`, Orpheus models; voice list is only the docs' examples).
 - Google Gemini: [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) (chat, `images/generations` with `b64_json`, models; no speech).
+- Venice AI: [API](https://docs.venice.ai/), its public model list, [privacy](https://docs.venice.ai/overview/privacy). Checked 2026-12-30. Not tried with a real key.
 - OpenRouter: [image generation](https://openrouter.ai/docs/features/multimodal/image-generation) (its own `/api/v1/images`, not the OpenAI path: pictures not enabled).
 - OpenRouter sign-in: [OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth). Tried with a real account on 2026-12-29.
 - Cerebras: [quickstart](https://inference-docs.cerebras.ai/quickstart), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), its public model list. Not tried with a real key.

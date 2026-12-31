@@ -27,6 +27,20 @@ export function chatReader(onChunk: (chunk: Chunk) => void): (text: string) => v
   };
 }
 
+/** Where a text begins to say the same over and over, at its end; -1 when it does not. A list or a table with alike rows is not one. */
+export function loopsAt(text: string): number {
+  const end = text.slice(-6000);
+  if (end.length < 400) return -1;
+  const tail = end.slice(-40);
+  const before = end.lastIndexOf(tail, end.length - 41);
+  const long = end.length - 40 - before;
+  // Four times the same, letter by letter, and long enough not to be a line of a drawing.
+  const times = Math.max(4, Math.ceil(400 / long));
+  if (before < 0 || !/\p{L}{2}/u.test(tail) || end.length < long * times) return -1;
+  for (let i = end.length - long * (times - 1); i < end.length; i++) if (end[i] !== end[i - long]) return -1;
+  return text.length - long * (times - 1);
+}
+
 /** Puts the pieces of tool calls together, in place. */
 export function addCalls(calls: Call[], pieces: Piece[]): void {
   pieces.forEach((piece, i) => {

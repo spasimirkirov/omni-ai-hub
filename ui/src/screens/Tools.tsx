@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { gigabytes } from '../live.ts';
 import { Tabs } from '../Sections.tsx';
+import { AllSwitches } from '../Table.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
-import { Button, Card, Confirm, Field, Input, Link, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, Field, Input, Link, Linked, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
 
 const runs = (o: ToolOffer) => o.url || [o.program, ...o.args].join(' ');
 
@@ -17,7 +18,7 @@ function State({ server }: { server: ToolServer }) {
   if (state === 'set_up') return <span className="text-warn">Needs its settings</span>;
   if (state === 'sign_in') return <span className="text-warn">Sign in first</span>;
   if (state === 'failed') return <span className="text-bad">Did not start</span>;
-  return <span className="text-muted">✓ Installed. Starts when it is used</span>;
+  return <span className="text-muted">✓ Installed. Starts when it is used{server.auto_start && ', and with the Hub'}</span>;
 }
 
 interface Doing {
@@ -47,19 +48,23 @@ function Line({ server, doing }: { server: ToolServer; doing: Doing }) {
               : <Button className={slot} onClick={() => doing.start(server.id)}>{state === 'failed' ? 'Try again' : 'Start'}</Button>)}
       {server.fields.length > 0 && <Button className={slot} look={state === 'set_up' ? 'main' : 'plain'} aria-label={`Settings of ${server.name}`} onClick={() => doing.settings(server)}>Settings</Button>}
       <Button look="danger" className={slot} aria-label={`Remove ${server.name}`} onClick={() => doing.remove(server)}>Remove</Button>
-      <Toggle label={server.name} on={server.on} onChange={(on) => doing.act(() => api.toolsSwitch(server.id, on))} />
+      <span className="flex items-center gap-2 border-l border-line pl-3 text-[13px] text-muted" title="Starts together with the Hub, so its first use does not wait">Auto start
+        <Toggle label={`Auto start ${server.name}`} disabled={!server.on} on={server.auto_start} onChange={(on) => doing.act(() => api.toolsAutoStart(server.id, on))} /></span>
+      <span className="flex items-center gap-2 border-l border-line pl-3 text-[13px] text-muted">On
+        <Toggle label={server.name} on={server.on} onChange={(on) => doing.act(() => api.toolsSwitch(server.id, on))} /></span>
     </li>
   );
 }
 
 /** What can be installed. It never leaves the list: its button says how far it is. */
 function Offered({ offer, server, doing, onInstall }: { offer: ToolOffer; server: ToolServer | undefined; doing: Doing; onInstall: () => void }) {
-  const installing = !!server && doing.installing.includes(server.id);
+  // Also when the page was left and opened again.
+  const installing = !!server && (doing.installing.includes(server.id) || server.status.state === 'downloading');
   return (
     <li className="flex h-[104px] items-center gap-4 rounded-2xl border border-line bg-panel px-5">
       <Mark name={offer.name} />
       <span className="min-w-0 flex-1"><b className="block truncate">{offer.name}</b>
-        <span className="line-clamp-2 text-[13px] text-muted" title={offer.about}>{installing ? <State server={server} /> : offer.about}</span></span>
+        <span className="line-clamp-3 text-[13px] text-muted" title={offer.about}>{installing ? <State server={server} /> : offer.about}</span></span>
       <span className="flex w-32 shrink-0 flex-col items-stretch gap-1">
         {!server ? <Button look="main" aria-label={`Install ${offer.name}`} onClick={onInstall}>Install</Button>
           : installing ? <><Button look="main" busy>Installing…</Button><Button look="quiet" className="!py-0 text-[13px]" aria-label={`Cancel ${offer.name}`} onClick={() => doing.act(() => api.toolsRemove(server.id))}>Cancel</Button></>
@@ -74,10 +79,12 @@ function More({ server, act, onClose }: { server: ToolServer; act: Doing['act'];
   return (
     <Modal title={server.name} onClose={onClose}>
       {server.status.problem && <Note tone="bad"><span className="whitespace-pre-wrap select-text">{server.status.problem}</span></Note>}
-      <ul className="max-h-[60vh] overflow-auto">
+      {server.tools.length > 1 && <div className="mb-2 flex justify-end"><AllSwitches rows={server.tools.map((t) => ({ id: t.name, on: t.on }))}
+        onSwitch={(ids, on) => act(async () => { for (const t of server.tools) if (ids.includes(t.name)) await api.toolsSet(server.id, t.name, on, on && t.allowed); })} /></div>}
+      <ul className="max-h-[60vh] overflow-x-hidden overflow-y-auto">
         {server.tools.map((t) => (
           <li key={t.name} className="flex items-center gap-3 border-t border-line py-1.5 text-[13px] first:border-0">
-            <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-2 text-muted" title={t.about}>{t.about}</span></span>
+            <span className="min-w-0 flex-1"><b>{t.title || t.name}</b>{t.changed && <span className="ml-2 text-warn">Changed: asks again</span>}<span className="line-clamp-4 text-muted" title={t.about}>{t.about}</span></span>
             <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={t.allowed} disabled={!t.on} onChange={(e) => act(() => api.toolsSet(server.id, t.name, true, e.target.checked))} />Without asking</label>
             <Toggle label={`${server.name}: ${t.name}`} on={t.on} onChange={(on) => act(() => api.toolsSet(server.id, t.name, on, on && t.allowed))} />
           </li>
@@ -111,7 +118,7 @@ function Install({ offer, checked, onClose, onDone }: { offer: ToolOffer; checke
   );
 }
 
-const Steps = ({ steps }: { steps: string[] }) => (steps.length ? <ol className="list-decimal pl-5 text-[13px] text-muted">{steps.map((s) => <li key={s}>{s}</li>)}</ol> : null);
+const Steps = ({ steps }: { steps: string[] }) => (steps.length ? <ol className="list-decimal pl-5 text-[13px] text-muted">{steps.map((s) => <li key={s}><Linked text={s} /></li>)}</ol> : null);
 
 function Folders({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const [typed, setTyped] = useState('');
@@ -176,9 +183,12 @@ function Settings({ server, onClose, onDone }: { server: ToolServer; onClose: ()
 type Tab = 'yours' | 'ready' | 'search' | 'own';
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3';
 
+/** What was seen last: shown at once, until the new look is ready. */
+let last: ToolsView | null = null;
+
 /** Tools a model may use in the chat. Nothing is built in: each one is added by the user here. */
 export default function Tools() {
-  const [view, setView] = useState<ToolsView | null>(null);
+  const [view, setView] = useState(last);
   const [error, setError] = useState('');
   const [offer, setOffer] = useState<{ offer: ToolOffer; checked: boolean } | null>(null);
   const [removing, setRemoving] = useState<ToolServer | null>(null);
@@ -193,7 +203,7 @@ export default function Tools() {
   const [found, setFound] = useState<ToolOffer[] | null>(null);
   const [searching, setSearching] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const look = useCallback(() => api.toolsView().then(setView, (e) => setError(api.errorText(e))), []);
+  const look = useCallback(() => api.toolsView().then((seen) => { last = seen; setView(seen); }, (e) => setError(api.errorText(e))), []);
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 1500);
@@ -224,16 +234,16 @@ export default function Tools() {
     signIn: (id) => { setSigning(id); act(() => api.toolsSignIn(id).finally(() => setSigning(''))); },
   };
   return (
-    <Screen title="Tools" about="What a model can do besides talking. Install one, then turn it on in a chat of the Playground. A tool is used only when you allow it.">
+    <Screen title="Tools" about="What a model can do besides talking. The model takes the tool it needs by itself, in every chat of the Playground, and asks you before it uses it.">
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
       <Tabs<Tab> label="Tools" open={tab} onOpen={setOpened} tabs={[
         { id: 'yours', title: 'Yours', icon: Wrench, count: view.servers.length }, { id: 'ready', title: 'Ready to install', icon: PackagePlus },
         { id: 'search', title: 'Search for more', icon: Search }, { id: 'own', title: 'Add your own', icon: Plus },
       ]}>
         {tab === 'yours' && (view.servers.length > 0
-          ? <Card className="!py-1"><ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
+          ? <Card className="!py-1">{view.servers.length > 1 && <div className="flex justify-end border-b border-line py-2"><AllSwitches rows={view.servers} onSwitch={(ids, on) => act(async () => { for (const id of ids) await api.toolsSwitch(id, on); })} /></div>}<ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
           : <div className="grid place-items-center gap-3 py-16 text-muted"><Wrench size={28} aria-hidden /><p>Nothing is installed yet.</p><Button look="main" onClick={() => setOpened('ready')}>See what is ready to install</Button></div>)}
-        {tab === 'ready' && <ul className={GRID}>{view.ready.map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
+        {tab === 'ready' && <ul className={GRID}>{view.ready.filter((o) => !o.on_request).map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
         {tab === 'search' && <div className="flex flex-col gap-4">
           <p className="text-muted">The official list of the MCP project. Anyone can publish there, and nobody checks it.</p>
           <form className="flex max-w-3xl gap-2" onSubmit={(e) => { e.preventDefault(); if (!words.trim()) return; setSearching(true); act(() => api.toolsSearch(words).then(setFound).finally(() => setSearching(false))); }}>

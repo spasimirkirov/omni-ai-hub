@@ -130,7 +130,7 @@ async fn write_checked(
     file.sync_all().map_err(disk)
 }
 
-async fn cancelled(cancel: &AtomicBool) {
+pub async fn cancelled(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -273,7 +273,7 @@ pub mod job {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
@@ -296,6 +296,16 @@ pub mod job {
                 SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, std::ptr::from_ref(&limits).cast(), size)
             };
             if done == 0 { Err(Error::last_os_error()) } else { Ok(job) }
+        }
+
+        /// The program and all it has started. More than 254 are not expected.
+        pub fn pids(&self) -> Vec<u32> {
+            // Two numbers of 32 bits, then the list.
+            let mut room = [0usize; 255];
+            let size = std::mem::size_of_val(&room) as u32;
+            let done = unsafe { QueryInformationJobObject(self.0, JobObjectBasicProcessIdList, room.as_mut_ptr().cast(), size, std::ptr::null_mut()) };
+            let count = if done == 0 { 0 } else { (room[0] >> 32).min(room.len() - 1) };
+            room[1..=count].iter().map(|pid| *pid as u32).collect()
         }
 
         pub fn hold(&self, child: &Child) -> Result<()> {

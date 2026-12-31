@@ -27,12 +27,58 @@ pub struct Wish {
     pub pictures: Vec<String>,
     /// A video of so many pictures; 0 = one picture.
     pub frames: u32,
+    /// Pictures a second of a video; None = as the model was taught.
+    pub fps: Option<u32>,
+    /// Nobody asked for this size: it may be made smaller for a small model.
+    pub loose: bool,
+    /// LoRAs a program named; None = those the user has turned on.
+    pub loras: Option<Vec<crate::comfy_loras::Asked>>,
 }
 
 /// Pictures a second, as Wan 2.2 5B was taught.
 pub const FPS: u32 = 24;
 /// And as the big one was taught.
 const BIG_FPS: u32 = 16;
+/// The most pictures Wan 2.1 and the big 2.2 make at once: five seconds. Longer ones turn back to the beginning.
+pub const MOST: u32 = 81;
+
+/// What a video model does best, from the cards of the models. More is possible, takes much longer and often looks worse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MadeFor {
+    /// Its best size, lying.
+    pub size: (u32, u32),
+    pub seconds: f64,
+    pub fps: u32,
+    /// The usual size is 832x480.
+    pub small: bool,
+    /// It cannot make more pictures than this.
+    pub most: Option<u32>,
+}
+
+/// `inside`: the workflow, for one of the user. None: a model the Hub does not know.
+pub fn made_for(id: &str, inside: &str) -> Option<MadeFor> {
+    let name = format!("{id} {inside}").to_lowercase().replace(['-', '.', ' ', '\\', '/'], "_");
+    let wan = |size, small| Some(MadeFor { size, seconds: 5.0, fps: BIG_FPS, small, most: Some(MOST) });
+    match () {
+        _ if name.contains("wan2_2_ti2v_5b") => Some(MadeFor { size: (1280, 704), seconds: 5.0, fps: FPS, small: false, most: None }),
+        _ if name.contains("wan2_2_") && name.contains("14b") => wan((1280, 720), true),
+        _ if name.contains("wan2_1_") && (name.contains("1_3b") || name.contains("480p")) => wan((832, 480), true),
+        _ if name.contains("wan2_1_") && name.contains("14b") => wan((1280, 720), true),
+        _ => None,
+    }
+}
+
+/// A size with the shape of this one and about so many points, in steps of 32.
+pub fn like_size((width, height): (u32, u32), points: u32) -> (u32, u32) {
+    let ratio = (f64::from(width) / f64::from(height)).clamp(0.4, 2.5);
+    let side = |n: f64| ((n / 32.0).round() as u32 * 32).clamp(256, 1280);
+    (side((f64::from(points) * ratio).sqrt()), side((f64::from(points) / ratio).sqrt()))
+}
+
+/// As many as `seconds` need at this speed: always 4n + 1.
+fn frames_at(wish: &Wish, fps: u32) -> u32 {
+    (f64::from(wish.frames.max(1) - 1) / f64::from(FPS) * f64::from(fps) / 4.0).round().max(1.0) as u32 * 4 + 1
+}
 /// What a video should not look like, when nothing is said.
 pub const NOT_IN_FILMS: &str = "blurry, low quality, still picture, distorted, deformed, extra limbs, watermark, subtitles, jpeg artifacts";
 
@@ -143,15 +189,29 @@ pub fn starts_from_a_picture(id: &str) -> bool {
     bare(id).contains("wan2_2_i2v_high_noise_14b")
 }
 
+/// Its sister, which knows only words. Both are two models that work one after the other.
+fn is_big_from_words(id: &str) -> bool {
+    bare(id).contains("wan2_2_t2v_high_noise_14b")
+}
+
+/// The smallest Wan, also only from words.
+fn is_small_from_words(id: &str) -> bool {
+    bare(id).contains("wan2_1_t2v_1_3b")
+}
+
 /// What a video model needs, when it is one the Hub knows and all of it is there.
 fn film_parts(file: &str, files: &Files) -> Option<FilmParts> {
     let find = |list: &[String], word: &str| list.iter().find(|f| bare(f).contains(word)).cloned();
     let low = |list: &[String], high: &str| list.iter().find(|f| bare(f) == bare(high).replace("high_noise", "low_noise")).cloned();
     let encoder = find(&files.encoders, "umt5")?;
-    if starts_from_a_picture(file) {
-        let quick = files.loras.iter().filter(|l| ["wan2_2_i2v", "lightx2v", "4step", "high_noise"].iter().all(|w| bare(l).contains(w)));
+    if starts_from_a_picture(file) || is_big_from_words(file) {
+        let kind = if starts_from_a_picture(file) { "wan2_2_i2v" } else { "wan2_2_t2v" };
+        let quick = files.loras.iter().filter(|l| [kind, "lightx2v", "4step", "high_noise"].iter().all(|w| bare(l).contains(w)));
         let quick = quick.filter_map(|high| Some((high.clone(), low(&files.loras, high)?))).next();
         return Some(FilmParts { encoder, vae: find(&files.vaes, "wan_2_1_vae")?, details: Some(low(&files.diffusion, file)?), quick });
+    }
+    if is_small_from_words(file) {
+        return Some(FilmParts { encoder, vae: find(&files.vaes, "wan_2_1_vae")?, details: None, quick: None });
     }
     bare(file).contains("wan2_2_ti2v_5b").then(|| Some(FilmParts { encoder, vae: find(&files.vaes, "wan2_2_vae")?, details: None, quick: None }))?
 }
@@ -180,8 +240,12 @@ pub fn films(files: &Files) -> Vec<String> {
 fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
     let (file, FilmParts { encoder, vae, details, quick }) = files.diffusion.iter().filter(|f| id_of(f) == id).find_map(|f| Some((f, film_parts(f, files)?)))
         .ok_or_else(|| format!("ComfyUI has no model \"{id}\" that makes videos, or its files are not all there"))?;
-    if details.is_some() && wish.pictures.is_empty() {
+    let only_words = is_big_from_words(id) || is_small_from_words(id);
+    if starts_from_a_picture(id) && wish.pictures.is_empty() {
         return Err(format!("\"{id}\" starts from a picture: add one"));
+    }
+    if only_words && !wish.pictures.is_empty() {
+        return Err(format!("\"{id}\" makes videos only from words. For a picture choose another model, such as Wan 2.2 14B from a picture"));
     }
     let mut g = Graph::default();
     let load = |g: &mut Graph, file: &String, lora: Option<&String>, shift: f64| {
@@ -208,21 +272,39 @@ fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
         let (fast, fast_low) = quick.unzip();
         let high = load(&mut g, file, fast.as_ref(), 5.0);
         let low = load(&mut g, &details, fast_low.as_ref(), 5.0);
-        start["length"] = json!((wish.frames * BIG_FPS / FPS / 4 * 4 + 1).min(81));
-        (start["positive"], start["negative"]) = (json!([yes, 0]), json!([no, 0]));
-        let start = g.add("WanImageToVideo", start);
+        let fps = wish.fps.unwrap_or(BIG_FPS);
+        start["length"] = json!(frames_at(wish, fps).min(MOST));
+        // Where the words, what is not wanted, and the empty film come from.
+        let [yes, no, empty] = if only_words {
+            let empty = g.add("EmptyHunyuanLatentVideo", json!({"width": wish.width, "height": wish.height, "length": start["length"], "batch_size": 1}));
+            [json!([yes, 0]), json!([no, 0]), json!([empty, 0])]
+        } else {
+            (start["positive"], start["negative"]) = (json!([yes, 0]), json!([no, 0]));
+            let start = g.add("WanImageToVideo", start);
+            [json!([start, 0]), json!([start, 1]), json!([start, 2])]
+        };
         let half = steps / 2;
-        let moved = g.add("KSamplerAdvanced", json!({"model": [high, 0], "positive": [start, 0], "negative": [start, 1], "latent_image": [start, 2], "add_noise": "enable", "noise_seed": wish.seed,
+        let moved = g.add("KSamplerAdvanced", json!({"model": [high, 0], "positive": yes, "negative": no, "latent_image": empty, "add_noise": "enable", "noise_seed": wish.seed,
             "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": 0, "end_at_step": half, "return_with_leftover_noise": "enable"}));
-        let done = g.add("KSamplerAdvanced", json!({"model": [low, 0], "positive": [start, 0], "negative": [start, 1], "latent_image": [moved, 0], "add_noise": "disable", "noise_seed": 0,
+        let done = g.add("KSamplerAdvanced", json!({"model": [low, 0], "positive": yes, "negative": no, "latent_image": [moved, 0], "add_noise": "disable", "noise_seed": 0,
             "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "start_at_step": half, "end_at_step": steps, "return_with_leftover_noise": "disable"}));
-        (done, BIG_FPS)
+        (done, fps)
+    } else if only_words {
+        // As in ComfyUI's own template for it.
+        let fps = wish.fps.unwrap_or(BIG_FPS);
+        let model = load(&mut g, file, None, 8.0);
+        let empty = g.add("EmptyHunyuanLatentVideo", json!({"width": wish.width, "height": wish.height, "length": frames_at(wish, fps).min(MOST), "batch_size": 1}));
+        let sampled = g.add("KSampler", json!({"model": [model, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [empty, 0], "seed": wish.seed,
+            "steps": steps_of(wish, 30), "cfg": wish.cfg.unwrap_or(6.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
+        (sampled, fps)
     } else {
+        let fps = wish.fps.unwrap_or(FPS);
+        start["length"] = json!(frames_at(wish, fps));
         let model = load(&mut g, file, None, 8.0);
         let latent = g.add("Wan22ImageToVideoLatent", start);
         let sampled = g.add("KSampler", json!({"model": [model, 0], "positive": [yes, 0], "negative": [no, 0], "latent_image": [latent, 0], "seed": wish.seed,
             "steps": steps_of(wish, 20), "cfg": wish.cfg.unwrap_or(5.0), "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}));
-        (sampled, FPS)
+        (sampled, fps)
     };
     let decoded = g.add("VAEDecode", json!({"samples": [sampled, 0], "vae": [vae, 0]}));
     let film = g.add("CreateVideo", json!({"images": [decoded, 0], "fps": fps}));
@@ -235,6 +317,20 @@ fn film(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
 pub fn id_of(file: &str) -> String {
     let file = file.replace('\\', "/");
     [".safetensors", ".sft", ".ckpt", ".gguf", ".pt"].iter().find_map(|e| file.strip_suffix(e)).unwrap_or(&file).to_string()
+}
+
+/// The same model, maybe saved with another precision: "flux-2-klein-4b-fp8" is "flux-2-klein-4b", only lighter.
+pub fn same_model(a: &str, b: &str) -> bool {
+    const PRECISION: [&str; 10] = ["fp8", "fp16", "fp32", "bf16", "int8", "float8", "scaled", "e4m3fn", "convrot", "opt"];
+    let plain = |id: &str| -> Vec<String> {
+        let name = id.rsplit('/').next().unwrap_or(id).to_lowercase();
+        let mut words: Vec<String> = name.split(['-', '_', '.']).map(String::from).collect();
+        while words.len() > 1 && words.last().is_some_and(|w| PRECISION.contains(&w.as_str())) {
+            words.pop();
+        }
+        words
+    };
+    plain(a) == plain(b)
 }
 
 /// A workflow while it is built: ids go up by themselves.
@@ -268,7 +364,7 @@ pub fn workflow(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
     let mut g = Graph::default();
     let edit = !wish.pictures.is_empty();
     if family == Family::QwenEdit && !edit {
-        return Err(format!("\"{id}\" changes pictures: add one"));
+        return Err(format!("\"{id}\" only changes a picture that is there. Add one to change, or for a new one choose another model for pictures, such as Z-Image or Flux Klein."));
     }
     if edit && matches!(family, Family::ZImage | Family::QwenImage | Family::Anima | Family::Flux1) {
         return Err(format!("\"{id}\" only makes new pictures. For changing one use Flux Klein or Qwen Image Edit."));
@@ -452,6 +548,103 @@ pub fn workflow(id: &str, files: &Files, wish: &Wish) -> Result<Value, String> {
     Ok(Value::Object(g.0))
 }
 
+/// Back from a link to the node where its number is written.
+fn number_at(nodes: &Map<String, Value>, link: &Value) -> Option<(String, f64)> {
+    let mut link = link;
+    for _ in 0..6 {
+        let id = link[0].as_str()?;
+        let inputs = &nodes.get(id)?["inputs"];
+        if let Some(number) = inputs["value"].as_f64() {
+            return Some((id.into(), number));
+        }
+        link = ["value", "values.a"].iter().map(|k| &inputs[*k]).find(|v| v.is_array())?;
+    }
+    None
+}
+
+/// How many pictures a second a workflow shows, and how many it needs for the length that is asked: always 8n + 1, which all of them take.
+fn frames_in(nodes: &Map<String, Value>, wish: &Wish) -> (Option<String>, u32) {
+    let fps = nodes.values().map(|n| &n["inputs"]["fps"]).find(|v| !v.is_null());
+    let (from, fps) = match fps {
+        Some(v) if v.is_number() => (None, v.as_f64()),
+        Some(link) => number_at(nodes, link).map_or((None, None), |(id, n)| (Some(id), Some(n))),
+        None => (None, None),
+    };
+    let fps = wish.fps.map(f64::from).or(fps).filter(|f| (1.0..=120.0).contains(f) && wish.frames > 0);
+    let frames = fps.map_or(wish.frames, |fps| (f64::from(wish.frames - 1) / f64::from(FPS) * fps / 8.0).round().max(1.0) as u32 * 8 + 1);
+    let all = nodes.values().filter_map(|n| n["inputs"].as_object()).flat_map(Map::values).filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+    (from, frames.min(made_for("", &all).and_then(|m| m.most).unwrap_or(u32::MAX)))
+}
+
+/// Pictures a second, everywhere the workflow says them: beside the video, or in the number it reads.
+fn set_fps(nodes: &mut Map<String, Value>, fps: u32) {
+    let from: Vec<String> = nodes.values().map(|n| &n["inputs"]["fps"]).filter(|v| v.is_array()).filter_map(|link| number_at(nodes, link)).map(|(id, _)| id).collect();
+    for (id, node) in nodes.iter_mut() {
+        if node["inputs"]["fps"].is_number() {
+            node["inputs"]["fps"] = json!(fps);
+        }
+        if from.contains(id) {
+            node["inputs"]["value"] = json!(fps);
+        }
+    }
+}
+
+/// Everybody who reads this gets the number instead.
+fn put_for(nodes: &mut Map<String, Value>, link: &Value, want: u32) {
+    for value in nodes.values_mut().filter_map(|n| n["inputs"].as_object_mut()).flat_map(|i| i.values_mut()) {
+        if value == link {
+            *value = json!(want);
+        }
+    }
+}
+
+/// The size and the length, where they are made: in the empty picture itself, or in the number it reads.
+fn set_size(nodes: &mut Map<String, Value>, wish: &Wish) {
+    let makers: Vec<String> = nodes.iter().filter(|(_, n)| {
+        let (class, inputs) = (n["class_type"].as_str().unwrap_or_default(), &n["inputs"]);
+        inputs["width"].is_array() && inputs["height"].is_array() && (class.starts_with("Empty") && class.contains("Latent") || !inputs["length"].is_null())
+            || wish.frames > 0 && inputs["length"].is_array() && !inputs["width"].is_null()
+    }).map(|(id, _)| id.clone()).collect();
+    let (speed, frames) = frames_in(nodes, wish);
+    for id in makers {
+        for (key, want) in [("width", wish.width), ("height", wish.height), ("length", frames)] {
+            let mut link = nodes[&id]["inputs"][key].clone();
+            for _ in 0..6 {
+                let Some((from, slot)) = link[0].as_str().map(String::from).zip(link[1].as_u64()) else { break };
+                let Some(node) = nodes.get_mut(&from).filter(|_| want > 0) else { break };
+                match node["class_type"].as_str() {
+                    Some("PrimitiveInt") if node["inputs"]["value"].is_number() => {
+                        node["inputs"]["value"] = json!(want);
+                        break;
+                    }
+                    Some("PrimitiveInt") => link = node["inputs"]["value"].clone(),
+                    Some("ResolutionSelector") => {
+                        put_for(nodes, &json!([from, slot]), want);
+                        break;
+                    }
+                    // Seconds by pictures a second: the seconds are set, as the sound may read them too.
+                    Some("ComfyMathExpression") if key == "length" => {
+                        let inputs = node["inputs"].clone();
+                        let parts: Vec<String> = ["values.a", "values.b"].iter().filter_map(|k| number_at(nodes, &inputs[*k])).map(|(id, _)| id).collect();
+                        let long = parts.iter().find(|p| parts.len() == 2 && speed.as_ref().is_some_and(|s| parts.contains(s) && s != *p));
+                        match long.and_then(|id| nodes.get_mut(id)) {
+                            Some(long) => {
+                                let seconds = f64::from(wish.frames - 1) / f64::from(FPS);
+                                long["inputs"]["value"] = if long["class_type"] == "PrimitiveInt" { json!(seconds.round().max(1.0) as u32) } else { json!(seconds) };
+                            }
+                            None => put_for(nodes, &json!([from, slot]), want),
+                        }
+                        break;
+                    }
+                    // Half of a side, or a side made round: the whole one is before it.
+                    Some("ComfyMathExpression") if node["inputs"]["values.b"].is_null() && node["inputs"]["values.a"].is_array() => link = node["inputs"]["values.a"].clone(),
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
 /// A workflow the user exported from ComfyUI ("Export (API)"): the prompt, the size, the seed and the
 /// pictures are put in. `%prompt%` and the like win; without them the places are found.
 pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
@@ -462,24 +655,46 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
     let marked = workflow.to_string().contains("%prompt%");
     let mut text_nodes = (Vec::new(), Vec::new());
     for node in nodes.values() {
-        for (input, into) in [("positive", &mut text_nodes.0), ("negative", &mut text_nodes.1)] {
+        let guides = node["class_type"].as_str().is_some_and(|c| c.contains("Guider"));
+        for input in ["positive", "conditioning", "cond1", "negative"].into_iter().filter(|i| guides || !i.starts_with("cond")) {
+            let into = if input == "negative" { &mut text_nodes.1 } else { &mut text_nodes.0 };
             // Back from the sampler to the node where the words are written.
             let mut link = node["inputs"][input].clone();
-            for _ in 0..12 {
+            // The node that reads words another one makes: they are put there when no place before it is plain.
+            let mut reader = None;
+            for _ in 0..24 {
                 let Some(id) = link.get(0).and_then(Value::as_str) else { break };
                 let Some(from) = nodes.get(id) else { break };
-                if let Some(key) = ["text", "prompt", "value", "string", "clip_l", "t5xxl"].into_iter().find(|k| from["inputs"][*k].is_string()) {
+                // A chat model that writes the words anew has orders of its own in its fields.
+                let writes = from["class_type"].as_str().is_some_and(|c| c.contains("TextGenerate"));
+                let no = if input == "negative" { "negative_prompt" } else { "" };
+                if let Some(key) = [no, "text", "prompt", "value", "string", "clip_l", "t5xxl"].into_iter().find(|k| !writes && from["inputs"][*k].is_string()) {
                     into.push((id.to_string(), key));
+                    reader = None;
                     break;
                 }
-                let next = ["text", "prompt", "conditioning", input, "conditioning_1", "source", "value"].into_iter().find(|k| from["inputs"][*k].is_array());
+                if let Some(key) = ["text", "prompt"].into_iter().find(|k| reader.is_none() && from["inputs"][*k].is_array() && from["class_type"].as_str().is_some_and(|c| c.contains("TextEncode"))) {
+                    reader = Some((id.to_string(), key));
+                }
+                let next = ["text", "prompt", "conditioning", input, "positive", "conditioning_1", "source", "value"].into_iter().find(|k| !writes && from["inputs"][*k].is_array());
                 let Some(next) = next else { break };
                 link = from["inputs"][next].clone();
             }
+            into.extend(reader);
+        }
+    }
+    let frames = if marked { wish.frames } else { frames_in(&nodes, wish).1 };
+    if !marked {
+        set_size(&mut nodes, wish);
+        if let Some(fps) = wish.fps.filter(|_| wish.frames > 0) {
+            set_fps(&mut nodes, fps);
         }
     }
     let mut placed = marked;
-    let mut pictures = wish.pictures.iter();
+    // In the order they were put in the workflow: a first picture comes before a last one.
+    let mut places: Vec<(Vec<u64>, String)> = nodes.iter().filter(|(_, n)| n["class_type"] == "LoadImage").map(|(id, _)| (id.split(':').map(|n| n.parse().unwrap_or(u64::MAX)).collect(), id.clone())).collect();
+    places.sort();
+    let pictures: std::collections::BTreeMap<String, &String> = places.into_iter().map(|(_, id)| id).zip(&wish.pictures).collect();
     for (id, node) in nodes.iter_mut() {
         let class = node["class_type"].as_str().unwrap_or("").to_string();
         let Some(inputs) = node["inputs"].as_object_mut() else { continue };
@@ -489,6 +704,7 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
                     "%width%" => Some(json!(wish.width)),
                     "%height%" => Some(json!(wish.height)),
                     "%seed%" => Some(json!(wish.seed)),
+                    "%frames%" => Some(json!(wish.frames)),
                     _ => None,
                 };
                 *value = exact.unwrap_or_else(|| json!(text.replace("%prompt%", &wish.prompt).replace("%negative%", wish.negative.as_deref().unwrap_or(""))));
@@ -498,7 +714,7 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
             }
         }
         if class == "LoadImage" {
-            if let Some(name) = pictures.next() {
+            if let Some(name) = pictures.get(id) {
                 inputs.insert("image".into(), json!(name));
             }
         }
@@ -506,14 +722,30 @@ pub fn fill_in(workflow: &Value, wish: &Wish) -> Result<Value, String> {
             inputs.insert("width".into(), json!(wish.width));
             inputs.insert("height".into(), json!(wish.height));
         }
+        // The node that makes room for a video.
+        if wish.frames > 0 && inputs.get("length").is_some_and(|l| l.is_number() || l.is_array()) && inputs.get("width").is_some_and(Value::is_number) && inputs.get("height").is_some_and(Value::is_number) {
+            inputs.insert("width".into(), json!(wish.width));
+            inputs.insert("height".into(), json!(wish.height));
+        }
+        // How long a video is: "length" beside its size, or in the node that makes room for it.
+        if wish.frames > 0 && inputs.get("length").is_some_and(Value::is_number) && inputs.contains_key("width") {
+            inputs.insert("length".into(), json!(frames));
+        }
         if !marked {
-            if let Some((_, key)) = text_nodes.0.iter().find(|(n, _)| n == id) {
+            let yes = text_nodes.0.iter().find(|(n, _)| n == id);
+            if let Some((_, key)) = yes {
                 inputs.insert((*key).into(), json!(wish.prompt));
                 placed = true;
-            } else if let (Some((_, key)), Some(negative)) = (text_nodes.1.iter().find(|(n, _)| n == id), &wish.negative) {
+            }
+            if let (Some((_, key)), Some(negative)) = (text_nodes.1.iter().find(|n| n.0 == *id && yes.is_none_or(|y| y.1 != n.1)), &wish.negative) {
                 inputs.insert((*key).into(), json!(negative));
             }
         }
+    }
+    let left = nodes.values().filter(|n| n["inputs"]["image"] == crate::comfy_ready::PICTURE).count();
+    if left > 0 {
+        let all = left + wish.pictures.len();
+        return Err(format!("This workflow needs {}. Give {} with the request.", if all == 1 { "a picture".into() } else { format!("{all} pictures") }, if all == 1 { "it" } else { "them" }));
     }
     if !placed {
         return Err("The Hub did not find where the words go in this workflow. Write %prompt% there in ComfyUI and export it again.".into());
@@ -585,6 +817,23 @@ mod tests {
     }
 
     #[test]
+    fn those_that_know_only_words_take_no_picture() {
+        let list = |l: &[&str]| l.iter().map(|x| format!("{x}.safetensors")).collect::<Vec<_>>();
+        let files = Files {
+            diffusion: list(&["wan2.2_t2v_high_noise_14B_fp8_scaled", "wan2.2_t2v_low_noise_14B_fp8_scaled", "wan2.1_t2v_1.3B_fp16"]), encoders: list(&["umt5_xxl_fp8_e4m3fn_scaled"]), vaes: list(&["wan_2.1_vae"]),
+            loras: list(&["wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise", "wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise", "wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise"]), ..Default::default()
+        };
+        assert_eq!(films(&files), ["wan2.2_t2v_high_noise_14B_fp8_scaled", "wan2.1_t2v_1.3B_fp16"]);
+        for id in films(&files) {
+            let wish = Wish { prompt: "a fox runs".into(), width: 832, height: 480, frames: 73, ..Default::default() };
+            let graph = workflow(&id, &files, &wish).unwrap();
+            assert_eq!(node(&graph, "EmptyHunyuanLatentVideo")["length"].as_u64(), Some(49));
+            assert!(!graph.to_string().contains("wan2.2_i2v"), "each has its own quick LoRAs");
+            assert!(workflow(&id, &files, &Wish { pictures: vec!["a.png".into()], ..wish }).unwrap_err().contains("only from words"));
+        }
+    }
+
+    #[test]
     fn only_what_makes_pictures_and_is_whole_is_offered() {
         let (ready, missing) = offered(&files());
         assert_eq!(ready, ["animagine-xl-4.0", "sub/my_turbo_xl", "flux3-image-klein-bf16", "qwen_image_2.1_turbo_int8_convrot", "anima-preview3-base", "flux-2-klein-4b-fp8", "qwen_image_edit_2511_int8_convrot", "z_image_turbo_bf16"]);
@@ -616,7 +865,7 @@ mod tests {
         assert_eq!(node(&z, "EmptySD3LatentImage")["height"], 768);
         let edit = make("qwen_image_edit_2511_int8_convrot", &["a.png"]);
         assert_eq!((node(&edit, "KSampler")["steps"].as_u64(), node(&edit, "VAELoader")["vae_name"].as_str()), (Some(4), Some("qwen_image_vae.safetensors")), "the quick add-on is there, so 4 steps");
-        assert!(workflow("qwen_image_edit_2511_int8_convrot", &files(), &wish(&[])).unwrap_err().contains("add one"));
+        assert!(workflow("qwen_image_edit_2511_int8_convrot", &files(), &wish(&[])).unwrap_err().contains("Add one"));
         assert!(workflow("z_image_turbo_bf16", &files(), &wish(&["a.png"])).unwrap_err().contains("Klein"));
         assert_eq!(node(&make("qwen_image_2.1_turbo_int8_convrot", &[]), "CLIPLoader")["clip_name"], "qwen3vl_8b_int8_convrot.safetensors");
         assert_eq!(node(&make("sub/my_turbo_xl", &[]), "CheckpointLoaderSimple")["ckpt_name"], "sub\\my_turbo_xl.safetensors");

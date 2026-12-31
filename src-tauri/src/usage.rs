@@ -222,6 +222,8 @@ pub struct Filter {
     pub days: u32,
     pub app: Option<String>,
     pub provider: Option<String>,
+    /// What the columns of the chart are split by: "app", "provider", else the model.
+    pub split: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -244,6 +246,16 @@ pub struct Report {
     pub by_provider: Vec<Sum>,
     pub by_model: Vec<Sum>,
     pub by_kind: Vec<Sum>,
+    pub over_time: Vec<Part>,
+}
+
+/// What one of them used in a day, or in an hour when only today is asked for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Part {
+    /// "2026-12-30", or "00" to "23"
+    pub at: String,
+    #[serde(flatten)]
+    pub sum: Sum,
 }
 
 pub struct Usage {
@@ -335,6 +347,26 @@ impl Usage {
                 })?;
                 rows.collect()
             };
+            let split = match filter.split.as_deref() {
+                Some("app") => "app",
+                Some("provider") => "provider",
+                _ => "provider || '/' || model",
+            };
+            let from = if filter.days <= 1 {
+                "SELECT strftime('%H', at / 1000, 'unixepoch', 'localtime') AS time, day, app, provider, model, 1 AS requests, error != '' AS errors,
+                 ifnull(input, 0) AS input, ifnull(output, 0) AS output, ifnull(cost_nano, 0) AS cost_nano, cost_nano IS NULL AS unknown FROM requests"
+            } else {
+                "SELECT day AS time, * FROM daily"
+            };
+            let mut query = db.prepare(&format!(
+                "SELECT time, {split}, sum(requests), sum(errors), sum(input), sum(output), sum(cost_nano), sum(unknown) FROM ({from})
+                 WHERE day >= date('now', 'localtime', ?1) AND (?2 IS NULL OR app = ?2) AND (?3 IS NULL OR provider = ?3) GROUP BY 1, 2 ORDER BY 1, 2"
+            ))?;
+            let over_time = query.query_map(params![since, filter.app, filter.provider], |r| {
+                let sum = Sum { name: r.get(1)?, requests: r.get(2)?, errors: r.get(3)?, input: r.get(4)?, output: r.get(5)?, cost_nano: r.get(6)?, unknown: r.get(7)? };
+                Ok(Part { at: r.get(0)?, sum })
+            })?;
+            let over_time = over_time.collect::<rusqlite::Result<_>>()?;
             const MOST: &str = "sum(cost_nano) DESC, sum(requests) DESC LIMIT 100";
             Ok(Report {
                 total: sums("''", "1")?.pop().unwrap_or_default(),
@@ -343,18 +375,21 @@ impl Usage {
                 by_provider: sums("provider", MOST)?,
                 by_model: sums("provider || '/' || model", MOST)?,
                 by_kind: sums("kind", MOST)?,
+                over_time,
             })
         })
     }
 
-    pub fn recent(&self, limit: u32) -> Result<Vec<Row>, String> {
+    /// The newest first. An empty `app` or `provider`: of all of them.
+    pub fn recent(&self, limit: u32, app: &str, provider: &str) -> Result<Vec<Row>, String> {
         self.read(|db| {
             let mut query = db.prepare(
                 "SELECT at, app, provider, model, alias, kind, status, error, attempts, first_ms, total_ms, input, output, cached,
-                 reasoning, units, unit, cost_nano, cost_from, job FROM requests ORDER BY id DESC LIMIT ?1",
+                 reasoning, units, unit, cost_nano, cost_from, job FROM requests
+                 WHERE (?2 = '' OR app = ?2) AND (?3 = '' OR provider = ?3) ORDER BY id DESC LIMIT ?1",
             )?;
             let big = |r: &rusqlite::Row, i: usize| r.get::<_, Option<i64>>(i).map(|n| n.map(|n| n as u64));
-            let rows = query.query_map([limit], |r| {
+            let rows = query.query_map(rusqlite::params![limit, app, provider], |r| {
                 Ok(Row {
                     at: r.get(0)?, app: r.get(1)?, provider: r.get(2)?, model: r.get(3)?, alias: r.get(4)?, kind: r.get(5)?,
                     status: r.get(6)?, error: r.get(7)?, attempts: r.get(8)?, first_ms: big(r, 9)?,
@@ -369,7 +404,7 @@ impl Usage {
 
     /// Every kept request, oldest first. A cell can never start a formula in a spreadsheet.
     pub fn csv(&self) -> Result<String, String> {
-        let mut rows = self.recent(u32::MAX)?;
+        let mut rows = self.recent(u32::MAX, "", "")?;
         rows.reverse();
         let text = |s: &str| {
             let safe = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
@@ -441,13 +476,22 @@ mod tests {
         let report = usage.report(&Filter { days: 1, ..Default::default() }).unwrap();
         assert_eq!((report.total.requests, report.total.errors, report.total.cost_nano, report.total.unknown), (4, 1, 107, 1));
         assert_eq!((report.total.input, report.total.output, report.by_day.len()), (40, 20, 1));
-        let only = usage.report(&Filter { days: 30, app: Some("b".into()), provider: None }).unwrap();
+        let only = usage.report(&Filter { days: 30, app: Some("b".into()), ..Default::default() }).unwrap();
         assert_eq!((only.total.requests, only.total.cost_nano), (2, 7));
+        // By the hour for today, by the day for longer; split by what was asked.
+        for (days, long) in [(1, 2), (30, 10)] {
+            let parts = usage.report(&Filter { days, split: Some("app".into()), ..Default::default() }).unwrap().over_time;
+            assert!(parts.iter().all(|p| p.at.len() == long), "{parts:?}");
+            let of = |app: &str| parts.iter().filter(|p| p.sum.name == app).fold((0, 0, 0), |n, p| (n.0 + p.sum.requests, n.1 + p.sum.cost_nano, n.2 + p.sum.unknown));
+            assert_eq!((of("a"), of("b")), ((2, 100, 1), (2, 7, 0)));
+        }
+        assert_eq!(report.over_time[0].sum.name, report.by_model[0].name);
         assert_eq!(usage.month_cost_nano("a").unwrap(), 100);
-        assert_eq!(usage.recent(1).unwrap()[0].status, 502);
+        assert_eq!(usage.recent(1, "", "").unwrap()[0].status, 502);
+        assert_eq!([("a", ""), ("b", ""), ("a", "nobody"), ("", "")].map(|(app, provider)| usage.recent(9, app, provider).unwrap().len()), [2, 2, 0, 4]);
         usage.clear().unwrap();
         assert_eq!(usage.report(&Filter { days: 1, ..Default::default() }).unwrap().total, Sum::default());
-        assert!(usage.recent(9).unwrap().is_empty());
+        assert!(usage.recent(9, "", "").unwrap().is_empty());
     }
 
     #[test]
@@ -473,7 +517,7 @@ mod tests {
         let usage = Usage::new(path.clone());
         usage.add(row("a", Some(1)));
         usage.flush();
-        assert_eq!(usage.recent(5).unwrap().len(), 1);
+        assert_eq!(usage.recent(5, "", "").unwrap().len(), 1);
         assert!(std::fs::read_dir(path.parent().unwrap()).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().contains("broken")));
     }
 

@@ -1,14 +1,21 @@
 # Shared tools
 
-With tools a model can do more than talk: search the web, work in Blender, read your mail. They speak
+With tools a model can do more than talk: search the web, open files, use a web page. They speak
 [MCP](https://modelcontextprotocol.io), as in Claude Desktop, Cursor and LM Studio. None is built in.
 
 1. **Tools › Install.** You see what will run on your computer, or which address will be asked, before you agree. What it needs, such as a key or folders, is in its **Settings** afterwards.
-2. In a chat of the Playground turn the tool on, under the message. In a new chat all are off.
+2. In a chat of the Playground there is nothing to turn on: the model takes the tool it needs. When one is missing, it asks you, and you see what will be installed before you say yes. Mail and Blender come only in this way.
+   - **Mail** reads, searches and writes drafts in Gmail, Yahoo, iCloud and others, with an app password. It cannot send or delete.
+   - **Blender** is the official one of Blender Lab. You download it from their page yourself, and add the file under **Add your own**.
+
+   One you do not want is turned off on the **Tools** page.
 3. When the model wants to use one, you see which and with what: **Allow once**, **Always allow this one** or **No**. If the tool
    changes after you allowed it, you are asked again.
 
 Python and Node are not needed: the Hub downloads its own copies the first time (16 and 41 MB on Windows), into its own folder.
+
+Your tools, their settings and what you allowed stay after a restart. A tool starts when it is first used; with **Auto start** on its
+line it starts together with the Hub, so nobody waits for it.
 
 ## For your other programs
 
@@ -27,9 +34,7 @@ For developers: [Connecting a program](connect.md), parts 5 to 7.
 | | What to know |
 |---|---|
 | Web search | Exa, free, no account. What is searched for is sent to them. |
-| Blender | A community project. Its add-on has to be installed in Blender. For the official add-on of Blender Lab download their `.mcpb` file and use **Add a file**. |
 | ComfyUI | By Comfy Org. The chat can make pictures with ComfyUI without it: see [Pictures with ComfyUI](comfyui.md). |
-| Gmail | By Google. You make a sign-in client of your own once; the window shows how. |
 | Files | Begins with one empty folder of its own. Under **Settings** give it the folders it may use, or full access to the computer. |
 | Browser | A window of Chrome or Edge without your sign-ins. |
 

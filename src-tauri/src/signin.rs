@@ -117,11 +117,25 @@ impl Back {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(problem)?;
         // Google takes any port of 127.0.0.1 for a desktop program, but only this path by default.
         let address = format!("http://127.0.0.1:{}/back", listener.local_addr().map_err(problem)?.port());
+        Ok(Self::with(listener, address, "/back"))
+    }
+
+    /// For those who come back only to an address they know: the first of these ports that is free.
+    pub async fn open_at(ports: &[u16], path: &'static str) -> Result<Self, String> {
+        for port in ports {
+            if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", *port)).await {
+                return Ok(Self::with(listener, format!("http://localhost:{port}{path}"), path));
+            }
+        }
+        Err("The sign-in could not start: other programs hold the ports it needs. Use a key instead.".into())
+    }
+
+    fn with(listener: tokio::net::TcpListener, address: String, path: &'static str) -> Self {
         let (answer, answers) = mpsc::channel(1);
         let own = address.clone();
         let back = move |uri: Uri| async move {
             let query = uri.query().unwrap_or("");
-            if uri.path() != "/back" || !(query.contains("code=") || query.contains("error=")) {
+            if uri.path() != path || !(query.contains("code=") || query.contains("error=")) {
                 return page(StatusCode::NOT_FOUND, "Nothing here", "This address belongs to Omni AI Hub on this computer.");
             }
             // The one who waits checks that it belongs to this sign-in.
@@ -133,7 +147,7 @@ impl Back {
             let ended = async { drop(closed.await) };
             let _ = axum::serve(listener, Router::new().fallback(back)).with_graceful_shutdown(ended).await;
         });
-        Ok(Self { address, answers, _open: open })
+        Self { address, answers, _open: open }
     }
 
     pub async fn wait(&mut self, wait: Duration) -> Result<String, String> {

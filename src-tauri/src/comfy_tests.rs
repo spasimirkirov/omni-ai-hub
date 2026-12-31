@@ -33,7 +33,7 @@ fn comfy_in(dir: &Path) {
 
 fn comfy(place: &Place) -> Comfy {
     save_config(&Config::default(), &place.0.join("config.json")).unwrap();
-    Comfy::new(place.0.join("comfyui"), Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![])))
+    Comfy::new(place.0.join("comfyui"), Arc::new(Store::new(Arc::new(MemoryVault::default()), place.0.join("config.json"), vec![])), Default::default())
 }
 
 #[test]
@@ -158,6 +158,24 @@ async fn a_picture_is_made_and_brought_back() {
 }
 
 #[tokio::test]
+async fn one_on_another_computer_is_asked_but_never_started_or_looked_up_here() {
+    let place = place();
+    let comfy = comfy(&place);
+    let (_, ours) = fake("").await;
+    let (sent, far) = fake("").await;
+    let far = Provider { id: "comfyui-2".into(), name: "ComfyUI 2".into(), ..far };
+    comfy.store.update(|c| { c.providers = [&ours, &far].map(|p| Provider { kind: "llm".into(), ..p.clone() }).into(); Ok(()) }).unwrap();
+    assert!(comfy.is_mine(&ours) && !comfy.is_mine(&far));
+    comfy.make(&far, "z_image_turbo_bf16", wish(), &[]).await.unwrap();
+    assert_eq!(sent.prompts.lock().unwrap().len(), 1);
+    // Gone: the files and the copy of this computer do not stand in for it.
+    let gone = Provider { base_url: "http://127.0.0.1:9".into(), ..far };
+    assert!(comfy.models(&gone).await.is_none());
+    let error = comfy.make(&gone, "z_image_turbo_bf16", wish(), &[]).await.unwrap_err();
+    assert!(error.message.starts_with("ComfyUI 2 does not answer"), "{}", error.message);
+}
+
+#[tokio::test]
 async fn a_failure_is_told_in_plain_words() {
     let place = place();
     let comfy = comfy(&place);
@@ -192,12 +210,39 @@ async fn a_workflow_of_the_user_is_kept_used_and_deleted() {
     let (fake, provider) = fake("").await;
     let comfy = comfy(&place);
     let text = r#"{"1": {"class_type": "X", "inputs": {"words": "%prompt%"}}}"#;
-    assert_eq!(comfy.save_workflow("../My look.json", text).unwrap(), "---My look");
+    assert_eq!(comfy.save_workflow("../My look.json", text).unwrap(), "-My look");
     assert!(comfy.save_workflow("x", "{}").is_err());
     let id = comfy.own_models()[0].id.clone();
     comfy.make(&provider, &id, wish(), &[]).await.unwrap();
     assert_eq!(fake.prompts.lock().unwrap()[0]["prompt"]["1"]["inputs"]["words"], "a red fox");
     assert!(comfy.delete_workflow("../config").is_err());
-    comfy.delete_workflow("---My look").unwrap();
+    comfy.delete_workflow("-My look").unwrap();
     assert!(comfy.own_models().is_empty());
+}
+
+#[test]
+fn a_job_waits_only_while_another_one_is_before_it() {
+    let queue = json!({"queue_running": [[1, "a", {}]], "queue_pending": [[2, "b", {}]]});
+    assert_eq!([stands_in(&queue, "a"), stands_in(&queue, "b"), stands_in(&json!({}), "b")], [false, true, false]);
+}
+
+#[test]
+fn a_deleted_model_takes_only_the_loras_nothing_else_uses() {
+    let place = place();
+    let at = |name: &str| { let path = place.0.join(name); put(path.clone()); (name.to_string(), path) };
+    let lora = |name: &str| (format!("{name}.safetensors"), Some(at(&format!("{name}.safetensors")).1));
+    let files = [lora("wan22_i2v_camera"), lora("wan22_t2v_film"), lora("z_image_ink")];
+    let loras = crate::comfy_loras::all(&files, &Default::default(), &place.0);
+    let wan = [at("wan2.2_i2v_high_noise_14B.safetensors"), at("wan2.2_i2v_low_noise_14B.safetensors")];
+    let flows = [("uses wan2.2_i2v_low_noise_14B.safetensors".to_string(), "Mine".to_string())];
+    let names = |f: &ModelFiles| f.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let alone = goes_with("wan2.2_i2v_high_noise_14B", &wan, &loras, &flows);
+    assert_eq!(names(&alone), ["wan2.2_i2v_high_noise_14B.safetensors", "wan2.2_i2v_low_noise_14B.safetensors", "wan22_i2v_camera.safetensors"]);
+    assert_eq!((alone.shared.len(), alone.workflows), (0, vec!["Mine".to_string()]));
+    // Another one of its kind is there: the LoRAs stay.
+    let two = [wan.to_vec(), vec![at("wan2.2_i2v_high_noise_14B_Q4.gguf")]].concat();
+    let shared = goes_with("wan2.2_i2v_high_noise_14B", &two, &loras, &[]);
+    assert_eq!((names(&shared).len(), shared.shared), (2, vec!["wan2.2_i2v_high_noise_14B_Q4".to_string()]));
+    // One whose name says nothing takes no LoRAs.
+    assert_eq!(names(&goes_with("something", &[at("something.safetensors")], &loras, &[])), ["something.safetensors"]);
 }

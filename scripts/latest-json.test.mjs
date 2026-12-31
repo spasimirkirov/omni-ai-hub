@@ -18,6 +18,10 @@ test('every kind of installer finds its own file and signature', () => {
   assert.equal(platforms['windows-x86_64'].url, 'https://github.com/me/hub/releases/download/v0.7.0/OmniAiHub_0.7.0_x64-setup.exe');
 });
 
+test('a release for Windows alone is announced for Windows', () => {
+  assert.deepEqual(Object.keys(make(names.filter((n) => n.includes('setup.exe'))).platforms), ['windows-x86_64']);
+});
+
 test('a release with a file or a signature missing is not announced', () => {
   for (const missing of ['OmniAiHub_0.7.0_x64-setup.exe', 'OmniAiHub_0.7.0_x64-setup.exe.sig', 'OmniAiHub.app.tar.gz']) {
     assert.throws(() => make(names.filter((n) => n !== missing)), /missing/, missing);

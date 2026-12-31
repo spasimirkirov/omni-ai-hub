@@ -13,7 +13,7 @@ const micProblem = (e: unknown) => (e instanceof DOMException && e.name === 'Not
   ? 'The microphone is not allowed. Allow it for Omni AI Hub in the settings of your system.' : 'No microphone could be used.');
 
 /** Records until it is pressed again; at most five minutes. */
-export function Microphone({ label = 'Record', small, disabled, onDone, onError }: { label?: string; /** Only the picture of a microphone. */ small?: boolean; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
+export function Microphone({ label = 'Record', small, rate = 16000, disabled, onDone, onError }: { label?: string; /** 16000 is enough for hearing. */ rate?: number; /** Only the picture of a microphone. */ small?: boolean; disabled?: boolean; onDone: (file: File) => void; onError: (text: string) => void }) {
   const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
   const [since, setSince] = useState(0);
   useEffect(() => {
@@ -36,7 +36,7 @@ export function Microphone({ label = 'Record', small, disabled, onDone, onError 
       made.ondataavailable = (e) => parts.push(e.data);
       made.onstop = async () => {
         setRecorder(null);
-        const context = new AudioContext({ sampleRate: 16000 });
+        const context = new AudioContext({ sampleRate: rate });
         try {
           const sound = await context.decodeAudioData(await new Blob(parts).arrayBuffer());
           onDone(new File([wav(sound.getChannelData(0), sound.sampleRate)], 'recording.wav', { type: 'audio/wav' }));
@@ -53,21 +53,22 @@ export function Microphone({ label = 'Record', small, disabled, onDone, onError 
 /** `inline`: without a label above it, for a row of buttons. */
 export function VoiceSelect({ model, value, onChange, inline }: { inline?: boolean; model: string; value: string; onChange: (v: string) => void }) {
   const [voices, setVoices] = useState<Speaking[]>([]);
+  const [auto, setAuto] = useState(false);
   const now = useRef(value);
   now.current = value;
   useEffect(() => {
     let current = true;
     setVoices([]);
-    if (model) api.ask({ path: `/audio/voices?model=${encodeURIComponent(model)}` }).then((a) => {
-      const list = (JSON.parse(a.text) as { data: Speaking[] }).data;
+    if (model) api.voices(model).then(({ data: list, auto }) => {
       if (!current) return;
       setVoices(list);
-      if (!list.some((v) => v.id === now.current)) onChange(firstVoice(list, navigator.language));
+      setAuto(auto);
+      if (!list.some((v) => v.id === now.current)) onChange(auto ? '' : firstVoice(list, navigator.language));
     }, () => {});
     return () => { current = false; };
   }, [model, onChange]);
   const control = (id?: string) => (voices.length
-    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{byLanguage(voices, navigator.language).map(([language, some]) => {
+    ? <Select id={id} aria-label="Voice" value={value} onChange={(e) => onChange(e.target.value)}>{auto && <option value="">By the language of the text</option>}{byLanguage(voices, navigator.language).map(([language, some]) => {
         const list = some.map((v) => <option key={v.id} value={v.id}>{v.name}{language && v.gender && `, ${v.gender}`}</option>);
         return language ? <optgroup key={language} label={language}>{list}</optgroup> : list;
       })}</Select>

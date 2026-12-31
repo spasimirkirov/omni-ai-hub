@@ -19,9 +19,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::{host_kind, sha256_hex, HostKind, ToolServer};
+use crate::downloads::{Get, History, What};
 use crate::engine::{self, Package};
 use crate::store::Store;
-use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer};
+use crate::tool_specs::{self, call_name, command_line, fetch_only, free_id, runtime, Drafts, Offer, OURS};
 use crate::{info, warn};
 
 const UV: &str = "0.14.0";
@@ -33,6 +34,8 @@ const START: Duration = Duration::from_secs(60);
 const FETCH: Duration = Duration::from_secs(20 * 60);
 /// A render or a video takes long; the user can stop it.
 const CALL: Duration = Duration::from_secs(30 * 60);
+/// Reads mail and writes drafts.
+const MAIL: &str = include_str!("mail.py");
 const MAX_TEXT: usize = 400_000;
 const MAX_PICTURES: usize = 8;
 const MAX_BUNDLE: usize = 200 * 1024 * 1024;
@@ -67,7 +70,33 @@ const PASSED_ON: [&str; 32] = [
 pub struct Process {
     pub child: tokio::process::Child,
     #[cfg(windows)]
-    _job: engine::job::Job,
+    job: Arc<engine::job::Job>,
+}
+
+/// Looks at a program without holding it: which processes it consists of.
+#[derive(Default)]
+pub struct Watch {
+    #[cfg(windows)]
+    job: std::sync::Weak<engine::job::Job>,
+}
+
+impl Watch {
+    /// Empty when it has ended, and on systems where this is not known.
+    pub fn pids(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        return self.job.upgrade().map(|job| job.pids()).unwrap_or_default();
+        #[cfg(not(windows))]
+        vec![]
+    }
+}
+
+impl Process {
+    pub fn watch(&self) -> Watch {
+        Watch {
+            #[cfg(windows)]
+            job: Arc::downgrade(&self.job),
+        }
+    }
 }
 
 impl Drop for Process {
@@ -127,6 +156,7 @@ pub struct ServerView {
     id: String,
     name: String,
     on: bool,
+    auto_start: bool,
     ready: String,
     runs: String,
     remote: bool,
@@ -175,6 +205,15 @@ pub struct Tools {
     /// Only one download of uv or Node at a time.
     runtimes: tokio::sync::Mutex<()>,
     adding: Mutex<()>,
+    pub history: History,
+}
+
+/// The first run of a program, which downloads its libraries.
+pub struct First {
+    get: Get,
+    mark: PathBuf,
+    what: String,
+    had: usize,
 }
 
 /// The sign-in of one server, in the key store. Windows takes at most 2560 bytes a key, so it is
@@ -265,8 +304,8 @@ fn build(builds: &[Build], from: String) -> Result<Package, String> {
 }
 
 impl Tools {
-    pub fn new(dir: PathBuf, store: Arc<Store>) -> Tools {
-        Tools { dir, store, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
+    pub fn new(dir: PathBuf, store: Arc<Store>, history: History) -> Tools {
+        Tools { dir, store, history, running: Default::default(), calls: Default::default(), runtimes: Default::default(), adding: Default::default() }
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -304,7 +343,7 @@ impl Tools {
             }
             let offer = server.offer.clone().unwrap_or_default();
             ServerView {
-                id: server.id.clone(), name: server.name.clone(), on: server.on, ready: server.ready.clone(), runs: command_line(server), remote: !server.url.is_empty(),
+                id: server.id.clone(), name: server.name.clone(), on: server.on, auto_start: server.auto_start, ready: server.ready.clone(), runs: command_line(server), remote: !server.url.is_empty(),
                 signed_in: !server.url.is_empty() && self.store.vault().get(&self.kept(&server.id).part(0)).is_some(), status, tools,
                 fields: offer.fields, note: offer.note, steps: offer.steps, values: server.values.clone(), secrets: server.secrets.clone(),
             }
@@ -427,6 +466,16 @@ impl Tools {
         Ok(())
     }
 
+    pub fn set_auto_start(&self, id: &str, on: bool) -> Result<(), String> {
+        self.change(id, |s| s.auto_start = on)
+    }
+
+    /// With the Hub: those the user chose, side by side. The page Tools says why one did not start.
+    pub async fn start_chosen(&self) {
+        let chosen: Vec<String> = self.store.config().tools.iter().filter(|s| s.on && s.auto_start).map(|s| s.id.clone()).collect();
+        futures_util::future::join_all(chosen.iter().map(|id| self.start(id))).await;
+    }
+
     fn change(&self, id: &str, change: impl FnOnce(&mut ToolServer)) -> Result<(), String> {
         self.store.update(|config| {
             change(config.tools.iter_mut().find(|s| s.id == id).ok_or("This tool is not here any more")?);
@@ -539,8 +588,16 @@ impl Tools {
             return Ok(found);
         }
         *one.status.lock().unwrap() = Status { state: "downloading".into(), size: package.size, ..Default::default() };
-        let seen = |got| one.status.lock().unwrap().got = got;
-        engine::install(&engine::client(), &[package], &dir, program, &AtomicBool::new(false), seen).await
+        let cancel = Arc::new(AtomicBool::new(false));
+        let title = if name == "uv" { "uv, which runs tools made with Python" } else { "Node.js, which runs tools made with JavaScript" };
+        let get = self.history.begin(What { name: title.into(), key: format!("tools/{name}"), kind: "tool", from: &package.url, folder: Some(&dir), size: package.size, cancel: Some(cancel.clone()) });
+        let seen = |got| {
+            one.status.lock().unwrap().got = got;
+            get.seen(got);
+        };
+        let result = engine::install(&engine::client(), std::slice::from_ref(&package), &dir, program, &cancel, seen).await;
+        get.end(&result);
+        result
     }
 
     /// The program and its first arguments, with our own copies in place of `uvx`, `npx` and the like.
@@ -566,6 +623,37 @@ impl Tools {
         let log = self.log(name);
         let _ = std::fs::remove_file(&log);
         self.spawn(self.command(&program, &args, program.parent(), &log)?, name)
+    }
+
+    /// How many packages are there: `uv` and `npx` do not say what they download.
+    fn packages(&self) -> usize {
+        ["uv-cache/archive-v0", "npm-cache/_npx"].iter().filter_map(|f| std::fs::read_dir(self.dir.join(f)).ok()).map(Iterator::count).sum()
+    }
+
+    /// None when exactly this has run before: then nothing is downloaded.
+    pub fn first(&self, name: &str, title: &str, kind: &str, args: &[String]) -> Option<First> {
+        let mut what = args.join("\n");
+        // The head of a script names the libraries it needs.
+        for script in args.iter().filter(|a| a.ends_with(".py")) {
+            what += &std::fs::read_to_string(script).unwrap_or_default().lines().take_while(|l| l.starts_with('#')).collect::<String>();
+        }
+        let mark = self.dir.join("ran").join(name);
+        let what = engine::sha256(what.as_bytes());
+        if std::fs::read_to_string(&mark).is_ok_and(|before| before == what) {
+            return None;
+        }
+        let get = self.history.libraries(title, kind);
+        Some(First { get, mark, what, had: self.packages() })
+    }
+
+    pub fn ran(&self, first: First, result: &Result<(), String>) {
+        if result.is_ok() {
+            let _ = std::fs::create_dir_all(self.dir.join("ran")).and_then(|_| std::fs::write(&first.mark, &first.what));
+            if self.packages() == first.had {
+                return first.get.forget();
+            }
+        }
+        first.get.end(result);
     }
 
     pub fn log_end(&self, name: &str) -> String {
@@ -612,8 +700,26 @@ impl Tools {
         Ok(Process {
             child,
             #[cfg(windows)]
-            _job: job,
+            job: Arc::new(job),
         })
+    }
+
+    /// Only downloads what the tool needs.
+    async fn fetch(&self, server: &ToolServer, program: &Path, path: Option<&Path>, log: &Path, fetch: Vec<String>) -> Result<(), String> {
+        let first = if server.program.to_lowercase().starts_with("npx") { vec![npx(program)?] } else { vec![] };
+        let mut process = self.spawn(self.command(program, &[first, fetch].concat(), path, log)?, &server.program)?;
+        drop(process.child.stdin.take());
+        // A full pipe would stop it.
+        let mut out = process.child.stdout.take().ok_or("no output")?;
+        let ended = tokio::time::timeout(FETCH, async {
+            let _ = tokio::io::copy(&mut out, &mut tokio::io::sink()).await;
+            process.child.wait().await
+        });
+        let ended = ended.await.map_err(|_| "The download took too long. Try again: it goes on where it stopped.")?;
+        if !ended.is_ok_and(|s| s.success()) {
+            return Err(format!("What it needs could not be downloaded.\n{}", tail(log)));
+        }
+        Ok(())
     }
 
     async fn run_program(&self, server: &ToolServer, one: &One) -> Result<Live, String> {
@@ -622,22 +728,21 @@ impl Tools {
         let (program, args, path) = self.resolve(server, one).await?;
         if let Some(fetch) = fetch_only(server) {
             *one.status.lock().unwrap() = Status { state: "downloading".into(), ..Default::default() };
-            let first = if server.program.to_lowercase().starts_with("npx") { vec![npx(&program)?] } else { vec![] };
-            let mut process = self.spawn(self.command(&program, &[first, fetch].concat(), path.as_deref(), &log)?, &server.program)?;
-            drop(process.child.stdin.take());
-            // A full pipe would stop it.
-            let mut out = process.child.stdout.take().ok_or("no output")?;
-            let ended = tokio::time::timeout(FETCH, async {
-                let _ = tokio::io::copy(&mut out, &mut tokio::io::sink()).await;
-                process.child.wait().await
-            });
-            let ended = ended.await.map_err(|_| "The download took too long. Try again: it goes on where it stopped.")?;
-            if !ended.is_ok_and(|s| s.success()) {
-                return Err(format!("What it needs could not be downloaded.\n{}", tail(&log)));
+            let first = self.first(&server.id, &server.name, "tool", &fetch);
+            let result = self.fetch(server, &program, path.as_deref(), &log, fetch).await;
+            if let Some(first) = first {
+                self.ran(first, &result);
             }
+            result?;
             self.say(one, "starting", "");
         }
         let mut args = args;
+        // Ours are written anew each time, so they are those of this version.
+        for arg in args.iter_mut().filter(|a| a.starts_with(OURS)) {
+            let script = self.dir.join("mail.py");
+            std::fs::write(&script, MAIL).map_err(|e| e.to_string())?;
+            *arg = script.to_string_lossy().into_owned();
+        }
         let mut secrets = Vec::new();
         for name in &server.secrets {
             let value = self.store.vault().get(&secret_id(&server.id, name)).ok_or("Its key is missing. Write it again in its settings, or remove it and add it again.")?;
@@ -714,8 +819,8 @@ impl Tools {
                 request = request.with_client_secret(secret);
             }
         }
-        if let Some(ready) = tool_specs::ready().iter().find(|r| r.id == server.ready && !r.scopes.is_empty()) {
-            request = request.with_scopes(ready.scopes.clone());
+        if let Some(offer) = server.offer.as_ref().filter(|o| !o.scopes.is_empty()) {
+            request = request.with_scopes(offer.scopes.clone());
         }
         let mut state = OAuthState::Unauthorized(self.manager(&server).await?);
         state.start_authorization(request).await.map_err(failed)?;

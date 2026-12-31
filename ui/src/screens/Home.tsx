@@ -3,6 +3,7 @@ import * as api from '../api.ts';
 import Connect from '../Connect.tsx';
 import { choices, count, money, seconds, SERVICE_LABELS } from '../logic.ts';
 import { useHub } from '../state.tsx';
+import { DataTable } from '../Table.tsx';
 import type { Provider, Row } from '../types.ts';
 import { Button, Card, Copy, ModelSelect, Note, Screen, Select } from '../ui.tsx';
 
@@ -10,30 +11,25 @@ export function appName(apps: { id: string; name: string }[], id: string): strin
   return apps.find((a) => a.id === id)?.name ?? { playground: 'Playground', 'pal-engine': 'Pal Engine' }[id] ?? id;
 }
 
+const clock = (at: number) => {
+  const when = new Date(at);
+  const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+};
+
 export function Requests({ rows }: { rows: Row[] }) {
   const { all } = useHub();
-  return (
-    <div className="overflow-auto">
-      <table className="w-full text-left text-[13px]">
-        <thead className="text-muted">
-          <tr>{['Time', 'App', 'Model', 'Kind', 'Tokens in / out', 'Took', 'Cost'].map((h) => <th key={h} className="py-1 pr-3 font-medium whitespace-nowrap">{h}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.at}-${i}`} className="border-t border-line">
-              <td className="py-1.5 pr-3 whitespace-nowrap text-muted">{new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
-              <td className="pr-3 whitespace-nowrap">{appName(all.apps, r.app)}</td>
-              <td className="max-w-[260px] truncate pr-3" title={`${r.provider}/${r.model}`}>{r.alias && <b>{r.alias} → </b>}{r.provider}/{r.model}</td>
-              <td className="pr-3">{SERVICE_LABELS[r.kind] ?? r.kind}</td>
-              <td className="pr-3 whitespace-nowrap tabular-nums">{r.units !== null && r.input === null ? `${count(r.units)} ${r.unit}` : `${count(r.input)} / ${count(r.output)}`}</td>
-              <td className="pr-3 whitespace-nowrap tabular-nums">{seconds(r.total_ms)}</td>
-              <td className="whitespace-nowrap tabular-nums">{r.error ? <span className="text-bad">✕ {r.error.replaceAll('_', ' ')}</span> : money(r.cost_nano)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  const said = (r: Row) => (r.units !== null && r.input === null ? `${count(r.units)} ${r.units === 1 ? r.unit?.replace(/s$/, '') : r.unit}` : `${count(r.input)} / ${count(r.output)}`);
+  const model = (r: Row) => `${r.provider}/${r.model}`;
+  return <DataTable id="requests" label="Last requests" rows={rows} keyOf={(r) => `${r.at} ${model(r)} ${r.total_ms}`} columns={[
+    { id: 'at', title: 'Time', by: (r) => r.at, biggest: true, className: 'w-24', cell: (r) => <span className="block truncate text-[13px] text-muted" title={clock(r.at)}>{clock(r.at)}</span> },
+    { id: 'app', title: 'App', by: (r) => appName(all.apps, r.app).toLowerCase(), className: 'w-28', cell: (r) => <span className="block truncate" title={appName(all.apps, r.app)}>{appName(all.apps, r.app)}</span> },
+    { id: 'model', title: 'Model', by: model, cell: (r) => <span className="block truncate" title={model(r)}>{r.alias && <b>{r.alias} → </b>}{model(r)}</span> },
+    { id: 'kind', title: 'Kind', by: (r) => SERVICE_LABELS[r.kind] ?? r.kind, className: 'w-28 max-[1000px]:hidden', cell: (r) => <span className="block truncate">{SERVICE_LABELS[r.kind] ?? r.kind}</span> },
+    { id: 'tokens', title: 'In / out', by: (r) => (r.input === null ? r.units : r.input + (r.output ?? 0)), right: true, biggest: true, className: 'w-32 max-[1000px]:hidden', cell: said },
+    { id: 'took', title: 'Took', by: (r) => r.total_ms, right: true, biggest: true, className: 'w-20', cell: (r) => seconds(r.total_ms) },
+    { id: 'cost', title: 'Cost', by: (r) => r.cost_nano, right: true, biggest: true, className: 'w-28', cell: (r) => (r.error ? <span className="block truncate text-bad" title={r.error.replaceAll('_', ' ')}>✕ {r.error.replaceAll('_', ' ')}</span> : money(r.cost_nano)) },
+  ]} />;
 }
 
 /** A program asked for a model that is not here: turn it on, or let another answer to its name. */
@@ -50,7 +46,7 @@ function Unknown({ model, app }: { model: string; app: string }) {
     const offered = (await api.fetchModels(draft, { action: 'keep' })).find((m) => m.id === id);
     if (!offered) throw new Error(`${p.name} does not offer ${id} to your account.`);
     const services = [...new Set([...(p.models.find((m) => m.id === id)?.services ?? []), ...offered.services])];
-    await api.saveProvider({ ...draft, models: [...p.models.filter((m) => m.id !== id), { ...p.models.find((m) => m.id === id), id, services }] }, { action: 'keep' });
+    await api.saveProvider({ ...draft, models: [...p.models.filter((m) => m.id !== id), { ...p.models.find((m) => m.id === id), id, services, off: [] }] }, { action: 'keep' });
     await api.forgetUnknown(model);
   };
   if (owner) {
@@ -82,7 +78,7 @@ export default function Home() {
   const [appId, setAppId] = useState(all.apps[0]?.id ?? '');
   const [error, setError] = useState('');
   useEffect(() => {
-    const look = () => { if (!document.hidden) void api.usageRecent(8).then(setRows, () => {}); };
+    const look = () => { if (!document.hidden) void api.usageRecent(5).then(setRows, () => {}); };
     look();
     const timer = setInterval(look, 3000);
     const slow = setInterval(() => { if (!document.hidden) void reload(); }, 10_000);

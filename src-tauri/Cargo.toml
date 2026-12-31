@@ -1,6 +1,6 @@
 [package]
 name = "omni-ai-hub"
-version = "0.9.2"
+version = "0.10.0"
 description = "One local address for all your AI models, with your own API keys"
 edition = "2021"
 license = "MIT"
@@ -41,13 +41,15 @@ tar = "0.4"
 flate2 = "1"
 rmcp = { version = "3.17.1", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth", "transport-streamable-http-server"] }
 async-trait = "0.1.95"
+whatlang = "0.18"
 tauri-plugin-dialog = "2"
+tokio-tungstenite = "0.30.0"
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_Storage_FileSystem", "Win32_Security"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_Security"] }
 winreg = "0.56"
 
 [profile.release]

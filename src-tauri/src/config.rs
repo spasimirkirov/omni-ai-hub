@@ -18,10 +18,12 @@ pub const SERVICES: [&str; 10] =
 /// What Pal Engine knows: with --serve only these are listed.
 pub const PAL_SERVICES: [&str; 5] = ["chat", "vision", "tts", "images", "stt"];
 /// What a request can ask for without naming a model, and the name that means "the model in use for it".
-const ABILITIES: [(&str, &str); 9] = [
+const ABILITIES: [(&str, &str); 10] = [
     ("chat", "chat"), ("vision", "vision"), ("images", "image"), ("tts", "tts"), ("stt", "stt"), ("decision", "decision"),
-    ("embeddings", "embeddings"), ("rerank", "rerank"), ("video", "video"),
+    ("embeddings", "embeddings"), ("rerank", "rerank"), ("video", "video"), (COMPACT, COMPACT),
 ];
+/// Shortening a long conversation (compact.rs). Any chat model can, so it is no kind of model of its own.
+pub const COMPACT: &str = "compact";
 /// Written by this version. A file with a higher number belongs to a newer one: never saved over.
 pub const FILE_VERSION: u64 = 3;
 pub const DEFAULT_PORT: u16 = 16664;
@@ -42,13 +44,20 @@ pub struct Price {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
+    /// What programs may ask it for.
     pub services: Vec<String>,
+    /// What else it can do, switched off under "Models in use": the Hub shows it there, programs do not see it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
     /// Typed by the user: wins over what the catalog says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Price>,
     /// Added by hand: the provider does not list it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual: bool,
+    /// What the provider says about it: "tee" (in a sealed part of the server), "private" (nothing is kept) or "anonymized". "" = it says nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub privacy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -79,7 +88,25 @@ fn default_preset() -> String {
     "custom".into()
 }
 
+impl ModelEntry {
+    /// Switches it on for these again, or for the first time.
+    fn turn_on(&mut self, services: &[String]) {
+        self.services.extend(services.iter().cloned());
+        self.services = normalize_services(&self.services);
+        self.off.retain(|s| !self.services.contains(s));
+    }
+}
+
 impl Provider {
+    /// One that was just got or set up is on, also when it was there and switched off.
+    pub fn add_model(&mut self, new: ModelEntry) {
+        match self.models.iter_mut().find(|m| m.id == new.id) {
+            Some(there) if there.services.is_empty() => there.turn_on(&new.services),
+            Some(_) => {}
+            None => self.models.push(new),
+        }
+    }
+
     pub fn preset(&self) -> Option<&'static Preset> {
         preset_for(&self.preset)
     }
@@ -95,6 +122,19 @@ impl Provider {
     /// On this computer or in the home network: what is asked of it does not go out to the internet.
     pub fn is_local(&self) -> bool {
         Url::parse(&self.base_url).is_ok_and(|url| host_kind(&url) != HostKind::Public)
+    }
+
+    /// On this very computer, also when it is named by its address in the home network.
+    pub fn is_here(&self) -> bool {
+        let Ok(url) = Url::parse(&self.base_url) else { return false };
+        // Only an address of this computer can be listened on.
+        let ours = |ip: IpAddr| std::net::UdpSocket::bind((ip, 0)).is_ok();
+        host_kind(&url) == HostKind::Loopback || match url.host() {
+            Some(Host::Ipv4(ip)) => ours(ip.into()),
+            Some(Host::Ipv6(ip)) => ours(ip.into()),
+            Some(Host::Domain(name)) => std::env::var("COMPUTERNAME").is_ok_and(|me| name.trim_end_matches(".local").eq_ignore_ascii_case(&me)),
+            None => false,
+        }
     }
 
     pub fn key_optional(&self) -> bool {
@@ -236,16 +276,15 @@ pub fn normalize_services(raw: &[String]) -> Vec<String> {
 pub fn normalize_models(raw: &Value) -> Vec<ModelEntry> {
     let mut models: Vec<ModelEntry> = Vec::new();
     for item in raw.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-        let (id, services) = match item {
-            Value::String(id) => (id.clone(), vec!["chat".to_string()]),
+        let list = |map: &serde_json::Map<String, Value>, key: &str| -> Vec<String> { map.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default() };
+        let (id, services, off) = match item {
+            Value::String(id) => (id.clone(), vec!["chat".to_string()], vec![]),
             Value::Object(map) => match map.get("id").and_then(Value::as_str) {
                 Some(id) => {
-                    let services: Vec<String> = map
-                        .get("services")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-                        .unwrap_or_default();
-                    (id.to_string(), normalize_services(&services))
+                    let (services, off) = (list(map, "services"), list(map, "off"));
+                    let services = if services.is_empty() && !off.is_empty() { services } else { normalize_services(&services) };
+                    let off = SERVICES.iter().filter(|s| off.iter().any(|o| o == *s) && !services.iter().any(|x| x == *s)).map(|s| s.to_string()).collect();
+                    (id.to_string(), services, off)
                 }
                 None => continue,
             },
@@ -255,7 +294,8 @@ pub fn normalize_models(raw: &Value) -> Vec<ModelEntry> {
         if !id.is_empty() && !models.iter().any(|m| m.id == id) {
             let price = item.get("price").and_then(|p| serde_json::from_value(p.clone()).ok());
             let manual = item.get("manual").and_then(Value::as_bool).unwrap_or(false);
-            models.push(ModelEntry { id, services, price, manual });
+            let privacy = item.get("privacy").and_then(Value::as_str).filter(|p| ["tee", "private", "anonymized"].contains(p)).unwrap_or("").to_string();
+            models.push(ModelEntry { id, services, off, price, manual, privacy });
         }
     }
     models
@@ -372,6 +412,12 @@ pub struct AppEntry {
     /// Other models in use than everybody's, for each ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses: Option<BTreeMap<String, Vec<String>>>,
+    /// What it has set for itself, for each ability (remembered.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, crate::remembered::Settings>,
+    /// The user said it may have models downloaded without a question each time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_get: bool,
     /// The program that connected by itself (connect.rs), such as "pal-engine".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -386,6 +432,7 @@ fn yes() -> bool {
 
 impl AppEntry {
     pub fn allows_service(&self, service: &str) -> bool {
+        let service = if service == COMPACT { "chat" } else { service };
         self.services.as_ref().is_none_or(|list| list.iter().any(|s| s == service))
     }
     pub fn allows_model(&self, model: &str) -> bool {
@@ -423,8 +470,25 @@ pub struct Settings {
     /// One model for each thing on the graphics card (room.rs).
     #[serde(default = "yes")]
     pub make_room: bool,
+    /// Every program gets the models in use in the Hub; off, each may have its own (`AppEntry::uses`).
+    #[serde(default = "yes")]
+    pub one_choice: bool,
+    /// Minutes after which voices, hearing and a ComfyUI the Hub started leave the memory when nobody asks for them.
+    #[serde(default = "ten")]
+    pub rest_minutes: u64,
+    /// Threads of the processor a voice or hearing engine may use there.
+    #[serde(default = "four")]
+    pub speech_threads: u64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn ten() -> u64 {
+    10
+}
+
+fn four() -> u64 {
+    4
 }
 
 fn default_port() -> u16 {
@@ -433,7 +497,7 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, make_room: true, extra: Map::new() }
+        Settings { port: DEFAULT_PORT, welcomed: false, update_prices: true, look_for_updates: true, make_room: true, one_choice: true, rest_minutes: ten(), speech_threads: four(), extra: Map::new() }
     }
 }
 
@@ -444,6 +508,8 @@ pub struct ToolServer {
     pub id: String,
     pub name: String,
     pub on: bool,
+    /// Started together with the Hub, not only when it is used.
+    pub auto_start: bool,
     /// From our own list: its id there.
     pub ready: String,
     /// What runs on this computer. "uvx", "uv", "npx" and "node" are the Hub's own copies.
@@ -476,19 +542,28 @@ pub struct Config {
     pub tools: Vec<ToolServer>,
     /// The copy of ComfyUI the Hub starts when it does not run; "" = none.
     pub comfy_folder: String,
+    /// Copies that were found once or shown by the user: the disks need not be searched again.
+    pub comfy_places: Vec<String>,
     /// Where the voices and the hearing of speech.rs run: "cpu", "cuda" or "gpu".
     pub runs_on: crate::speech::RunsOn,
     /// What people speak to Whisper: "bg"; empty = found out from the recording.
     pub hearing_language: String,
+    /// For each provider the voice of a language: {"kokoro": {"en": "af_heart"}}.
+    pub voices: BTreeMap<String, BTreeMap<String, String>>,
     /// Models ComfyUI had when it was looked at; a new one is turned on by itself, one turned off stays off.
     pub comfy_seen: Vec<String>,
+    /// What the user said about the LoRAs of ComfyUI, by their names.
+    pub loras: BTreeMap<String, crate::comfy_loras::Chosen>,
+    /// Another address for the API of Civitai; "" = its own.
+    pub civitai_address: String,
     /// Providers whose key could not be copied from the old place yet.
     pub pending_keys: Vec<String>,
     /// Fields a newer version added: kept as they are.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN_FIELDS: [&str; 13] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "runs_on", "hearing_language", "comfy_seen", "pending_keys"];
+/// "adult_loras" was written by test builds before 0.10.0: known so that it is not kept.
+const KNOWN_FIELDS: [&str; 18] = ["version", "providers", "aliases", "apps", "uses", "settings", "local", "tools", "comfy_folder", "comfy_places", "runs_on", "hearing_language", "voices", "comfy_seen", "loras", "adult_loras", "civitai_address", "pending_keys"];
 
 fn list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T> {
     let items = data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -511,9 +586,13 @@ impl Config {
             settings: data.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default(),
             tools: list(data, "tools"),
             comfy_folder: data.get("comfy_folder").and_then(Value::as_str).unwrap_or_default().into(),
+            comfy_places: list(data, "comfy_places"),
             runs_on: data.get("runs_on").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default(),
             hearing_language: data.get("hearing_language").and_then(Value::as_str).unwrap_or_default().into(),
+            voices: data.get("voices").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
             comfy_seen: list(data, "comfy_seen"),
+            loras: data.get("loras").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default(),
+            civitai_address: data.get("civitai_address").and_then(Value::as_str).unwrap_or_default().into(),
             pending_keys: list(data, "pending_keys"),
             extra: extra.unwrap_or_default(),
             providers,
@@ -539,14 +618,26 @@ impl Config {
         if !self.comfy_folder.is_empty() {
             map.insert("comfy_folder".into(), self.comfy_folder.clone().into());
         }
+        if !self.comfy_places.is_empty() {
+            map.insert("comfy_places".into(), serde_json::to_value(&self.comfy_places).unwrap_or_default());
+        }
         if !self.runs_on.is_empty() {
             map.insert("runs_on".into(), serde_json::to_value(&self.runs_on).unwrap_or_default());
         }
         if !self.hearing_language.is_empty() {
             map.insert("hearing_language".into(), self.hearing_language.clone().into());
         }
+        if !self.voices.is_empty() {
+            map.insert("voices".into(), serde_json::to_value(&self.voices).unwrap_or_default());
+        }
         if !self.comfy_seen.is_empty() {
             map.insert("comfy_seen".into(), serde_json::to_value(&self.comfy_seen).unwrap_or_default());
+        }
+        if !self.loras.is_empty() {
+            map.insert("loras".into(), serde_json::to_value(&self.loras).unwrap_or_default());
+        }
+        if !self.civitai_address.is_empty() {
+            map.insert("civitai_address".into(), self.civitai_address.clone().into());
         }
         if !self.pending_keys.is_empty() {
             map.insert("pending_keys".into(), serde_json::to_value(&self.pending_keys).unwrap_or_default());
@@ -554,11 +645,21 @@ impl Config {
         Value::Object(map)
     }
 
+    /// The copy in use from now on. The one before stays known: the user can go back to it.
+    pub fn use_comfy(&mut self, folder: &str) {
+        let before = std::mem::replace(&mut self.comfy_folder, folder.into());
+        for place in [before.as_str(), folder] {
+            if !place.is_empty() && !self.comfy_places.iter().any(|p| p == place) {
+                self.comfy_places.push(place.into());
+            }
+        }
+    }
+
     /// Turns on what ComfyUI has got since the last look. True when there was something new.
     pub fn comfy_has(&mut self, models: &[(String, Vec<String>)]) -> bool {
         let first = self.comfy_seen.is_empty();
         let new: Vec<_> = models.iter().filter(|(id, _)| !self.comfy_seen.contains(id)).cloned().collect();
-        let Some(provider) = self.providers.iter_mut().find(|p| p.preset == crate::comfy::PRESET).filter(|_| !new.is_empty()) else { return false };
+        let Some(provider) = self.providers.iter_mut().find(|p| p.preset == crate::comfy::PRESET && p.is_here()).filter(|_| !new.is_empty()) else { return false };
         for (id, services) in new {
             // At the first look nobody knows what the user has turned off.
             if !first && !provider.models.iter().any(|m| m.id == id) {
@@ -574,14 +675,20 @@ impl Config {
     pub fn provider(&self, id: &str) -> Option<&Provider> {
         self.providers.iter().find(|p| p.id == id)
     }
+    /// The one that is there already, for what makes sense only once: an engine of the Hub itself, or a
+    /// free service without an account. Of the others there may be many, each with its own key or address.
+    pub fn only_one(&self, preset: &str) -> Option<&Provider> {
+        let once = crate::presets::preset_for(preset).is_some_and(|p| matches!(p.category, "own" | "unofficial"));
+        self.providers.iter().find(|p| once && p.preset == preset)
+    }
     pub fn alias(&self, name: &str) -> Option<&Alias> {
         self.aliases.iter().find(|a| a.name == name)
     }
 
-    /// Is this model ("<provider>/<model>") on for the ability? A chat model can also decide.
+    /// Is this model ("<provider>/<model>") on for the ability? A chat model can also decide and shorten.
     fn can(&self, model: &str, ability: &str) -> bool {
         let services = model.split_once('/').and_then(|(p, m)| self.provider(p)?.model_services(m));
-        services.is_some_and(|s| s.iter().any(|s| s == ability || (ability == "decision" && s == "chat")))
+        services.is_some_and(|s| s.iter().any(|s| s == ability || (matches!(ability, "decision" | COMPACT) && s == "chat")))
     }
 
     /// Chooses a model for every ability that has none, from one provider or from all: those on this
@@ -618,27 +725,33 @@ impl Config {
         self.uses = uses;
     }
 
-    /// Turns a model on or off for one ability. One that was off altogether comes with everything it
-    /// `offers`; one that can do nothing any more goes off altogether.
+    /// Lets programs ask a model for one ability, or not. It stays in the Hub either way. One the Hub does not
+    /// have yet comes with everything it `offers`.
     pub fn switch_model(&mut self, ability: &str, id: &str, on: bool, offers: &[String]) -> Result<(), String> {
         let ability = ability_named(ability).ok_or("Unknown ability")?;
         let (provider, model) = id.split_once('/').filter(|(_, m)| !m.is_empty()).ok_or("Unknown model")?;
         let provider = self.providers.iter_mut().find(|p| p.id == provider).ok_or("This provider was deleted")?;
-        let entry = provider.models.iter().position(|m| m.id == model);
-        let mut services = entry.map_or_else(|| offers.to_vec(), |i| provider.models[i].services.clone());
-        if on {
-            services.push(ability.into());
-        } else {
-            // Seeing and thinking are things a chat model does.
-            services.retain(|s| s != ability && !(ability == "chat" && (s == "vision" || s == "reasoning")));
-        }
-        match entry {
-            Some(i) if services.is_empty() => drop(provider.models.remove(i)),
-            Some(i) => provider.models[i].services = normalize_services(&services),
-            None if on => provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() }),
+        // Seeing and thinking are things a chat model does: they go and come back with it.
+        let with_it = |s: &str| s == ability || ability == "chat" && matches!(s, "vision" | "reasoning");
+        match provider.models.iter_mut().find(|m| m.id == model) {
+            Some(entry) if on => {
+                let mut back: Vec<String> = entry.off.iter().filter(|s| with_it(s)).cloned().collect();
+                back.push(ability.into());
+                entry.turn_on(&back);
+            }
+            Some(entry) => {
+                let (gone, left): (Vec<String>, Vec<String>) = std::mem::take(&mut entry.services).into_iter().partition(|s| with_it(s));
+                entry.services = left;
+                entry.off.extend(gone);
+                entry.off = SERVICES.iter().filter(|s| entry.off.iter().any(|o| o == *s)).map(|s| s.to_string()).collect();
+            }
+            None if on => {
+                let services = [offers, &[ability.to_string()]].concat();
+                provider.models.push(ModelEntry { id: model.into(), services: normalize_services(&services), ..Default::default() });
+            }
             None => {}
         }
-        if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision") {
+        if on && self.uses.get(ability).is_none_or(Vec::is_empty) && ability != "video" && !matches!(ability, "vision" | "decision" | COMPACT) {
             self.uses.insert(ability.into(), vec![id.into()]);
         }
         self.prune_uses();
@@ -655,10 +768,7 @@ impl Config {
             if !self.can(&id, ability) {
                 let models = &mut self.providers[provider].models;
                 match models.iter_mut().find(|m| m.id == model) {
-                    Some(entry) => {
-                        entry.services.push(ability.into());
-                        entry.services = normalize_services(&entry.services);
-                    }
+                    Some(entry) => entry.turn_on(&[if ability == COMPACT { "chat" } else { ability }.to_string()]),
                     None => models.push(ModelEntry { id: model.into(), services: normalize_services(&[ability.into()]), ..Default::default() }),
                 }
             }
@@ -697,6 +807,23 @@ mod tests {
             preset: "custom".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_engine_of_the_hub_is_there_only_once() {
+        let one = |preset: &str| Provider { id: format!("{preset}-1"), preset: preset.into(), ..Default::default() };
+        let config = Config { providers: vec![one("parakeet"), one("openrouter"), one("edge")], ..Default::default() };
+        let there = |preset: &str| config.only_one(preset).map(|p| p.id.as_str());
+        assert_eq!([there("parakeet"), there("edge"), there("openrouter"), there("piper")], [Some("parakeet-1"), Some("edge-1"), None, None]);
+    }
+
+    #[test]
+    fn the_copy_of_comfyui_used_before_stays_known() {
+        let mut config = Config { comfy_folder: "D:\\portable".into(), ..Default::default() };
+        config.use_comfy("C:\\installed");
+        config.use_comfy("D:\\portable");
+        let config = Config::parse(&config.to_json());
+        assert_eq!((config.comfy_folder.as_str(), config.comfy_places.len()), ("D:\\portable", 2));
     }
 
     #[test]
@@ -814,7 +941,7 @@ mod tests {
         config.providers.push(with_models("far", "openai", json!([{"id": "talk", "services": ["chat"]}, {"id": "film", "services": ["video"]}])));
         config.fill_uses(Some("far"));
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"]}), "a video is never chosen for the user");
-        config.providers.push(with_models("near", "basalt", json!([{"id": "eye", "services": ["vision"]}, {"id": "say", "services": ["tts"]}])));
+        config.providers.push(with_models("near", "ollama-local", json!([{"id": "eye", "services": ["vision"]}, {"id": "say", "services": ["tts"]}])));
         config.fill_uses(Some("near"));
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["far/talk"], "vision": ["near/eye"], "tts": ["near/say"]}));
     }
@@ -823,7 +950,7 @@ mod tests {
     fn an_older_setup_gets_its_choices_once_and_local_ones_first() {
         let mut data = json!({"version": 3, "providers": [
             {"id": "far", "name": "Far", "base_url": "https://a.com/v1", "models": [{"id": "talk", "services": ["chat"]}]},
-            {"id": "near", "name": "Near", "base_url": "http://127.0.0.1:1/v1", "preset": "basalt", "models": [{"id": "eye", "services": ["chat", "vision"]}]}]});
+            {"id": "near", "name": "Near", "base_url": "http://127.0.0.1:1/v1", "preset": "ollama-local", "models": [{"id": "eye", "services": ["chat", "vision"]}]}]});
         let config = Config::parse(&data);
         assert_eq!(serde_json::to_value(&config.uses).unwrap(), json!({"chat": ["near/eye"]}), "vision follows a chat model that sees");
         assert_eq!(Config::parse(&config.to_json()), config);
@@ -854,10 +981,17 @@ mod tests {
         config.switch_model("vision", "a/m", false, &[]).unwrap();
         assert_eq!(services(&config).unwrap(), ["chat", "reasoning"]);
         config.switch_model("chat", "a/m", false, &[]).unwrap();
-        assert!(services(&config).is_none() && config.uses.is_empty(), "it does nothing any more, so it is off");
+        assert!(services(&config).unwrap().is_empty() && config.uses.is_empty(), "programs do not see it");
+        assert_eq!(config.providers[0].models[0].off, ["chat", "vision", "reasoning"], "the Hub still has it");
+        config = Config::parse(&config.to_json());
+        config.switch_model("chat", "a/m", true, &[]).unwrap();
+        assert_eq!((services(&config).unwrap().len(), config.providers[0].models[0].off.len()), (3, 0), "it comes back whole");
         config.switch_model("image", "a/new", true, &["images".into(), "chat".into(), "dance".into()]).unwrap();
         assert_eq!(config.providers[0].model_services("new").unwrap(), ["chat", "images"], "a new one comes with all it can do");
         assert_eq!(config.uses["images"], ["a/new"], "nothing was chosen yet");
+        config.switch_model("images", "a/new", false, &[]).unwrap();
+        config.providers[0].add_model(ModelEntry { id: "new".into(), services: vec!["images".into()], ..Default::default() });
+        assert_eq!(config.providers[0].model_services("new").unwrap(), ["chat"], "one that does something stays as the user left it");
         assert!(config.switch_model("chat", "none/m", true, &[]).is_err());
     }
 }

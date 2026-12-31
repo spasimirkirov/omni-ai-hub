@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as api from './api.ts';
+import { gigabytes } from './live.ts';
 import { useHub } from './state.tsx';
 import type { Preset, Want } from './types.ts';
 import { Button, Modal, Note } from './ui.tsx';
@@ -12,7 +13,7 @@ export default function Asking() {
 }
 
 /** Where the rest is done by hand: a key, a sign-in, a folder. */
-const place = (w: Want, presets: Preset[]): Parameters<ReturnType<typeof useHub>['go']> => w.kind === 'tool' ? ['tools'] : ['providers', presets.find((p) => p.id === w.what)?.services[0], w.what];
+const place = (w: Want, presets: Preset[]): Parameters<ReturnType<typeof useHub>['go']> => w.kind === 'tool' ? ['tools'] : w.kind === 'model' ? ['providers', 'images', 'comfyui'] : ['providers', presets.find((p) => p.id === w.what)?.services[0], w.what];
 
 /** A program asks for something that is not here or not on. */
 function Wanting({ want }: { want: Want }) {
@@ -23,10 +24,11 @@ function Wanting({ want }: { want: Want }) {
   const byHand = want.kind === 'provider' && !presets.find((p) => p.id === want.what)?.key_optional;
   // The Hub never installs ComfyUI: it uses the user's own.
   const own = want.kind === 'provider' && want.what === 'comfyui';
-  const answer = async (allow: boolean) => {
+  const model = want.kind === 'model';
+  const answer = async (allow: boolean, always = false) => {
     setBusy(true);
     try {
-      await api.answerWant(want.id, allow);
+      await api.answerWant(want.id, allow, always);
       if (allow && byHand) go(...place(want, presets));
     } catch (e) { setError(api.errorText(e)); }
     await reload();
@@ -35,15 +37,17 @@ function Wanting({ want }: { want: Want }) {
   return (
     <Modal title={`${want.app_name} asks for ${want.name}`} onClose={() => void answer(false)}>
       {want.about && <p>{want.about}</p>}
-      <p className="mt-2">{want.kind === 'tool' ? `${want.installed ? 'It is turned on' : 'It is installed'}, and ${want.app_name} may use it. You are still asked before each use.`
+      {model ? <p className="mt-2">{want.installed ? 'It is on this computer already and is turned on.' : `It is downloaded${want.size > 0 ? `, about ${gigabytes(want.size)}` : ''}.`} All your programs can use it then.</p>
+        : <p className="mt-2">{want.kind === 'tool' ? `${want.installed ? 'It is turned on' : 'It is installed'}, and ${want.app_name} may use it. You are still asked before each use.`
         : own ? 'The copy on this computer is added, and nothing is downloaded. If the Hub has to ask which copy, you see it here. All your programs can use it then.'
-        : byHand ? 'It needs a key. The page where you add it opens.' : 'It is added, and what it needs is downloaded. All your programs can use it then.'}</p>
+        : byHand ? 'It needs a key. The page where you add it opens.' : 'It is added, and what it needs is downloaded. All your programs can use it then.'}</p>}
       {want.warning && <p className="mt-2 text-warn">! {want.warning}</p>}
       <p className="mt-2 text-[13px] text-muted">Allow it only if you have just asked for it in {want.app_name}.</p>
       {error && <div className="mt-3"><Note tone="bad">{error}</Note></div>}
       <div className="mt-4 flex justify-end gap-2">
         <Button data-first disabled={busy} onClick={() => void answer(false)}>Not now</Button>
-        <Button look="main" busy={busy} onClick={() => void answer(true)}>{byHand ? 'Add a key' : want.installed || own ? 'Allow' : 'Install'}</Button>
+        {model && <Button disabled={busy} title={`${want.app_name} may download models by itself. You can change it in Connections.`} onClick={() => void answer(true, true)}>Always allow {want.app_name}</Button>}
+        <Button look="main" busy={busy} onClick={() => void answer(true)}>{model && !want.installed ? 'Download' : byHand ? 'Add a key' : want.installed || own ? 'Allow' : 'Install'}</Button>
       </div>
     </Modal>
   );

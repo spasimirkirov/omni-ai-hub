@@ -104,16 +104,18 @@ The Hub takes a finished recording. Live transcription while you speak is not su
 |---|---|---|
 | Quick drafts, many pictures | FLUX Klein | OpenRouter, DeepInfra |
 | Better quality | FLUX, Seedream, GPT Image, Gemini image models | OpenRouter; GPT Image also from OpenAI |
+| On your computer | FLUX Klein (also changes a picture), Z-Image Turbo, Qwen Image Edit (keeps the same person) | [ComfyUI](comfyui.md), **Get models** |
+| Upscaling, another background or light, many styles | the workflows that come with ComfyUI | ComfyUI, [**Get workflows**](comfyui.md#get-workflows) |
 
-The Hub makes pictures from text. It **cannot send a reference picture yet**, so the same character
-will not look the same every time.
+To keep a character the same, give its picture with your words and use a model that can change pictures.
 
 ### Memory and search
 
 | Need | Look at | From |
 |---|---|---|
 | Embeddings in many languages | BGE-M3, multilingual E5, Qwen3 Embedding | DeepInfra, OpenRouter |
-| Embeddings on your computer | an embedding model | Ollama, LM Studio |
+| Embeddings on your computer | EmbeddingGemma (small, over 100 languages), EmbeddingGemma 2, Qwen3 Embedding, BGE-M3 | Ollama, LM Studio |
+| Making long chats shorter | `qwen3:4b-instruct-2507-q4_K_M`, or the model of the chat | Ollama |
 | Reranking the results | Cohere Rerank, Qwen3 Reranker | Cohere (its own), OpenRouter (both) |
 
 Choose the embedding model with care: vectors of two models cannot be compared, so changing it means

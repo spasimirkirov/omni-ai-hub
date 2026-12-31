@@ -1,4 +1,4 @@
-//! Short ways in: /chat, /vision, /image, /tts, /stt, /decision and /generate. The same requests as at
+//! Short ways in: /chat, /vision, /image, /tts, /stt, /decision, /embed and /generate. The same requests as at
 //! /v1/..., for programs that do not want to know those addresses. Without a model the one in use answers.
 
 use axum::body::Bytes;
@@ -21,6 +21,7 @@ pub fn routes(recordings: DefaultBodyLimit) -> Router<Shared> {
         .route("/tts", post(media::speech))
         .route("/stt", post(media::transcriptions).layer(recordings))
         .route("/decision", post(decision))
+        .route("/embed", post(relay::embeddings))
         .route("/generate", post(generate))
         .route("/v1/generate", post(generate))
 }

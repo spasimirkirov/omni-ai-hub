@@ -106,6 +106,8 @@ fn provider(id: &str, preset: &str, base: &str, models: &[(&str, &str)]) -> Prov
         // $1 in and $2 out per million tokens
         price: Some(Price { input: 1_000_000, output: 2_000_000, cached: None }),
         manual: false,
+        off: vec![],
+        privacy: String::new(),
     };
     Provider {
         id: id.into(),
@@ -171,7 +173,7 @@ impl Hub {
     }
     fn rows(&self) -> Vec<Row> {
         self.usage.flush();
-        self.usage.recent(100).unwrap()
+        self.usage.recent(100, "", "").unwrap()
     }
 }
 
@@ -646,7 +648,7 @@ async fn a_name_of_the_users_own_wins_over_an_ability() {
 #[tokio::test]
 async fn providers_and_their_models_are_found_by_name() {
     let hub = start(|c, base| {
-        c.providers.push(provider("home", "basalt", base, &[("Qwen4-35B", "chat vision")]));
+        c.providers.push(provider("home", "lmstudio-local", base, &[("Qwen4-35B", "chat vision")]));
         c.providers.push(provider("far", "openai", "https://api.example.com/v1", &[("cloudy", "chat")]));
         c.apps.push(AppEntry { models: Some(vec!["a/ok".into()]), ..app("some", "omni-some") });
         uses(c, "chat", &["home/Qwen4-35B"]);
@@ -692,19 +694,19 @@ async fn providers_and_their_models_are_found_by_name() {
 #[tokio::test]
 async fn the_short_addresses_do_the_same_as_the_long_ones() {
     let hub = start(|c, _| {
-        for (ability, model) in [("chat", "a/ok"), ("vision", "a/eye"), ("decision", "a/ok2"), ("images", "a/img"), ("stt", "a/whisper")] {
+        for (ability, model) in [("chat", "a/ok"), ("vision", "a/eye"), ("decision", "a/ok2"), ("images", "a/img"), ("stt", "a/whisper"), ("embeddings", "a/emb")] {
             uses(c, ability, &[model]);
         }
     })
     .await;
     let words = json!({"messages": [{"role": "user", "content": "hi"}]});
-    for (path, body) in [("/chat", words.clone()), ("/vision", words.clone()), ("/decision", words.clone()), ("/image", json!({"prompt": "a cat"}))] {
+    for (path, body) in [("/chat", words.clone()), ("/vision", words.clone()), ("/decision", words.clone()), ("/image", json!({"prompt": "a cat"})), ("/embed", json!({"input": "a cat"}))] {
         assert_eq!(hub.ask(path, body).await.0, 200, "{path}");
     }
     assert_eq!(hub.ask("/vision", json!({"model": "a/ok2", "messages": []})).await.0, 200, "a named model overrides it");
     assert_eq!(hub.ask("/decision", json!({"model": "a/jev", "state": "x", "questions": {}})).await.0, 200);
     assert_eq!(hub.seen.last().0, "/v1/decisions");
-    assert_eq!(hub.seen.models(), ["ok", "eye", "ok2", "img", "ok2", "jev"]);
+    assert_eq!(hub.seen.models(), ["ok", "eye", "ok2", "img", "emb", "ok2", "jev"]);
     let heard = hub.client.post(format!("{}/stt", hub.url)).bearer_auth(KEY).header("content-type", "audio/wav").body("RIFF").send().await.unwrap();
     assert_eq!(heard.status(), 200);
     assert_eq!(hub.client.post(format!("{}/chat", hub.url)).json(&words).send().await.unwrap().status(), 401, "with the same key");
@@ -727,6 +729,7 @@ async fn generate_takes_a_text_and_gives_a_text() {
 #[tokio::test]
 async fn one_program_can_have_another_choice() {
     let hub = start(|c, _| {
+        c.settings.one_choice = false;
         uses(c, "chat", &["a/ok"]);
         let own = |ability: &str, model: &str| std::collections::BTreeMap::from([(ability.to_string(), vec![model.to_string()])]);
         c.apps.push(AppEntry { uses: Some(own("chat", "a/eye")), ..app("own", "omni-own") });
@@ -765,6 +768,7 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
     use crate::offering::News;
     let program = |id: &str, key: &str| AppEntry { program: Some(id.into()), ..app(id, key) };
     let hub = start(|c, _| {
+        c.settings.one_choice = false;
         uses(c, "chat", &["a/ok"]);
         c.apps.push(program("nixri", "omni-nixri"));
         c.apps.push(program("other", "omni-other"));
@@ -817,5 +821,226 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
     assert_eq!(hub.state.window.take(), [News::Open(Some("nixri".into()))]);
     assert_eq!(hub.client.post(format!("{}/v1/hub/open", hub.url)).bearer_auth("omni-nixri").send().await.unwrap().status(), 204);
     assert_eq!(hub.state.window.take(), [News::Open(None)]);
+    for page in ["image", "images"] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
+        assert_eq!(hub.state.window.take(), [News::Open(Some("ability:images".into()))]);
+    }
     assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
+}
+
+#[tokio::test]
+async fn one_choice_answers_every_program_and_each_may_change_it() {
+    let program = |id: &str, key: &str| AppEntry { program: Some(id.into()), ..app(id, key) };
+    let hub = start(|c, _| {
+        uses(c, "chat", &["a/ok", "a/spare"]);
+        // From before: it had a model of its own.
+        c.apps.push(AppEntry { uses: Some([("chat".to_string(), vec!["a/ok2".to_string()])].into()), ..program("nixri", "omni-nixri") });
+        c.apps.push(program("pal", "omni-pal"));
+    })
+    .await;
+    let put = |key: &'static str, body: Value| {
+        let request = hub.client.put(format!("{}/v1/hub/abilities/chat", hub.url)).bearer_auth(key).json(&body);
+        async move {
+            let answer = request.send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap())
+        }
+    };
+    let used = || hub.state.store.config().uses["chat"].clone();
+    for (key, body, status, list) in [
+        ("omni-nixri", json!({"model": null}), 200, ["a/ok", "a/spare"]),
+        ("omni-nixri", json!({"model": "a/ok2"}), 200, ["a/ok2", "a/spare"]),
+        ("omni-pal", json!({"model": "a/ok", "settings": {"temperature": 99}}), 400, ["a/ok2", "a/spare"]),
+        ("omni-pal", json!({"model": "a/ok"}), 200, ["a/ok", "a/spare"]),
+        (KEY, json!({"model": "a/ok2"}), 403, ["a/ok", "a/spare"]),
+    ] {
+        let (got, now) = put(key, body.clone()).await;
+        assert_eq!((got, used().iter().map(String::as_str).collect::<Vec<_>>()), (status, list.to_vec()), "{key} {body}");
+        if status == 200 {
+            assert_eq!((&now["in_use"], &now["own"]), (&json!(list[0]), &Value::Null));
+        }
+    }
+    hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
+    assert_eq!(hub.seen.models(), ["ok"], "not the one it had before");
+}
+
+#[tokio::test]
+async fn what_a_program_has_set_is_remembered_for_it_alone() {
+    let hub = start(|c, base| {
+        c.providers.push(provider("b", "tts-server", base, &[("say", "tts")]));
+        uses(c, "tts", &["b/say"]);
+        uses(c, "chat", &["a/ok"]);
+        uses(c, "stt", &["a/whisper"]);
+        c.voices.insert("b".into(), [("bg".to_string(), "everybody".to_string())].into());
+        c.apps.push(AppEntry { program: Some("nixri".into()), ..app("nixri", "omni-nixri") });
+    })
+    .await;
+    let put = |ability: &'static str, body: Value| {
+        let request = hub.client.put(format!("{}/v1/hub/abilities/{ability}", hub.url)).bearer_auth("omni-nixri").json(&body);
+        async move {
+            let answer = request.send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap())
+        }
+    };
+    let (status, now) = put("tts", json!({"settings": {"voice": "nixri", "speed": 1.2, "voices": {"de": "nixri-de"}}})).await;
+    assert_eq!((status, &now["settings"], &now["own"]), (200, &json!({"voice": "nixri", "speed": 1.2, "voices": {"de": "nixri-de"}}), &Value::Null));
+    assert!(now["can_set"].as_array().unwrap().contains(&json!("language")));
+    assert_eq!(put("chat", json!({"settings": {"temperature": 0.2}})).await.0, 200);
+    assert_eq!(put("stt", json!({"settings": {"language": "bg"}})).await.0, 200);
+
+    let said = |key: &'static str, body: Value| {
+        let hub = &hub;
+        async move {
+            hub.ask_as(key, "/v1/audio/speech", body).await;
+            let sent: Value = serde_json::from_slice(&hub.seen.last().2).unwrap();
+            (sent["voice"].as_str().unwrap_or("").to_string(), sent["speed"].clone())
+        }
+    };
+    assert_eq!(said("omni-nixri", json!({"input": "Hello there"})).await, ("nixri".into(), json!(1.2)));
+    assert_eq!(said("omni-nixri", json!({"input": "Hallo", "language": "de"})).await.0, "nixri-de");
+    assert_eq!(said("omni-nixri", json!({"input": "Hello", "voice": "other", "speed": 1})).await, ("other".into(), json!(1.0)), "the request has the last word");
+    assert_eq!(said(KEY, json!({"input": "Здравей, как си?"})).await, ("everybody".into(), Value::Null), "the voice for this language");
+    assert_eq!(said(KEY, json!({"input": "Hallo", "language": "de"})).await, (String::new(), Value::Null));
+
+    hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
+    assert_eq!(serde_json::from_slice::<Value>(&hub.seen.last().2).unwrap()["temperature"], 0.2);
+    let heard = |key: &'static str| hub.client.post(format!("{}/v1/audio/transcriptions", hub.url)).bearer_auth(key).header("content-type", "audio/wav").body("RIFF").send();
+    let answer: Value = heard("omni-nixri").await.unwrap().json().await.unwrap();
+    assert_eq!(answer["language"], "bg");
+    let answer: Value = heard(KEY).await.unwrap().json().await.unwrap();
+    assert_eq!(answer["language"], "en", "seen in the text");
+
+    // Another provider has other voices; the speed stays.
+    hub.state.store.update(|c| { c.providers.push(Provider { id: "c".into(), ..c.providers[1].clone() }); uses(c, "tts", &["c/say"]); Ok(()) }).unwrap();
+    assert_eq!(said("omni-nixri", json!({"input": "Hello there"})).await, (String::new(), json!(1.2)));
+
+    for wrong in [json!({"settings": {"speed": "quick"}}), json!({"settings": {"nothing": 1}}), json!({"model": "a/ok", "settings": {}}), json!({"settings": 5})] {
+        assert_eq!(put("tts", wrong.clone()).await.0, 400, "{wrong}");
+    }
+    // Both or none.
+    assert_eq!(put("tts", json!({"model": "b/say", "settings": {"speed": 99}})).await.0, 400);
+    assert_eq!(hub.state.store.config().apps[1].uses, None);
+    let (_, now) = put("tts", json!({"settings": null})).await;
+    assert_eq!(now["settings"], json!({}));
+}
+
+/// An Ollama with two models; it writes down what it was told.
+async fn small_ollama() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    let told: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+    let seen = told.clone();
+    let url = serve(Router::new().fallback(move |uri: axum::http::Uri, raw: axum::body::Bytes| {
+        let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        seen.lock().unwrap().push((uri.path().into(), body.clone()));
+        let one = |name: &str| json!({"name": name, "capabilities": ["completion"]});
+        let said = match uri.path() {
+            "/api/tags" => json!({"models": [one("on:4b"), one("off:latest"), one("omni-context/on-4b:9000")]}).to_string(),
+            "/api/pull" if body["model"] == "bad:latest" => json!({"error": "no such file"}).to_string(),
+            "/api/pull" => [json!({"status": "pulling manifest"}), json!({"status": "pulling", "digest": "a", "total": 70, "completed": 30}), json!({"status": "pulling", "digest": "a", "total": 70, "completed": 70}), json!({"status": "success"})].map(|l| l.to_string()).join("\n"),
+            _ => json!({"status": "success", "choices": [{"message": {"role": "assistant", "content": "hi"}}]}).to_string(),
+        };
+        async move { ([("content-type", "application/json")], said) }
+    })).await;
+    (url, told)
+}
+
+#[tokio::test]
+async fn a_program_lists_and_asks_for_models_and_downloads_by_itself_only_when_allowed() {
+    let (ollama, _) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        config.apps.push(AppEntry { may_get: true, ..app("free", "omni-free") });
+    }).await;
+    let get = |key: &'static str, path: &str| hub.client.get(format!("{}{path}", hub.url)).bearer_auth(key);
+    let list = |key, path: &'static str| async move { get(key, path).send().await.unwrap().json::<Value>().await.unwrap() };
+    let all = list(KEY, "/v1/hub/models?service=chat").await;
+    let find = |id: &str| all["data"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap_or(Value::Null);
+    let on = find("ollama-local/on:4b");
+    assert_eq!((&on["installed"], &on["usable"], &on["model"]), (&json!(true), &json!(true), &json!("mine/on:4b")));
+    assert_eq!((&find("ollama-local/off:latest")["installed"], &find("ollama-local/off:latest")["model"]), (&json!(true), &Value::Null));
+    assert_eq!(find("ollama-local/gemma4:e4b")["installed"], false);
+    assert!(!all.to_string().contains("omni-context"), "the Hub's own entries are nobody's models");
+    assert_eq!((&all["may_download"], &list("omni-free", "/v1/hub/models").await["may_download"]), (&json!(false), &json!(true)));
+    // Only voices that know the language.
+    let voices = list(KEY, "/v1/hub/models?service=tts&language=bg").await;
+    assert!(voices["data"].as_array().unwrap().iter().all(|m| m["languages"].as_array().is_none_or(|l| l.contains(&json!("bg")))));
+    assert!(!voices["data"].as_array().unwrap().is_empty());
+
+    let want = |key, body: Value| { let hub = &hub; async move { hub.ask_as(key, "/v1/hub/requests", body).await } };
+    let there = want(KEY, json!({"model": "ollama/on:4b"})).await.2;
+    assert_eq!((&there["status"], &there["model"]), (&json!("done"), &json!("mine/on:4b")));
+    for (body, code) in [(json!({"model": "nobody/x"}), "unknown_model"), (json!({"model": "ollama/../x"}), "unknown_model"), (json!({"model": "kokoro/kokoro-82m", "language": "bg"}), "unknown_language"), (json!({"model": "ollama/off", "tool": "browser"}), "invalid_request")] {
+        assert_eq!(want(KEY, body).await.2["error"]["code"], code);
+    }
+    // The user is asked first; for the program that may, the work begins.
+    assert_eq!(want(KEY, json!({"model": "ollama/off"})).await.2["status"], "waiting");
+    assert!(hub.state.wants.to_begin().is_empty());
+    let asked = want("omni-free", json!({"model": "ollama/off"})).await.2;
+    assert_eq!(asked["status"], "working");
+    let begun = hub.state.wants.to_begin();
+    assert_eq!((begun.len(), begun[0].what.as_str(), begun[0].installed), (1, "ollama-local/off:latest", true));
+    hub.state.wants.has(begun[0].id, "mine/off:latest".into());
+    hub.state.wants.finish(begun[0].id, crate::offering::Stage::Done, "");
+    let path = format!("/v1/hub/requests/{}", asked["request"].as_str().unwrap());
+    let done: Value = get("omni-free", &path).send().await.unwrap().json().await.unwrap();
+    assert_eq!((&done["status"], &done["model"]), (&json!("done"), &json!("mine/off:latest")));
+    assert_eq!(get(KEY, &path).send().await.unwrap().json::<Value>().await.unwrap()["status"], "expired", "another program does not see it");
+}
+
+#[tokio::test]
+async fn the_context_a_program_set_is_used_and_not_sent_on() {
+    let (ollama, told) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        config.apps[0].program = Some("first".into());
+    }).await;
+    let set = hub.client.put(format!("{}/v1/hub/abilities/chat", hub.url)).bearer_auth(KEY).json(&json!({"model": "mine/on:4b", "settings": {"context_length": 9000}})).send().await.unwrap();
+    assert_eq!(set.status(), 200);
+    for _ in 0..2 {
+        assert_eq!(hub.chat("mine/on:4b").await.0, 200);
+    }
+    let told = told.lock().unwrap().clone();
+    let chats: Vec<_> = told.iter().filter(|(path, _)| path == "/v1/chat/completions").map(|(_, b)| b.clone()).collect();
+    assert!(chats.iter().all(|b| b["model"] == "omni-context/on-4b:9000" && b.get("context_length").is_none()), "{chats:?}");
+    let made: Vec<_> = told.iter().filter(|(path, _)| path == "/api/create").map(|(_, b)| b.clone()).collect();
+    assert_eq!((made.len(), &made[0]["from"], &made[0]["parameters"]["num_ctx"]), (1, &json!("on:4b"), &json!(9000)));
+    // Somebody else's provider never sees the word.
+    hub.ask("/v1/chat/completions", json!({"model": "a/ok", "context_length": 9000, "messages": [{"role": "user", "content": "x"}]})).await;
+    assert!(!format!("{:?}", hub.seen.0.lock().unwrap()).contains("context_length"));
+}
+
+#[tokio::test]
+async fn ollama_downloads_and_says_how_far_it_is() {
+    let (ollama, _) = small_ollama().await;
+    let history = crate::downloads::History::default();
+    crate::control::pull(&reqwest::Client::new(), &history, &ollama, "new:latest", 100).await.unwrap();
+    let seen = history.list().remove(0);
+    assert_eq!((seen.name.as_str(), seen.state.as_str(), seen.done, seen.size), ("new:latest", "done", 100, 100));
+    assert_eq!(crate::control::pull(&reqwest::Client::new(), &history, &ollama, "bad:latest", 0).await.unwrap_err(), "Ollama: no such file");
+}
+
+#[tokio::test]
+async fn a_long_conversation_is_made_shorter_by_the_model_chosen_for_it() {
+    let (ollama, told) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        uses(config, "chat", &["a/ok"]);
+        uses(config, "compact", &["mine/on:4b"]);
+    }).await;
+    let say = |role: &str, text: &str| json!({"role": role, "content": text});
+    let long = "The cat is called Tom. ".repeat(200);
+    let talk = [say("system", "Be kind."), say("user", &long), say("assistant", "Nice."), say("user", "And the dog?")];
+    let ask = |body: Value| hub.ask("/v1/hub/compact", body);
+    let (status, _, short) = ask(json!({"messages": talk, "keep_tokens": 50})).await;
+    assert_eq!(status, 200, "{short}");
+    let list = short["messages"].as_array().unwrap();
+    assert_eq!((list.len(), &list[0], &list[3], &short["summary"], &short["model"]), (4, &talk[0], &talk[3], &json!("hi"), &json!("mine/on:4b")));
+    assert!(list[1]["content"].as_str().unwrap().contains("<conversation_summary>\nhi\n") && short["tokens_after"].as_u64() < short["tokens_before"].as_u64());
+    let asked = told.lock().unwrap().iter().filter(|(path, _)| path == "/v1/chat/completions").count();
+    assert_eq!(asked, 1);
+    // Nothing to do: nobody is asked and it comes back as it was.
+    for body in [json!({"messages": talk, "compact_threshold": 100_000}), json!({"messages": talk})] {
+        let (_, _, same) = ask(body).await;
+        assert_eq!((&same["compacted"], &same["messages"]), (&json!(false), &json!(talk)));
+    }
+    assert_eq!(told.lock().unwrap().iter().filter(|(path, _)| path == "/v1/chat/completions").count(), asked);
+    assert_eq!(ask(json!({"messages": []})).await.0, 400);
 }

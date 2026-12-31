@@ -40,6 +40,18 @@ test('a wrong name, a broken input and a failing tool are told to the model, not
   assert.equal(results[2], 'no paper');
 });
 
+test('the very same call that failed is not done again, and the model has to answer in words', async () => {
+  let used = 0;
+  const { o, asked } = setup([wants('draw', '{}'), wants('draw', '{}'), says('It does not work.')], { use: async () => { used++; throw new Error('no paper'); } });
+  const items = await turn(o);
+  assert.deepEqual([used, asked.at(-1)!.tools.length, (items.at(-1) as Answer).text], [1, 0, 'It does not work.']);
+  // Something that worked in between may have helped.
+  used = 0;
+  const again = setup([wants('draw', '{}'), wants('draw', '{"get":1}'), wants('draw', '{}'), says('Done')], { use: async (_, input) => { used++; if (used === 1) throw new Error('no paper'); return { text: JSON.stringify(input) }; } });
+  await turn(again.o);
+  assert.equal(used, 3);
+});
+
 test('a model that cannot use tools is asked again without them', async () => {
   const { o, asked } = setup([{ status: 400, raw: 'This model does not support tools' }, says('Hello')]);
   const items = await turn(o);
@@ -58,6 +70,15 @@ test('a refusal is shown, and a talk that is too long for the model is made shor
   assert.match(second.asked[1]!.messages[0]!.content as string, /the short story/);
 });
 
+test('what does not fit is told by the Hub, but not when the size is only a guess', async () => {
+  const items: Item[] = [{ role: 'user', text: 'word '.repeat(20_000) }];
+  const told = setup([says('Yes')], { items });
+  assert.match(((await turn(told.o)).at(-1) as Answer).error!, /^The Hub did not send this/);
+  assert.equal(told.asked.length, 0);
+  const guessed = setup([says('Yes')], { items, sizes: { limit: 8000, reserve: 1000, known: false } });
+  assert.equal(((await turn(guessed.o)).at(-1) as Answer).text, 'Yes');
+});
+
 test('it ends when it is stopped or goes round and round', async () => {
   let stop = false;
   const first = setup([wants('draw', '{}'), says('no')], { use: async () => { stop = true; return { text: 'x' }; }, stopped: () => stop });
@@ -66,6 +87,27 @@ test('it ends when it is stopped or goes round and round', async () => {
   const second = setup(Array.from({ length: 50 }, () => wants('draw', '{}')));
   assert.match(((await turn(second.o)).at(-1) as Answer).error!, /too many times/);
   assert.ok(second.asked.length <= 15);
+});
+
+test('a model that only thinks is told to go on, and says so when that does not help', async () => {
+  const thinks: Chunk = { text: '', thinking: 'I will draw it.', calls: [] };
+  const calm: boolean[] = [];
+  const { o, asked } = setup([wants('look', '{}'), thinks, wants('draw', '{}'), says('Done.')], { tools: () => [tool('look'), tool('draw')], use: async () => ({ text: 'ok' }) });
+  const ask = o.ask;
+  o.ask = (m, t, c, noThinking) => { calm.push(noThinking); return ask(m, t, c, noThinking); };
+  const items = await turn(o);
+  assert.deepEqual(items.map((i) => (i as Answer).calls?.[0]?.name ?? i.text), ['Draw a fox', 'look', 'draw', 'Done.']);
+  assert.match(asked[2]!.messages.at(-1)!.content as string, /was empty/);
+  assert.deepEqual(calm, [false, false, true, false]);
+  assert.ok(!JSON.stringify(asked[3]!.messages).includes('was empty'));
+
+  const never = setup([thinks, thinks, thinks, says('too late')]);
+  const end = await turn(never.o);
+  assert.deepEqual([end.length, never.asked.length], [2, 3]);
+  assert.match((end[1] as Answer).error!, /bigger model/);
+  // After a picture no words are needed.
+  const quiet = setup([wants('draw', '{}'), thinks, says('no')]);
+  assert.deepEqual([(await turn(quiet.o)).length, quiet.asked.length], [3, 2]);
 });
 
 test('a call without a result still has an answer', () => {
@@ -86,4 +128,13 @@ test('a chat is named by its first sentence', () => {
   assert.equal(nameOf('What is version 2.5 of it? Tell me'), 'What is version 2.5 of it?');
   assert.ok(nameOf('word '.repeat(40)).length <= 60);
   assert.equal(nameOf('\n'), 'New chat');
+});
+
+test('a model that says the same over and over is ended, and the rest is cut away', async () => {
+  const again = 'The sky is a clear blue. The grass is green. ';
+  let ended = 0;
+  const { o } = setup([says(`A nice hill. ${again.repeat(20)}`)], { enough: () => { ended++; } });
+  const said = ((await turn(o)).at(-1) as Answer).text;
+  assert.equal(ended, 1);
+  assert.ok(said.startsWith('A nice hill. The sky') && said.endsWith(' …') && said.length < 700, String(said.length));
 });

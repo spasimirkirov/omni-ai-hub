@@ -23,35 +23,60 @@ nothing you say or hear leaves the computer.
 
 | | Does | Languages | Download |
 |---|---|---|---|
-| **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi | 0.35 GB |
+| **Kokoro** | natural voices | English, Spanish, French, Italian, Portuguese, Hindi, Japanese, Chinese | 0.35 GB |
 | **Piper** | light, very quick voices | many, Bulgarian too | about 60 MB a voice, when it is first used |
+| **Supertonic** | ten natural voices, each the same person in every language; quick without a graphics card | 31, Bulgarian too, not Chinese | 0.4 GB |
+| **MOSS** | nine voices, and [your own](#a-voice-of-your-own), each the same person in every language | 20, also Chinese, Japanese, Korean and Arabic; not Bulgarian | 0.75 GB |
+| **Kitten** | 73 voices, eleven of them characters: a grandmother, an officer, a blues singer, a sports announcer; quick without a graphics card | 16: English, German, Spanish, Italian, Portuguese, Russian, French, Hindi, Danish, Finnish, Japanese, Korean, Dutch, Swedish, Swahili, Turkish | 0.15 GB |
 | **Parakeet** | understands speech, very quick | 25 European, Bulgarian too; it finds out which | 0.66 GB, for a graphics card 1.5 GB |
-| **Whisper** | understands speech, slower and more exact | nearly 100; say which one on its page | 1.1 GB, for a graphics card 1.6 GB |
+| **Whisper** | understands speech; the one to begin with | nearly 100; say which one on its page | 0.6 GB (1.1 GB on Linux and Mac) |
+| **Cohere Nano** | understands speech, the lightest | 14: Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese, Chinese | 0.55 GB |
 
-What they run on is chosen on the same page, and Python and the libraries for it are downloaded too:
+What they run on is chosen on the same page, and Python and the libraries for it are downloaded too. Whisper (on Windows) and Cohere Nano
+begin on the graphics card, the others on the processor. None changes its place by itself unless you choose **Automatic**.
 
 | Runs on | For |
 |---|---|
 | **Processor** | every computer. Leaves the graphics card to other models |
 | **NVIDIA (CUDA)** | NVIDIA cards on Windows and Linux. About 0.8 GB more |
-| **Any graphics card** | AMD, Intel and NVIDIA, through WebGPU: Direct3D 12 on Windows, Vulkan on Linux |
+| **Any graphics card** | AMD, Intel and NVIDIA, through WebGPU: Direct3D 12 on Windows, Vulkan on Linux. Whisper on Windows ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) and Cohere Nano ([transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)) use Vulkan |
+| **Automatic** | the graphics card, and the processor while a picture or a video is made or the card is full |
+
+On the processor they use four threads and let games and other programs go first. The number of threads, and after how many idle
+minutes they leave the memory, are under **Status**.
 
 On a Mac they run on the processor. A new choice is tried before it is kept: when it does not work, the old one stays.
 
-Seconds for one or two sentences on one computer (RTX 5080), once started:
+Measured on one computer (Ryzen 7 9800X3D, RTX 5080), once started. The time is for one short sentence, or for a recording of about ten seconds:
 
-| | Processor | NVIDIA (CUDA) | Any graphics card |
+| | Processor | NVIDIA (CUDA) | Held on the card |
 |---|---|---|---|
-| Kokoro | 0.7 | 0.35 | 0.8 |
-| Piper | 0.1 | 0.1 | 0.05 |
-| Parakeet | 0.1 | 0.05 | 0.15 |
-| Whisper | 2 | 0.1 | 0.4 |
+| Kokoro | 0.25 s | 0.08 s | 1.0 GB |
+| Supertonic | 0.27 s | 0.07 s | 1.1 GB |
+| Kitten | 0.5 s | 0.04 s | 0.5 GB |
+| MOSS, a whole sentence | 0.8 s | 0.8 s | 2.9 GB |
+| Parakeet | 0.17 s | 0.12 s | 2.5 GB |
+| Whisper | not measured with whisper.cpp | 0.1 s, through Vulkan | 0.8 GB |
 
+Cohere Nano and Piper are not measured here yet.
+
+- The Hub sees in which language a text is and takes a voice that speaks it. Under **Voice** you can say whose voice each language
+  gets. When the model in use does not speak a language (Kokoro and Bulgarian), the one under "If it fails" speaks, if it can.
+- Supertonic reads long dates and numbers in Bulgarian badly (30.12.2026): write them in words. Its licence (OpenRAIL-M)
+  forbids harmful uses, such as posing as a real person without their consent.
 - Sound comes as mp3, wav, opus, flac or pcm, not as aac. Speed is from 0.5 to 2.
 - For a program that talks live: ask for mp3 or pcm (24 kHz, 16 bit, one channel) and play while you read. The first sentence
   arrives while the others are still being made. The other formats come whole. To interrupt, close the connection: the voice stops
   after the sentence it is making and stays ready.
+- MOSS sometimes says the first word of a sentence unclearly, mostly in Portuguese and Chinese.
 - Hearing takes any usual recording and answers with text or json, without times (no srt or vtt). A long one is heard in parts.
-- They stay in memory for the next question and leave it after 15 idle minutes.
+- They stay in memory for the next question and leave it after 10 idle minutes, or sooner when a picture, a video or a big model needs the card.
 - Voices of Piper have different licences. "Not for commercial use" and "licence unclear" are written beside their names, as
   their makers' pages say it.
+
+## A voice of your own
+
+On the page of **MOSS** under Providers, "Your own voices": record some seconds or choose a file, give it a name, and say that the voice
+is yours or that its owner agrees. It speaks all 20 languages of MOSS. The recording is not kept, only what the model needs of it, on
+this computer. A program can [do the same](connect.md#a-voice-from-a-recording) for its own characters; you do not see its voices in
+your lists, nor do other programs.

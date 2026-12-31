@@ -1,12 +1,14 @@
 import { Play, Plus, Star } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as api from '../api.ts';
 import type { AbilityLine } from '../logic.ts';
-import { abilityLines, can, choices, inUse, SERVICE_LABELS, troublesHere } from '../logic.ts';
+import { abilityLines, can, choices, couldDo, inUse, SERVICE_LABELS } from '../logic.ts';
 import { ABILITY_ICONS } from '../icons.tsx';
+import { LanguageVoices } from '../LanguageVoices.tsx';
 import { useHub } from '../state.tsx';
-import type { Offers, Service } from '../types.ts';
-import { Button, Card, cx, Field, Input, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
+import type { Service } from '../types.ts';
+import { AllSwitches, DataTable } from '../Table.tsx';
+import { Button, Card, Confirm, cx, Field, Input, Mark, Modal, ModelSelect, Note, Screen, Toast, Toggle, useSwitched } from '../ui.tsx';
 
 const ABOUT: Record<Service, string> = {
   chat: 'Who talks with you in your programs.', vision: 'Who looks at the pictures your programs send.', reasoning: '',
@@ -15,28 +17,6 @@ const ABOUT: Record<Service, string> = {
   embeddings: 'Who compares texts by their meaning, for searching in documents and memories.', rerank: 'Who puts search results in the best order.',
   video: 'Who makes videos. One can cost a few dollars, so nobody is ever chosen for you.',
 };
-const SHOWN = 60;
-
-/** What the providers offer, asked again after five minutes or when a provider changed. */
-let known: { of: string; at: number; offers: Offers[] } | null = null;
-function useOffers(): { offers: Offers[]; busy: boolean } {
-  const { all } = useHub();
-  const of = JSON.stringify(all.providers.map((p) => [p.id, p.base_url, p.key_hint, p.preset === 'comfyui' && p.models.length]));
-  const [offers, setOffers] = useState<Offers[]>(known?.offers ?? []);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (known?.of === of && Date.now() - known.at < 5 * 60_000) return setOffers(known.offers);
-    let current = true;
-    setBusy(true);
-    api.offers().then((found) => {
-      known = { of, at: Date.now(), offers: found };
-      if (current) setOffers(found);
-    }, () => {}).finally(() => current && setBusy(false));
-    return () => { current = false; };
-  }, [of]);
-  return { offers, busy };
-}
-
 const Place = ({ local }: { local: boolean }) =>
   <span className={cx('rounded-full px-2 py-0.5 text-[12px]', local ? 'bg-good/10 text-good' : 'bg-raised text-muted')}>{local ? 'local' : 'online'}</span>;
 
@@ -57,21 +37,27 @@ function TakesOver({ line, others, onChoose, onClose }: { line: AbilityLine; oth
 
 export default function Ability({ ability }: { ability: Service }) {
   const { all, presets, reload, go } = useHub();
-  const { offers, busy } = useOffers();
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [leaving, setLeaving] = useState<AbilityLine | null>(null);
+  const [turnOff, setTurnOff] = useState<string[] | null>(null);
   const label = SERVICE_LABELS[ability];
   const chosen = inUse(all.uses, ability);
   const own = (all.uses[ability] ?? []).length > 0;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const { all: lines, shown, tabs } = useSwitched(abilityLines(all.providers, offers, ability), `${ability} ${busy} ${offers.length}`,
+  const { all: lines, shown, tabs, tab } = useSwitched(abilityLines(all.providers, ability), ability,
     (l) => words.every((w) => `${l.id} ${l.provider}`.toLowerCase().includes(w)));
+  // A chat model that decides is switched in Chat.
+  const borrowed = (l: AbilityLine) => !l.services.includes(ability);
+  const mute = couldDo(all.providers, presets, ability);
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);
-  // One that is off and in no other menu comes with everything it can do.
   const turnOn = (l: AbilityLine) => api.switchModel(ability, l.id, true, l.services);
+  const every = (ids: string[], on: boolean) => {
+    if (!on && own && ids.includes(chosen[0]!)) setTurnOff(ids);
+    else void run(() => api.switchModels(ability, ids, on));
+  };
   const use = (l: AbilityLine) => run(async () => {
     if (!l.on) await turnOn(l);
     await api.useModel(ability, [l.id, ...(own ? chosen.slice(1) : [])]);
@@ -96,7 +82,7 @@ export default function Ability({ ability }: { ability: Service }) {
   return (
     <Screen title={label} about={ABOUT[ability]}>
       {error && <Toast onClose={() => setError('')}>{error}</Toast>}
-      {(lines.length > 0 || busy) && <Card>
+      {lines.length > 0 && <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent"><Icon size={22} aria-hidden /></span>
           <div className="min-w-[240px] flex-1">
@@ -118,12 +104,21 @@ export default function Ability({ ability }: { ability: Service }) {
           <Button look="main" disabled={!lines.some((l) => l.on)} onClick={() => go('play', ability)}><Play size={15} aria-hidden />Try it</Button>
         </div>
       </Card>}
-      {!lines.length && !busy && (
+      {ability === 'tts' && first && <LanguageVoices model={first.id} />}
+      {ability === 'chat' && first && <Card>
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="compact" className="min-w-[240px] flex-1"><b className="block">Who shortens long chats</b><span className="text-[13px] text-muted">When a chat gets too long, its older part is summed up. A small, quick model is enough.</span></label>
+          <div className="w-72"><ModelSelect id="compact" label="Who shortens long chats" empty="The same as for Chat" value={all.uses.compact?.[0] ?? ''} onChange={(next) => void run(() => api.useModel('compact', next ? [next] : []))}
+            options={choices(all.providers, []).filter((c) => can(c.services, 'chat'))} /></div>
+        </div>
+      </Card>}
+      {!lines.length && (
         <section>
           <div className="mb-5 flex items-center gap-4">
             <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent"><Icon size={22} aria-hidden /></span>
-            <div><h2 className="text-[17px] font-semibold">Choose who does it</h2><p className="text-muted">None of your providers has a model for this yet. Add one of these:</p></div>
+            <div><h2 className="text-[17px] font-semibold">Choose who does it</h2><p className="text-muted">{mute.length ? 'None of the models you have turned on in Providers does this.' : 'None of your providers has a model for this yet. Add one of these:'}</p></div>
           </div>
+          {mute.length > 0 && <div className="mb-6"><Note side={<Button look="main" onClick={() => go('providers')}>Open Providers</Button>}>{mute.map((p) => p.name).join(', ')} may have models for this. Turn on those you want in the Hub there, and they come here.</Note></div>}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3">
             {addable.map((p) => (
               <button key={p.id} type="button" onClick={() => go('providers', ability, p.id)} className="group flex items-start gap-3 rounded-2xl border border-line bg-panel p-5 text-left transition hover:border-accent">
@@ -136,32 +131,24 @@ export default function Ability({ ability }: { ability: Service }) {
           <Button look="quiet" className="mt-3 !px-0" onClick={() => go('providers', ability)}>Show all providers for this</Button>
         </section>
       )}
-      {(lines.length > 0 || busy) && <Card title="Models that can do it" side={<>
-        {busy && <span className="text-[13px] text-muted" role="status">Asking your providers…</span>}
-        {tabs}
-        {lines.length > 5 && <Input aria-label="Search models" placeholder="Search by name or provider" className="!w-72" value={search} onChange={(e) => setSearch(e.target.value)} />}
-        <Button onClick={() => go('providers', ability)}><Plus size={15} aria-hidden />Add a provider</Button></>}>
-        {lines.length > 0 && <div className="flex items-center gap-4 border-b border-line px-3 pb-2 text-[12px] text-muted"><span className="flex-1">Model</span><span className="w-44 text-center">Programs may name it</span><span className="w-24 text-right">Who answers</span></div>}
-        <ul className="divide-y divide-line">
-          {shown.slice(0, SHOWN).map((l) => {
-            // A chat model that decides is switched in Chat.
-            const borrowed = !l.services.includes(ability);
-            const now = l.id === chosen[0];
-            return (
-              <li key={l.id} className={cx('flex items-center gap-4 px-3 py-2.5', now && 'bg-accent-soft/40', !l.on && !now && 'opacity-75')}>
-                <Mark name={l.provider} />
-                <span className="min-w-0 flex-1" title={l.id}><span className={cx('block truncate', now && 'font-semibold')}>{l.name}</span><span className="flex items-center gap-2 text-[13px] text-muted">{l.provider}<Place local={l.local} />{l.free && <span className="text-[12px] text-good">free</span>}</span></span>
-                <span className="flex w-44 justify-center">{borrowed ? <span className="text-[12px] text-muted">switched in Chat</span> : <Toggle label={l.id} on={l.on} onChange={(on) => flip(l, on)} />}</span>
-                <span className="flex h-8 w-24 items-center justify-end">{now ? <b className="inline-flex items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>}</span>
-              </li>
-            );
-          })}
-        </ul>
-        {lines.length > 0 && !shown.length && <p className="px-3 py-6 text-center text-muted">Nothing here. Look under another tab.</p>}
-        {shown.length > SHOWN && <p className="border-t border-line px-3 pt-3 text-muted">{shown.length - SHOWN} more. Search to find them.</p>}
-        {lines.length > 0 && <p className="mt-3 px-3 text-[13px] text-muted">The one in use answers when a program names no model.</p>}
+      {lines.length > 0 && <Card title="Models that can do it" side={<Button onClick={() => go('providers', ability)}><Plus size={15} aria-hidden />Add a provider</Button>}>
+        <p className="-mt-1 mb-3 max-w-[110ch] text-[13px] text-muted">These are the models you turned on in Providers. The switch says whether the Playground and your programs see one. The one in use answers when a program names no model.</p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {tabs}
+          <Input aria-label="Search models" placeholder="Search by name or provider" className="!w-auto min-w-40 flex-1" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <AllSwitches rows={shown.filter((l) => !borrowed(l))} onSwitch={every} />
+        </div>
+        <DataTable id={`ability-${ability}`} label="Models that can do it" rows={shown} keyOf={(l) => l.id} of={`${ability} ${tab} ${search}`} empty="Nothing here. Look under another tab."
+          mark={(l) => (l.id === chosen[0] ? 'bg-accent-soft/40' : !l.on && 'opacity-75')} columns={[
+            { id: 'on', title: 'Seen', className: 'w-20', cell: (l) => (borrowed(l) ? <span className="text-[12px] text-muted">as in Chat</span> : <Toggle label={`${l.id} for the Playground and programs`} on={l.on} onChange={(on) => flip(l, on)} />) },
+            { id: 'name', title: 'Model', by: (l) => l.name.toLowerCase(), cell: (l) => <span className={cx('block truncate', l.id === chosen[0] && 'font-semibold')} title={l.id}>{l.name}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}</span> },
+            { id: 'provider', title: 'Provider', by: (l) => l.provider.toLowerCase(), className: 'w-1/4', cell: (l) => <span className="flex items-center gap-2 text-[13px] text-muted"><span className="max-[1000px]:hidden"><Mark name={l.provider} /></span><span className="truncate">{l.provider}</span></span> },
+            { id: 'place', title: 'Where', by: (l) => (l.local ? 0 : 1), className: 'w-24 max-[1000px]:hidden', cell: (l) => <Place local={l.local} /> },
+            { id: 'use', title: 'Who answers', right: true, className: 'w-28', cell: (l) => (l.id === chosen[0] ? <b className="inline-flex h-8 items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>) },
+          ]} />
       </Card>}
-      {troublesHere(all.providers, presets, offers, ability).map((t) => <Note key={t.name} tone="warn" side={<Button onClick={() => go('providers', ability)}>Open Providers</Button>}><b>{t.name}</b>: {t.problem}</Note>)}
+      {turnOff && <Confirm title={`Turn off ${turnOff.length} models?`} action="Turn them off" text={`${first?.name ?? 'The one in use'} is among them. Until you choose another, programs that ask for ${label} get an error.`}
+        onClose={() => setTurnOff(null)} onConfirm={async () => { await api.switchModels(ability, turnOff, false); await reload(); }} />}
       {leaving && <TakesOver line={leaving} others={lines.filter((l) => l.on && l.id !== leaving.id).sort((a, b) => Number(b.id === backup) - Number(a.id === backup))} onClose={() => setLeaving(null)} onChoose={(next) => leave(leaving, next)} />}
     </Screen>
   );
