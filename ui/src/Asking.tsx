@@ -138,7 +138,7 @@ function Connecting() {
   };
   return (
     <Modal key={asking.id} title={`Connect ${asking.name}?`} onClose={() => void answer(false)}>
-      <p><b>{asking.name}</b> wants to use your models. What it uses is charged to your providers, and you see it in Usage.</p>
+      <p><b>{asking.name}</b> wants to use your models. What it uses is charged to your providers, and you see it in Usage &amp; Costs.</p>
       <p className="mt-2 text-muted">Allow it only if you have just pressed Connect in {asking.name}. You can limit it or disconnect it in Connections.</p>
       {error && <div className="mt-3"><Note tone="bad">{error}</Note></div>}
       <div className="mt-4 flex justify-end gap-2">

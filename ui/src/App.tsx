@@ -34,7 +34,7 @@ import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['library', 'Library', Images], ['handbook', 'Handbook', BookOpen]];
-const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Hardware Usage', Gauge], ['settings', 'Settings', Settings]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage & Costs', ChartColumn], ['status', 'Hardware Usage', Gauge], ['settings', 'Settings', Settings]];
 
 /** The menu is folded to its pictures. */
 const Narrow = createContext(false);

@@ -70,7 +70,7 @@ export default function Usage() {
   const hourly = report?.over_time[0]?.at.length === 2;
   const times = hourly ? HOURS : everyDay([], days, (name) => ({ name })).map((d) => d.name);
   return (
-    <Screen title="Usage" about="Who used what, and what it cost. What was said is never saved." side={<>
+    <Screen title="Usage & Costs" about="Who used what, and what it cost. What was said is never saved." side={<>
       <Button onClick={() => void api.usageCsv().then((path) => setMessage({ tone: 'good', text: `Saved: ${path}` }), (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Export CSV</Button>
       <Button look="danger" onClick={() => setClearing(true)}>Delete</Button></>}>
       {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
@@ -81,7 +81,7 @@ export default function Usage() {
         </Select>
         <Select aria-label="Provider" className="!w-44" value={provider} onChange={(e) => setProvider(e.target.value)}><option value="">Every provider</option>{all.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
       </div>
-      {t && report && <Sections label="Parts of Usage" parts={[
+      {t && report && <Sections label="Parts of Usage & Costs" parts={[
         { id: 'sum', title: 'Overview', icon: ChartColumn, body: !t.requests ? nothing : <div className="flex flex-col gap-5 pt-3">
         <div className="grid grid-cols-4 gap-3">
           {([['Cost', sumMoney(t), t.unknown ? `${t.unknown} requests without a known price` : 'estimated'], ['Requests', count(t.requests), `${count(t.errors)} failed`],

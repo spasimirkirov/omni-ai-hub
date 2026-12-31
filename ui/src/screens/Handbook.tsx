@@ -205,7 +205,7 @@ function How() {
       <Card title="On this computer, or online?">
         <div className="grid grid-cols-2 gap-6">
           <div><p className="mb-2 font-medium">On this computer</p><List><li>Free, and works without internet.</li><li>What you write and say stays here.</li><li>How good and how quick depends on your graphics card.</li></List></div>
-          <div><p className="mb-2 font-medium">Online</p><List><li>The strongest models, on any computer.</li><li>Paid by use. The Hub counts it under Usage.</li><li>What you send goes to that provider.</li></List></div>
+          <div><p className="mb-2 font-medium">Online</p><List><li>The strongest models, on any computer.</li><li>Paid by use. The Hub counts it under Usage &amp; Costs.</li><li>What you send goes to that provider.</li></List></div>
         </div>
         <p className="mt-4 max-w-[90ch] text-muted">You can mix them: a small model here for every day, and a large one online for hard questions.</p>
       </Card>
