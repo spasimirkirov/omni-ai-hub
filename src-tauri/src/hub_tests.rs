@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use crate::config::{sha256_hex, Alias, AliasTarget, AppEntry, Config, ModelEntry, Price, Provider};
 use crate::server::{router, AppState, Shared};
 use crate::store::{save_config, Store};
+use crate::upstream::UpstreamError;
 use crate::usage::{Filter, Row, Usage};
 use crate::vault::MemoryVault;
 
@@ -634,6 +635,30 @@ async fn a_backup_answers_only_when_it_was_chosen_and_only_what_the_program_may_
 }
 
 #[tokio::test]
+async fn a_connected_program_that_remembers_a_model_that_is_gone_gets_the_one_in_use() {
+    let hub = start(|c, _| {
+        c.settings.one_choice = true;
+        uses(c, "chat", &["a/s503", "a/ok2"]);
+        uses(c, "vision", &["a/eye"]);
+        uses(c, "embeddings", &["a/emb"]);
+        c.apps.push(AppEntry { program: Some("pal".into()), ..app("pal", "omni-pal") });
+        c.apps.push(AppEntry { program: Some("small".into()), models: Some(vec!["a/ok".into()]), ..app("small", "omni-small") });
+    })
+    .await;
+    let say = |key: &'static str, model: &'static str, content: Value| hub.ask_as(key, "/v1/chat/completions", json!({"model": model, "messages": [{"role": "user", "content": content}]}));
+    for gone in ["a/none", "zzz/m"] {
+        let (status, headers, _) = say("omni-pal", gone, json!("hi")).await;
+        assert_eq!((status, headers["x-omni-model"].to_str().unwrap()), (200, "a/ok2"), "{gone}");
+    }
+    assert_eq!(say("omni-pal", "a/none", picture()).await.1["x-omni-model"], "a/eye");
+    assert_eq!(say("omni-pal", "a/ok", json!("hi")).await.1["x-omni-model"], "a/ok", "one that is there is never swapped");
+    // A key without a program, what the program may not use, and vectors of another model: still an error.
+    assert_eq!(say(KEY, "a/none", json!("hi")).await.0, 404);
+    assert_eq!(say("omni-small", "a/none", json!("hi")).await.0, 404);
+    assert_eq!(hub.ask_as("omni-pal", "/v1/embeddings", json!({"model": "a/none", "input": "x"})).await.0, 404);
+}
+
+#[tokio::test]
 async fn a_name_of_the_users_own_wins_over_an_ability() {
     let hub = start(|c, _| {
         uses(c, "chat", &["a/ok"]);
@@ -825,7 +850,13 @@ async fn a_program_chooses_for_itself_and_for_nobody_else() {
         assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
         assert_eq!(hub.state.window.take(), [News::Open(Some("ability:images".into()))]);
     }
-    assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": "settings"})).await.0, 400);
+    for (page, to) in [("tool:calendar", "tool:calendar"), ("tools", "place:tools")] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 204);
+        assert_eq!(hub.state.window.take(), [News::Open(Some(to.into()))]);
+    }
+    for page in ["settings", "tool:", "tool:nothing", "ability:chat"] {
+        assert_eq!(hub.ask_as("omni-nixri", "/v1/hub/open", json!({"page": page})).await.0, 400, "{page}");
+    }
 }
 
 #[tokio::test]
@@ -861,6 +892,79 @@ async fn one_choice_answers_every_program_and_each_may_change_it() {
     }
     hub.ask_as("omni-nixri", "/v1/chat/completions", json!({"messages": []})).await;
     assert_eq!(hub.seen.models(), ["ok"], "not the one it had before");
+}
+
+#[tokio::test]
+async fn a_spare_speaks_when_the_chosen_voice_cannot() {
+    use crate::routing::{find, or_spare, try_targets, Need};
+    let hub = start(|c, base| {
+        c.providers.push(provider("v", "openai", base, &[("say", "tts")]));
+        c.providers.push(provider("piper", "piper", base, &[("piper", "tts")]));
+        c.providers.push(provider("pocket", "pocket", base, &[("pocket-tts", "tts")]));
+        uses(c, "tts", &["v/say"]);
+        c.apps.push(AppEntry { program: Some("pal".into()), ..app("pal", "omni-pal") });
+        c.apps.push(AppEntry { models: Some(vec!["v/say".into()]), ..app("small", "omni-small") });
+    })
+    .await;
+    let state = &hub.state;
+    let caller = |key: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {key}").parse().unwrap());
+        crate::server::who(state, &headers).unwrap()
+    };
+    let pal = caller("omni-pal");
+    let need = Need { service: "tts", ..Default::default() };
+    let route = |caller: &crate::server::Caller, model: Option<&str>, language: &str| or_spare(state, caller, find(state, caller, model, need), Some(language), "");
+    let ids = |r: &crate::routing::Route| (r.targets.iter().map(|t| t.id()).collect::<Vec<_>>(), r.last.as_ref().map(|t| t.id()));
+    let piper = || Some("piper/piper".to_string());
+
+    // Not there: everything stays as it is.
+    assert_eq!(ids(&route(&pal, None, "bg").unwrap()), (vec!["v/say".into()], None));
+    assert!(route(&pal, Some("gone/x"), "bg").is_err());
+
+    let dir = hub.dir.join("speech");
+    let tools = Arc::new(crate::tools::Tools::new(hub.dir.join("tools"), state.store.clone(), Default::default()));
+    let speech = crate::speech::Speech::new(tools, state.store.clone(), dir.clone());
+    std::fs::create_dir_all(dir.join("piper")).unwrap();
+    for name in ["bg_BG-dimitar-medium.onnx", "bg_BG-dimitar-medium.onnx.json"] {
+        std::fs::write(dir.join("piper").join(name), "x").unwrap();
+    }
+    let german = crate::speech::file_names("pocket", "german/alba");
+    for name in &german {
+        let file = dir.join("pocket").join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    let here = speech.here("pocket", None);
+    assert_eq!((here.len(), &here[0]["languages"], &here[0]["language"]), (1, &json!(["de"]), &json!("de")));
+    assert!(state.speech.set(speech).is_ok());
+
+    assert_eq!(ids(&route(&pal, None, "de").unwrap()).1.as_deref(), Some("pocket/pocket-tts"), "it comes before Piper");
+    let by_text = |text: &str| or_spare(state, &pal, find(state, &pal, None, need), None, text).unwrap().last.map(|t| t.id());
+    assert_eq!(by_text("Das Wetter ist heute schön, wir können im Park spazieren gehen.").as_deref(), Some("pocket/pocket-tts"));
+    assert_eq!(by_text("Здравей! Как мина денят ти днес?"), piper(), "what Pocket TTS does not speak");
+    assert_eq!(ids(&route(&pal, None, "bg").unwrap()), (vec!["v/say".into()], piper()));
+    assert_eq!(ids(&route(&pal, Some("v/say"), "bg").unwrap()).1, piper(), "also for a voice named in the request");
+    assert_eq!(ids(&route(&pal, Some("gone/x"), "bg").unwrap()).0, ["piper/piper"]);
+    assert_eq!(ids(&route(&pal, Some("piper/piper"), "bg").unwrap()), (vec!["piper/piper".into()], None));
+    assert_eq!(ids(&route(&pal, None, "fr").unwrap()).1, None, "no French voice is here, and none is downloaded");
+    assert_eq!(ids(&route(&caller("omni-small"), None, "bg").unwrap()).1, None, "not allowed to it");
+
+    // After any error, and what is told is the trouble of the chosen one.
+    for wrong in [UpstreamError::bad_answer("a".into()), UpstreamError::new(400, "b", "invalid_voice", "x")] {
+        let now = route(&pal, None, "bg").unwrap();
+        let mut call = crate::calls::Call::new(state, &pal, "tts", now.alias.clone());
+        let said = try_targets(state, &now, &mut call, |t| { let wrong = wrong.clone(); async move { if t.model == "piper" { Ok(t.id()) } else { Err(wrong) } } }).await;
+        assert_eq!(said.unwrap(), "piper/piper");
+    }
+    // It failed a moment ago: a program does not wait for it again.
+    let now = route(&pal, None, "bg").unwrap();
+    assert_eq!(ids(&now), (vec!["piper/piper".into(), "v/say".into()], None));
+    state.health.worked("v/say");
+    let now = route(&pal, None, "bg").unwrap();
+    let mut call = crate::calls::Call::new(state, &pal, "tts", now.alias.clone());
+    let none: Result<(), _> = try_targets(state, &now, &mut call, |t| async move { Err(UpstreamError::new(503, t.id(), "x", "x")) }).await;
+    assert_eq!(none.unwrap_err().message, "v/say");
 }
 
 #[tokio::test]
@@ -1005,6 +1109,51 @@ async fn the_context_a_program_set_is_used_and_not_sent_on() {
     // Somebody else's provider never sees the word.
     hub.ask("/v1/chat/completions", json!({"model": "a/ok", "context_length": 9000, "messages": [{"role": "user", "content": "x"}]})).await;
     assert!(!format!("{:?}", hub.seen.0.lock().unwrap()).contains("context_length"));
+}
+
+#[tokio::test]
+async fn with_the_last_program_its_model_leaves_the_memory() {
+    let (ollama, told) = small_ollama().await;
+    let hub = start(|config, _| {
+        config.providers.push(provider("mine", "ollama-local", &format!("{ollama}/v1"), &[("on:4b", "chat")]));
+        config.apps[0].program = Some("first".into());
+        config.apps.push(AppEntry { program: Some("second".into()), ..app("second", "omni-second") });
+        config.apps.push(app("keys", "omni-keys"));
+    }).await;
+    let hold = |key: &'static str| hub.client.get(format!("{}/v1/hub/presence", hub.url)).bearer_auth(key).send();
+    assert_eq!(hold("omni-keys").await.unwrap().status(), 403, "behind a plain key there may be several programs");
+    let (mut one, two) = (hold(KEY).await.unwrap(), hold("omni-second").await.unwrap());
+    assert_eq!((one.status(), one.chunk().await.unwrap().unwrap().as_ref()), (reqwest::StatusCode::OK, b": here\n\n".as_ref()));
+    assert_eq!(hub.chat("mine/on:4b").await.0, 200);
+    let ask = json!({"model": "mine/on:4b", "messages": [{"role": "user", "content": "x"}]});
+    assert_eq!(hub.ask_as("omni-second", "/v1/chat/completions", ask).await.0, 200);
+    let gone = || told.lock().unwrap().iter().any(|(path, body)| path == "/api/generate" && body["keep_alive"] == 0 && body["model"] == "on:4b");
+    let wait = || async { tokio::time::sleep(std::time::Duration::from_millis(400)).await; crate::presence::sweep(&hub.state).await };
+    drop(one);
+    wait().await;
+    assert!(!gone(), "the second program is still open");
+    // It says that its conversation has ended, and that another begins: the model is loaded before the first word.
+    let say = |key: &'static str, body: Value| { let hub = &hub; async move { hub.client.put(format!("{}/v1/hub/presence", hub.url)).bearer_auth(key).json(&body).send().await.unwrap().status().as_u16() } };
+    assert_eq!((say(KEY, json!({"needs": []})).await, say("omni-second", json!({"needs": ["song"]})).await), (409, 400));
+    assert_eq!(say("omni-second", json!({"needs": ["chat", "decision"]})).await, 204);
+    wait().await;
+    assert!(!gone());
+    assert_eq!(say("omni-second", json!({"needs": []})).await, 204);
+    wait().await;
+    assert!(gone(), "nobody talks with it now");
+    told.lock().unwrap().clear();
+    assert_eq!(say("omni-second", json!({"needs": ["chat"], "models": ["mine/on:4b"]})).await, 204);
+    wait().await;
+    let loads = told.lock().unwrap().iter().filter(|(path, body)| path == "/api/generate" && body["model"] == "on:4b" && body.get("keep_alive").is_none()).count();
+    assert!(loads > 0 && !gone());
+    // It only starts again.
+    drop(two);
+    let two = hold("omni-second").await.unwrap();
+    wait().await;
+    assert!(!gone(), "it was back at once");
+    drop(two);
+    wait().await;
+    assert!(gone(), "nobody is left");
 }
 
 #[tokio::test]

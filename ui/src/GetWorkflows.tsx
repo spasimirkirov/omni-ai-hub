@@ -1,4 +1,4 @@
-import { Check, Cloud, Download, Film, Play, RefreshCw, Square } from 'lucide-react';
+import { ChevronDown, Check, Cloud, Download, Film, Play, RefreshCw, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { CivitaiCard } from './Civitai.tsx';
@@ -193,7 +193,7 @@ function Counts({ market, hidden, shown, onClose }: { market: Market; hidden: Re
 
 const NOTHING = { kinds: [] as string[], runs: [] as string[], forms: [] as string[], sources: [] as string[] };
 /** The page as it was left. */
-const left: { market: Market | null; found: MarketFlow[]; group: 'all' | keyof typeof KINDS; words: string; wish: typeof NOTHING } = { market: null, found: [], group: 'all', words: '', wish: NOTHING };
+const left: { market: Market | null; found: MarketFlow[]; group: 'all' | keyof typeof KINDS; words: string; wish: typeof NOTHING; open: (keyof typeof NOTHING)[] } = { market: null, found: [], group: 'all', words: '', wish: NOTHING, open: [] };
 let reading: Promise<Market> | null = null;
 /** One reading at a time, also when the page is left and opened again. */
 const readAgain = () => (reading ??= api.marketView(true).finally(() => { reading = null; }));
@@ -205,6 +205,7 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   const [group, setGroup] = useState(left.group);
   const [words, setWords] = useState(left.words);
   const [wish, setWish] = useState(left.wish);
+  const [open, setOpen] = useState(left.open);
   const [busy, setBusy] = useState<'' | 'read' | 'civitai'>('');
   const [counts, setCounts] = useState(false);
   const [chosen, setChosen] = useState<MarketFlow | null>(null);
@@ -212,7 +213,7 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   const jobs = (useDownloads() ?? []).filter((d) => d.state === 'now');
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { Object.assign(left, { market, found, group, words, wish }); }, [market, found, group, words, wish]);
+  useEffect(() => { Object.assign(left, { market, found, group, words, wish, open }); }, [market, found, group, words, wish, open]);
   const failed = (e: unknown) => { if (alive.current) setSaid({ tone: 'bad', text: api.errorText(e) }); };
   const look = useCallback(() => api.marketView(false).then((m) => { if (alive.current) setMarket(m); return m; }), []);
   const refresh = useCallback(() => { setBusy('read'); return readAgain().then((m) => { left.market = m; if (alive.current) setMarket(m); }, failed).finally(() => { if (alive.current) setBusy(''); }); }, []);
@@ -231,11 +232,9 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   // How many there would be with the other filters as they are. The words are looked for only once.
   const worded = flowsFor(here, { ...NOTHING, runs: Object.keys(RUNS), words }).shown;
   const many = (change: Partial<typeof NOTHING>) => flowsFor(worded, { ...wish, words: '', ...change }).shown.length;
-  const row = (label: string, key: keyof typeof NOTHING, options: [string, string, string?][]) => (
-    <div className="flex items-baseline gap-3"><span className="w-20 shrink-0 text-[13px] text-muted">{label}</span>
-      <Filters label={label} value={wish[key]} onChange={(next) => setWish({ ...wish, [key]: next })}
-        options={options.map(([id, name, title]) => ({ id, name, title, count: many({ [key]: [id] }) })).filter((o) => o.count > 0 || wish[key].includes(o.id))} /></div>
-  );
+  const rows: [string, keyof typeof NOTHING, [string, string, string?][]][] = [
+    ['What', 'kinds', inGroup], ['Where', 'runs', (Object.keys(RUNS) as Runs[]).map((id) => [id, RUNS[id][0], RUNS[id][2]])], ['Model', 'forms', FORMS], ['From', 'sources', SOURCES],
+  ];
   const inCivitai = () => {
     setBusy('civitai');
     void api.marketFind(words.trim()).then((list) => { if (!alive.current) return; setFound((old) => [...old.filter((o) => !list.some((n) => n.id === o.id)), ...list]); if (!list.length) setSaid({ tone: 'good', text: 'Civitai has none with these words.' }); }, failed).finally(() => { if (alive.current) setBusy(''); });
@@ -244,23 +243,30 @@ export function GetWorkflows({ folder, onDone }: { folder: boolean; onDone: () =
   return (
     <div className="flex flex-col gap-4">
       {said && <Toast tone={said.tone} onClose={() => setSaid(null)}>{said.text}</Toast>}
-      <p className="max-w-[110ch] text-muted">Workflows from ComfyUI, from its community, from GitHub and from Civitai. Opening this page reads only names and previews. Choose one to see which files and add-ons it needs; nothing is downloaded before you press Download.</p>
+      <p className="text-muted">Workflows from ComfyUI, from its community, from GitHub and from Civitai. Choose one to see what it needs; nothing is downloaded before you press Download.</p>
       <div className="flex flex-wrap items-center gap-2">
         <Tabs label="What it makes" value={group} onChange={(g) => { setGroup(g); setWish({ ...wish, kinds: [] }); }} tabs={[['all', 'All'], ['videos', 'Videos'], ['pictures', 'Pictures'], ['rest', 'Sound and 3D']]} />
         <Input aria-label="Search workflows" placeholder="Search: upscale, anime, Qwen, Wan…" className="!w-auto min-w-40 flex-1" value={words} onChange={(e) => setWords(e.target.value)} />
         <Button disabled={!words.trim() || !!busy} busy={busy === 'civitai'} title="Civitai has thousands. This asks it for those with your words." onClick={inCivitai}>Look in Civitai too</Button>
         <Button busy={busy === 'read'} disabled={!!busy} title="Reads the names and previews from all sources again" onClick={() => void refresh()}>{busy !== 'read' && <RefreshCw size={14} aria-hidden />}Refresh catalog</Button>
       </div>
-      {market && market.entries.length > 0 && <div className="flex flex-col gap-2">
-        {row('What', 'kinds', inGroup)}
-        {row('Where', 'runs', (Object.keys(RUNS) as Runs[]).map((id) => [id, RUNS[id][0], RUNS[id][2]]))}
-        {row('Model', 'forms', FORMS)}
-        {row('From', 'sources', SOURCES)}
-      </div>}
-      {market && <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
+      {market && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted">
+        {market.entries.length > 0 && <div role="group" aria-label="Filters" className="flex flex-wrap gap-2">{rows.map(([label, key, options]) => {
+          const on = open.includes(key);
+          const chosen = options.filter(([id]) => wish[key].includes(id)).map(([, name]) => name);
+          return <button key={key} type="button" aria-expanded={on} onClick={() => setOpen(on ? open.filter((k) => k !== key) : [...open, key])}
+            className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 hover:text-ink ${chosen.length ? 'border-accent text-ink' : 'border-line'}`}>
+            <span>{label}{chosen.length > 0 && `: ${chosen[0]}${chosen.length > 1 ? ` +${chosen.length - 1}` : ''}`}</span>
+            <ChevronDown size={14} aria-hidden className={on ? 'rotate-180' : ''} /></button>;
+        })}</div>}
         <span><b className="text-ink">{market.sources.reduce((n, s) => n + s.found, 0).toLocaleString('en-US')} found</b>, {shown.length.toLocaleString('en-US')} shown{market.at > 0 && `, read ${new Date(market.at * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}.</span>
         <Button look="quiet" className="!px-0 !py-0 text-[13px]" onClick={() => setCounts(true)}>Where from, and what is left out?</Button>
-        {filtered && <Button look="quiet" className="!px-0 !py-0 text-[13px]" onClick={() => { setWish(NOTHING); setWords(''); }}>Clear the filters</Button>}</p>}
+        {filtered && <Button look="quiet" className="!px-0 !py-0 text-[13px]" onClick={() => { setWish(NOTHING); setWords(''); }}>Clear the filters</Button>}</div>}
+      {market && market.entries.length > 0 && rows.some(([, key]) => open.includes(key)) && <div className="flex flex-col gap-2">{rows.filter(([, key]) => open.includes(key)).map(([label, key, options]) => (
+        <div key={key} className="flex items-baseline gap-3"><span className="w-14 shrink-0 text-[13px] text-muted">{label}</span>
+          <Filters label={label} value={wish[key]} onChange={(next) => setWish({ ...wish, [key]: next })}
+            options={options.map(([id, name, title]) => ({ id, name, title, count: many({ [key]: [id] }) })).filter((o) => o.count > 0 || wish[key].includes(o.id))} /></div>
+      ))}</div>}
       {market?.sources.some((s) => s.problem) && <Note tone="warn" side={<Button onClick={() => setCounts(true)}>Which?</Button>}>Some sources did not answer. What was read from them before is still here.</Note>}
       {!folder && <Note>Choose your ComfyUI under Setup first: the files go in its own folder.</Note>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">{part.map((f) => <Card key={f.id} flow={f} folder={folder} job={jobs.find((j) => j.key === `comfy/workflow-${f.model}`)} onSetUp={() => setChosen(f)} />)}</ul>

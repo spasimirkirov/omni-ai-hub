@@ -1,0 +1,23 @@
+alba|Alba|en|female|CC BY 4.0|Alba MacKenna
+anna|Anna|en|female|CC BY 4.0|VCTK, University of Edinburgh
+azelma|Azelma|en|female|CC BY 4.0|VCTK, University of Edinburgh
+bill_boerst|Bill|en|male|CC0|Voice-Zero, from LibriVox
+caro_davy|Caro|en|female|CC0|Voice-Zero, from LibriVox
+charles|Charles|en|male|CC BY 4.0|VCTK, University of Edinburgh
+daan|Daan|nl|male|CC BY 4.0|CML-TTS
+eponine|Eponine|en|female|CC BY 4.0|VCTK, University of Edinburgh
+estelle|Estelle|fr|female|CC0|Kyutai
+eve|Eve|en|female|CC BY 4.0|VCTK, University of Edinburgh
+fantine|Fantine|en|female|CC BY 4.0|VCTK, University of Edinburgh
+george|George|en|male|CC BY 4.0|VCTK, University of Edinburgh
+giovanni|Giovanni|it|male|CC0|Common Voice
+jane|Jane|en|female|CC BY 4.0|VCTK, University of Edinburgh
+javert|Javert|en|male|CC0|A volunteer of Unmute
+lola|Lola|es|female|CC0|Common Voice
+marius|Marius|en|male|CC0|A volunteer of Unmute
+mary|Mary|en|female|CC BY 4.0|VCTK, University of Edinburgh
+michael|Michael|en|male|CC BY 4.0|VCTK, University of Edinburgh
+paul|Paul|en|male|CC BY 4.0|VCTK, University of Edinburgh
+peter_yearsley|Peter|en|male|CC0|Voice-Zero, from LibriVox
+stuart_bell|Stuart|en|male|CC0|Voice-Zero, from LibriVox
+vera|Vera|en|female|CC BY 4.0|VCTK, University of Edinburgh

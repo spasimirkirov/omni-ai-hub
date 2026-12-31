@@ -40,8 +40,10 @@ mod pal;
 mod address;
 mod offering;
 mod presets;
+mod presence;
 mod prices;
 mod programs;
+mod rated;
 mod relay;
 mod remembered;
 mod room;
@@ -57,6 +59,7 @@ mod tiktok;
 mod tool_door;
 mod tool_specs;
 mod takes;
+mod sources;
 mod tools;
 #[cfg(test)]
 mod tools_tests;

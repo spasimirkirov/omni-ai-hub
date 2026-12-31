@@ -11,12 +11,22 @@ use serde_json::{json, Map, Value};
 
 use crate::comfy_recipes::id_of;
 
-/// The families, and how people know them.
-pub const BASES: [(&str, &str); 15] = [
+/// The families the Hub offers, and how people know them.
+pub const BASES: [(&str, &str); 13] = [
     ("flux2-klein", "FLUX.2 Klein 4B"), ("flux2", "FLUX.2, the bigger ones"), ("flux3", "FLUX.3 Klein"), ("flux1", "FLUX.1"), ("z-image", "Z-Image"),
-    ("qwen-image", "Qwen Image and Edit"), ("qwen-image-2.1", "Qwen Image 2.1"), ("sdxl", "Stable Diffusion XL"), ("sd15", "Stable Diffusion 1.5"), ("anima", "Anima"),
+    ("qwen-image", "Qwen Image and Edit"), ("qwen-image-2.1", "Qwen Image 2.1"), ("anima", "Anima"),
     ("wan-14b", "Wan 14B from a picture (video)"), ("wan-14b-t2v", "Wan 14B from words (video)"), ("wan-5b", "Wan 5B (video)"), ("wan-1.3b", "Wan 1.3B (video)"), ("", "Not known"),
 ];
+
+/// Not offered any more. A file for them that is here is still recognised, so that it can be deleted.
+fn is_old(base: &str) -> bool {
+    matches!(base, "sdxl" | "sd15")
+}
+
+/// How people know a family.
+fn name_of(base: &str) -> &str {
+    BASES.iter().find(|(id, _)| *id == base).map_or(if is_old(base) { "Stable Diffusion" } else { base }, |(_, name)| name)
+}
 
 /// What the user said about one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -57,6 +67,8 @@ pub struct Lora {
     pub file: String,
     #[serde(skip)]
     pub path: Option<PathBuf>,
+    /// In bytes; 0 = not known, it is on another computer.
+    pub size: u64,
     #[serde(rename = "for")]
     pub base: String,
     pub on: bool,
@@ -114,7 +126,7 @@ fn by_name(text: &str) -> &'static str {
         _ if has(&["wan"]) && has(&["1_3b"]) => "wan-1.3b",
         _ if has(&["wan"]) && has(&["t2v"]) && !has(&["i2v"]) => "wan-14b-t2v",
         _ if has(&["wan2", "wan_2", "wan_14b", "wan22"]) => "wan-14b",
-        _ if has(&["qwen_image_2_1", "qwen_image21"]) => "qwen-image-2.1",
+        _ if has(&["qwen_image_2_1", "qwen_image21", "qwen2_1", "qwen_2_1"]) => "qwen-image-2.1",
         _ if has(&["qwen_image", "qwen_edit", "qie_2", "qie2"]) => "qwen-image",
         _ if has(&["z_image", "zimage"]) => "z-image",
         _ if has(&["flux3", "flux_3"]) => "flux3",
@@ -122,7 +134,7 @@ fn by_name(text: &str) -> &'static str {
         _ if has(&["klein", "flux2", "flux_2"]) => "flux2-klein",
         _ if has(&["flux"]) => "flux1",
         _ if has(&["sdxl", "xl_v1", "xl_base", "_xl", "pony", "illustrious", "noobai"]) => "sdxl",
-        _ if has(&["sd_1_5", "sd15", "sd1_5", "sd_v1", "stable_diffusion_v1", "v1_5"]) => "sd15",
+        _ if has(&["sd_1_5", "sd15", "sd1_5", "sd_v1", "stable_diffusion_v1"]) || name.starts_with("v1_5") => "sd15",
         _ if name.starts_with("anima") && !name.starts_with("animat") && !name.starts_with("animag") => "anima",
         _ => "",
     }
@@ -258,6 +270,8 @@ fn told(file: &str, header: Option<Map<String, Value>>) -> Told {
     // Trainers write only "flux2": the parts say which one.
     let base = match (found.iter().find(|b| !b.is_empty()).copied().unwrap_or_default(), by_parts(&parts)) {
         ("flux2-klein", "flux2") => "flux2",
+        // Some trainers write Stable Diffusion in all they make.
+        (base, parts) if is_old(base) && !parts.is_empty() => parts,
         (base, _) => base,
     };
     let words = note("modelspec.trigger_phrase").trim();
@@ -316,8 +330,9 @@ pub fn all(files: &[(String, Option<PathBuf>)], chosen: &BTreeMap<String, Chosen
         let helper = is_helper(file);
         let words = said.words.unwrap_or(told.words);
         Lora {
-            picture: told.pictured || picture_file(kept, &id, path.as_deref()).is_some(), triggers: each(&words), path: path.clone(),
-            base: said.base.unwrap_or_else(|| told.base.into()), on: said.on && !helper, strength: if said.strength == 0 { 1.0 } else { f64::from(said.strength) / 100.0 },
+            picture: told.pictured || picture_file(kept, &id, path.as_deref()).is_some(), triggers: each(&words), size: path.as_ref().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len()), path: path.clone(),
+            // An older Hub kept its own wrong guess as if the user had said it.
+            base: said.base.filter(|b| !is_old(b) || told.base.is_empty()).unwrap_or_else(|| told.base.into()), on: said.on && !helper, strength: if said.strength == 0 { 1.0 } else { f64::from(said.strength) / 100.0 },
             about: said.about.unwrap_or(told.about), words, new_only: said.new_only.unwrap_or(told.new_only), helper, id, file: file.clone(),
         }
     }).collect()
@@ -416,8 +431,7 @@ pub fn for_picture(model: &str, all: &[Lora], asked: Option<&[Asked]>, given: bo
     asked.iter().map(|Asked { name, strength, words }| {
         let lora = all.iter().find(|l| l.id.eq_ignore_ascii_case(&id_of(name))).ok_or_else(|| format!("There is no LoRA \"{name}\". GET /v1/hub/loras lists them."))?;
         if !lora.base.is_empty() && lora.base != base {
-            let of = BASES.iter().find(|(id, _)| *id == lora.base).map_or(lora.base.as_str(), |(_, name)| name);
-            return Err(format!("The LoRA \"{}\" is for {of}, not for \"{model}\".", lora.id));
+            return Err(format!("The LoRA \"{}\" is for {}, not for \"{model}\".", lora.id, name_of(&lora.base)));
         }
         if lora.new_only && given {
             return Err(format!("The LoRA \"{}\" is used for new pictures only, not for changing one.", lora.id));
@@ -498,6 +512,14 @@ mod tests {
         assert_eq!(of("a", &[("lora_unet_double_blocks_18_img_attn_qkv.lora_down.weight", 3072)]), "flux1");
         assert_eq!(of("a", &[("transformer.single_transformer_blocks.37.attn.to_q.lora_A.weight", 3072)]), "flux1");
         assert_eq!(of("a", &[("something.lora_A.weight", 7)]), "");
+        // What the file is made of counts more than "Stable Diffusion" in its notes, or 1.5 in its name.
+        let wrongly = |list: &[(&str, u64)], note: &str| {
+            let mut all = parts(list).unwrap();
+            all.insert("__metadata__".into(), json!({ "ss_base_model_version": note }));
+            super::told("a", Some(all)).base
+        };
+        assert_eq!(wrongly(&[("diffusion_model.transformer_blocks.0.attn.add_k_proj.lora_A.weight", 3072)], "sd_1.5"), "qwen-image");
+        assert_eq!(of("Some_enhancer_Qwen2.1V1.5.safetensors", &[("diffusion_model.transformer_blocks.0.attn.to_k.lora_A.weight", 4096)]), "qwen-image-2.1");
         let mut noted = parts(&[("x", 1)]).unwrap();
         noted.insert("__metadata__".into(), json!({"ss_base_model_version": "sdxl_base_v1-0", "modelspec.trigger_phrase": "in the fox style"}));
         let told = told("a", Some(noted));
@@ -508,7 +530,7 @@ mod tests {
     }
 
     fn lora(id: &str, base: &str, on: bool, new_only: bool) -> Lora {
-        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), about: String::new(), triggers: vec![], picture: false, path: None, new_only, helper: false }
+        Lora { id: id.into(), file: format!("{id}.safetensors"), base: base.into(), on, strength: 0.8, words: String::new(), about: String::new(), triggers: vec![], picture: false, path: None, size: 0, new_only, helper: false }
     }
 
     #[test]
@@ -520,7 +542,7 @@ mod tests {
         assert_eq!(names(None, true).unwrap(), ["fox"], "never on a picture somebody gave");
         assert!(names(Some(&[]), false).unwrap().is_empty());
         assert_eq!(names(Some(&[Asked { name: "OIL".into(), strength: Some(0.5), words: None }]), false).unwrap(), ["oil"]);
-        assert!(names(Some(&[ask("ink")]), false).unwrap_err().contains("Stable Diffusion XL"));
+        assert!(names(Some(&[ask("ink")]), false).unwrap_err().contains("Stable Diffusion"));
         assert_eq!(names(Some(&[ask("late")]), false).unwrap(), ["late"]);
         assert!(names(Some(&[ask("late")]), true).unwrap_err().contains("new pictures only"));
     }

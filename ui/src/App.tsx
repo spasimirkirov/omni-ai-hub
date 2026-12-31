@@ -34,7 +34,7 @@ import type { Service } from './types.ts';
 import { Button, cx } from './ui.tsx';
 
 const FIRST: [Place, string, LucideIcon][] = [['home', 'Home', House], ['providers', 'Providers', Blocks], ['play', 'Playground', FlaskConical], ['library', 'Library', Images], ['handbook', 'Handbook', BookOpen]];
-const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage', ChartColumn], ['status', 'Status', Gauge], ['settings', 'Settings', Settings]];
+const LAST: [Place, string, LucideIcon][] = [['connections', 'Connections', Link2], ['tools', 'Tools', Wrench], ['tasks', 'Active Tasks', ListTodo], ['downloads', 'Downloads', Download], ['usage', 'Usage & Costs', ChartColumn], ['status', 'Hardware Usage', Gauge], ['settings', 'Settings', Settings]];
 
 /** The menu is folded to its pictures. */
 const Narrow = createContext(false);
@@ -124,7 +124,8 @@ function Foot({ icon, name, onClick, dot, state }: { icon: LucideIcon; name: str
   return <><span role="img" {...on} className={cx('grid h-6 w-10 cursor-default place-items-center text-[12px]', dot)}>●{label}</span><Item here={false} icon={icon} name={name} onClick={onClick} /></>;
 }
 
-function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; go: (p: Place) => void; program: { id: string; n: number } | null }) {
+type Asked = { id: string; n: number } | null;
+function Frame({ place, wanted, go, program, tool }: { place: Place; wanted: Wanted; go: (p: Place) => void; program: Asked; tool: Asked }) {
   const { all } = useHub();
   const [narrow, setNarrow] = useState(() => localStorage.getItem('menu') === 'narrow');
   const running = `${all.running ? `Running on port ${all.port}` : 'Not running'} · ${all.version}`;
@@ -155,7 +156,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
         {narrow ? <div className="mt-1"><Item here={false} icon={Power} name="Close Omni AI Hub" onClick={() => void api.quit()} /></div> : <Button className="mt-2 w-full" title={all.stays ? 'Ends the app and its gateway. The ✕ of the window only hides it.' : undefined}
           onClick={() => void api.quit()}>Close Omni AI Hub</Button>}
       </nav>
-      <main className={cx('min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && place !== 'library' && '[scrollbar-gutter:stable]')}>
+      <main className={cx('rolls min-h-0 overflow-x-hidden overflow-y-auto', place !== 'play' && place !== 'library' && '[scrollbar-gutter:stable]')}>
         <Safe key={place}>
           {place === 'home' && <Home />}
           {place === 'handbook' && <Handbook />}
@@ -163,7 +164,7 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
           {place === 'providers' && <Providers wanted={wanted?.kind ?? null} chosen={wanted?.preset} />}
           {[...ABILITIES, ...RARE].map((a) => a === place && <Ability key={a} ability={a} />)}
           {place === 'connections' && <Connections key={program?.n} program={program?.id ?? null} />}
-          {place === 'tools' && <Tools />}
+          {place === 'tools' && <Tools key={tool?.n} wanted={tool?.id ?? null} />}
           {place === 'tasks' && <Tasks />}
           {place === 'downloads' && <DownloadsScreen />}
           {place === 'usage' && <Usage />}
@@ -181,24 +182,34 @@ function Frame({ place, wanted, go, program }: { place: Place; wanted: Wanted; g
 export default function App() {
   const [place, setPlace] = useState<Place>('home');
   const [wanted, setWanted] = useState<Wanted>(null);
-  const [program, setProgram] = useState<{ id: string; n: number } | null>(null);
+  const [program, setProgram] = useState<Asked>(null);
+  const [tool, setTool] = useState<Asked>(null);
   const go = useCallback((to: Place, kind?: Service, preset?: string) => {
     setWanted(kind ? { kind, ...(preset && { preset }) } : null);
     setProgram(null);
+    setTool(null);
     setPlace(to);
   }, []);
-  // A program asked for its own page.
+  // A program asked for a page. The Hub keeps it until it is taken: a window that is just opening does not hear the first call.
   useEffect(() => {
-    const heard = listen<string | null>('open', ({ payload }) => {
+    const take = () => void api.going().then((payload) => {
       if (!payload) return;
       // Or where the model for something is chosen.
       const ability = payload.startsWith('ability:') ? payload.slice(8) : '';
       const page = ability === 'compact' ? 'chat' : [...ABILITIES, ...RARE].find((a) => a === ability);
       if (ability) { go(page ?? 'home'); return; }
+      if (payload.startsWith('place:')) { go(payload.slice(6) as Place); return; }
+      if (payload.startsWith('tool:')) {
+        go('tools');
+        setTool((before) => ({ id: payload.slice(5), n: (before?.n ?? 0) + 1 }));
+        return;
+      }
       setProgram((before) => ({ id: payload, n: (before?.n ?? 0) + 1 }));
       setPlace('connections');
     });
+    const heard = listen('open', take);
+    void heard.then(take);
     return () => void heard.then((stop) => stop());
   }, [go]);
-  return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} program={program} /><Asking /></HubProvider>;
+  return <HubProvider go={go}><Frame place={place} wanted={wanted} go={go} program={program} tool={tool} /><Asking /></HubProvider>;
 }

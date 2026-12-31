@@ -276,7 +276,33 @@ pub struct ModelFile {
     pub name: String,
     pub path: String,
     pub size: u64,
-    pub lora: bool,
+    /// "model", "LoRA", "text encoder" or "VAE".
+    pub kind: &'static str,
+}
+
+impl ModelFile {
+    fn at(kind: &'static str, name: &str, path: &Path) -> ModelFile {
+        ModelFile { name: name.into(), path: path.display().to_string(), size: path.metadata().map_or(0, |m| m.len()), kind }
+    }
+}
+
+type Part = (&'static str, String, PathBuf);
+
+/// The text encoders and VAEs that none of the models that stay needs. `written`: all workflows; what they name is needed too.
+fn spare(parts: &[Part], stay: &[&(String, PathBuf)], written: &str) -> Vec<ModelFile> {
+    let last = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
+    let same = |a: &str, b: &str| recipes::same_model(&recipes::id_of(&last(a)), &recipes::id_of(&last(b)));
+    // Which set each belongs to. Of one we do not know, nobody can say what it needs: then all stay.
+    let mut needed = vec![];
+    for (model, _) in stay {
+        let mut sets = comfy_get::PACKS.iter().filter(|p| p.files.iter().any(|f| f.folder == "diffusion_models" && same(&f.name, model))).peekable();
+        if sets.peek().is_none() {
+            return vec![];
+        }
+        needed.extend(sets.flat_map(|p| &p.files).map(|f| f.name.as_str()));
+    }
+    let known = |name: &str| stay.is_empty() || comfy_get::PACKS.iter().flat_map(|p| &p.files).any(|f| same(&f.name, name));
+    parts.iter().filter(|(_, name, _)| known(name) && !needed.iter().any(|n| same(n, name)) && !written.contains(&last(name))).map(|(kind, name, path)| ModelFile::at(kind, name, path)).collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -288,18 +314,17 @@ pub struct ModelFiles {
     pub workflows: Vec<String>,
 }
 
-/// The files of a model, both halves of a big Wan, and the LoRAs nothing else can use.
-fn goes_with(model: &str, whole: &[(String, PathBuf)], loras: &[crate::comfy_loras::Lora], flows: &[(String, String)]) -> ModelFiles {
+/// The files of a model, both halves of a big Wan, and the LoRAs, the text encoder and the VAE nothing else can use.
+fn goes_with(model: &str, whole: &[(String, PathBuf)], parts: &[Part], written: &str, loras: &[crate::comfy_loras::Lora], flows: &[(String, String)]) -> ModelFiles {
     let id = |name: &str| recipes::id_of(name);
     let other_half = model.replace("high_noise", "low_noise");
     let (its, others): (Vec<_>, Vec<_>) = whole.iter().partition(|(name, _)| id(name) == model || id(name) == other_half);
-    let one = |name: &str, path: &Path, lora| ModelFile { name: name.into(), path: path.display().to_string(), size: path.metadata().map_or(0, |m| m.len()), lora };
-    let mut files: Vec<ModelFile> = its.iter().map(|(name, path)| one(name, path, false)).collect();
+    let mut files: Vec<ModelFile> = its.iter().map(|(name, path)| ModelFile::at("model", name, path)).collect();
     let last = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
     let workflows = flows.iter().filter(|(text, _)| its.iter().any(|(name, _)| text.contains(&last(name)))).map(|(_, name)| name.clone()).collect();
     let mut shared = vec![];
     if let Some(base) = crate::comfy_loras::surely(model).filter(|_| !files.is_empty()) {
-        let fit: Vec<_> = loras.iter().filter(|l| l.base == base).filter_map(|l| Some(one(&l.file, l.path.as_deref()?, true))).collect();
+        let fit: Vec<_> = loras.iter().filter(|l| l.base == base).filter_map(|l| Some(ModelFile::at("LoRA", &l.file, l.path.as_deref()?))).collect();
         shared = others.iter().map(|(name, _)| id(name)).filter(|m| crate::comfy_loras::base_of(m) == base).collect();
         shared.dedup();
         if fit.is_empty() {
@@ -307,6 +332,9 @@ fn goes_with(model: &str, whole: &[(String, PathBuf)], loras: &[crate::comfy_lor
         } else if shared.is_empty() {
             files.extend(fit);
         }
+    }
+    if !files.is_empty() {
+        files.extend(spare(parts, &others, written));
     }
     ModelFiles { files, shared, workflows }
 }
@@ -606,30 +634,75 @@ impl Comfy {
     /// All that goes with a model when it is deleted, and why something stays.
     pub async fn files_of(&self, provider: &Provider, model: &str) -> Result<ModelFiles, String> {
         let copy = if self.is_mine(provider) { self.chosen().await } else { None }.ok_or("Choose the folder of your ComfyUI under Setup first.")?;
-        let whole = tokio::task::spawn_blocking(move || crate::comfy_disk::models_at(&copy.model_folders(), &copy.settings())).await.map_err(|e| e.to_string())?;
-        let flows = self.workflows().into_iter().filter_map(|name| Some((self.read_workflow(&name).ok()?.to_string(), name))).collect::<Vec<_>>();
-        Ok(goes_with(model, &whole, &self.loras(provider).await, &flows))
+        let (whole, parts, written, flows) = self.disk_of(copy).await?;
+        Ok(goes_with(model, &whole, &parts, &written, &self.loras(provider).await, &flows))
     }
 
-    /// `paths`: what the user has seen and agreed to. Nothing else is touched, whatever is there now.
-    pub async fn delete_model(&self, provider: &Provider, model: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    #[allow(clippy::type_complexity)]
+    async fn disk_of(&self, copy: Copy) -> Result<(Vec<(String, PathBuf)>, Vec<Part>, String, Vec<(String, String)>), String> {
+        let flows = self.workflows().into_iter().filter_map(|name| Some((self.read_workflow(&name).ok()?.to_string(), name))).collect::<Vec<_>>();
+        let (whole, parts, theirs) = tokio::task::spawn_blocking(move || {
+            let (folders, settings) = (copy.model_folders(), copy.settings());
+            (crate::comfy_disk::models_at(&folders, &settings), crate::comfy_disk::parts_at(&folders, &settings), crate::comfy_disk::texts(&copy.flows(), 0))
+        }).await.map_err(|e| e.to_string())?;
+        let written = flows.iter().map(|(text, _)| text.as_str()).chain([theirs.as_str()]).collect();
+        Ok((whole, parts, written, flows))
+    }
+
+    /// Text encoders and VAEs left behind by models that are gone.
+    pub async fn left_over(&self, provider: &Provider) -> Result<Vec<ModelFile>, String> {
+        let Some(copy) = (if self.is_mine(provider) { self.chosen().await } else { None }) else { return Ok(vec![]) };
+        let (whole, parts, written, _) = self.disk_of(copy).await?;
+        Ok(spare(&parts, &whole.iter().collect::<Vec<_>>(), &written))
+    }
+
+    /// `paths`: what the user has seen. What is needed again by now stays.
+    pub async fn delete_left_over(&self, provider: &Provider, paths: &[String]) -> Result<(), String> {
+        self.may_delete()?;
+        let going = self.left_over(provider).await?.into_iter().filter(|f| paths.contains(&f.path)).collect();
+        self.erase(provider, going).await.map(drop)
+    }
+
+    fn may_delete(&self) -> Result<(), String> {
         if self.is_working() {
             return Err("ComfyUI is making a picture or a video now. Delete it when that is ready.".into());
         }
         if self.downloads.view().iter().any(|j| j.problem.is_none()) {
             return Err("Something is being downloaded for ComfyUI now. Delete it when that is ready.".into());
         }
+        Ok(())
+    }
+
+    /// Only LoRAs, by their ids.
+    pub async fn delete_loras(&self, provider: &Provider, ids: &[String]) -> Result<(), String> {
+        self.may_delete()?;
+        let going: Vec<ModelFile> = self.loras(provider).await.into_iter().filter(|l| ids.contains(&l.id))
+            .filter_map(|l| Some(ModelFile { path: l.path?.display().to_string(), name: l.file, size: l.size, kind: "LoRA" })).collect();
+        if going.is_empty() {
+            return Err("These files are not there any more, or they are on another computer.".into());
+        }
+        self.erase(provider, going).await.map(drop)
+    }
+
+    /// `paths`: what the user has seen and agreed to. Nothing else is touched, whatever is there now.
+    pub async fn delete_model(&self, provider: &Provider, model: &str, paths: &[String]) -> Result<Vec<String>, String> {
+        self.may_delete()?;
         let going: Vec<ModelFile> = self.files_of(provider, model).await?.files.into_iter().filter(|f| paths.contains(&f.path)).collect();
-        if !going.iter().any(|f| !f.lora) {
+        if !going.iter().any(|f| f.kind == "model") {
             return Err("The files of this model are not there any more.".into());
         }
+        self.erase(provider, going).await
+    }
+
+    /// Gives the ids of the LoRAs among them.
+    async fn erase(&self, provider: &Provider, going: Vec<ModelFile>) -> Result<Vec<String>, String> {
         // Windows does not delete a file that is in use.
         self.rest(Some(provider)).await;
         let kept = self.lora_pictures();
         let (mut gone, mut stayed) = (vec![], vec![]);
         for file in going {
             match std::fs::remove_file(&file.path) {
-                Ok(()) if file.lora => {
+                Ok(()) if file.kind == "LoRA" => {
                     let id = recipes::id_of(&file.name);
                     let _ = std::fs::remove_file(crate::comfy_loras::own_picture(&kept, &id));
                     gone.push(id);
@@ -915,7 +988,6 @@ impl Comfy {
         *self.working.lock().unwrap() > 0
     }
 
-    /// After so many idle minutes our copy ends.
     /// Looks at one that runs already; it is not started for this, and its rest is not put off.
     pub async fn notice_new(&self) {
         let Some(provider) = mine(&self.store.config()).cloned() else { return };
@@ -929,12 +1001,27 @@ impl Comfy {
         }
     }
 
+    /// After so many idle minutes our copy ends.
     pub async fn rest_when_idle(&self, minutes: u64) {
         let idle = !self.is_working();
         let mut up = self.up.lock().await;
         if idle && minutes > 0 && up.as_ref().is_some_and(|u| !u.open && u.asked.elapsed() > Duration::from_secs(minutes * 60)) {
             info!("ComfyUI on port {} ends: nobody asks for it", up.as_ref().map_or(0, |u| u.port));
             up.take();
+        }
+    }
+
+    /// No open program needs it: our copy ends. One the user opened stays and only forgets its models.
+    pub async fn not_needed(&self) {
+        let mut up = self.up.lock().await;
+        if self.is_working() {
+            return;
+        }
+        if up.as_ref().is_some_and(|u| !u.open) {
+            info!("ComfyUI ends: the programs that used it are closed");
+            up.take();
+        } else if let Some(provider) = mine(&self.store.config()) {
+            self.free(provider).await;
         }
     }
 

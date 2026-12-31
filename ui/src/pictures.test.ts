@@ -9,7 +9,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
   const done: unknown[] = [];
   const w: World = {
     view: async () => ({ folder, sets: [set('fox'), set('huge', { fit: 'too_big' }), set('here', { missing: 0 })] }) as unknown as ComfyView,
-    readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], look: async () => ({ name: 'x.safetensors', repo: 'me/x', page: '', kind: 'Stable Diffusion XL', license: 'mit', size: 2 ** 33, fit: 'fits' }), getAddress: async (a) => { done.push(a); return 'comfyui/x'; }, film: async (body) => { done.push(body); return ['v.mp4']; },
+    readyFilms: async () => [{ id: 'comfyui/wan', local: true }, { id: 'far/film', local: false }], film: async (body) => { done.push(body); return ['v.mp4']; },
     ready: async () => [{ id: 'comfyui/here-file', local: true }, { id: 'openai/gpt-image', local: false }],
     allow: async (title, text) => { done.push([title, text]); return true; }, get: async (id) => { done.push(id); return `comfyui/${id}-file`; },
     makesNew: async () => true, make: async (body, change) => { done.push([body, change]); return ['a.png']; }, picture: async (which) => [which === 'original' ? 'data:first' : 'data:last'], meant: () => true, see: async (paths) => paths.map((p) => `data:${p}`), ...more,
@@ -17,7 +17,7 @@ function world(more: Partial<World> = {}, folder = 'D:\\ComfyUI') {
   return { w, done };
 }
 
-const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, new_only: false, helper: false, ...more });
+const lora = (id: string, of: string, more: Partial<Lora> = {}): Lora => ({ id, for: of, on: false, strength: 1, words: '', about: '', triggers: [], picture: false, size: 0, new_only: false, helper: false, ...more });
 const INK = [lora('ink', 'z', { about: 'Ink drawings', triggers: ['ink style', 'red ink'] }), lora('late', 'z', { new_only: true, on: true }), lora('walk', 'wan')];
 
 test('a chat model reads what is here, and which are for new pictures only', () => {
@@ -80,7 +80,7 @@ test('the model hears what is ready and what it can get', async () => {
 
 test('without a ComfyUI the user is told where to choose it', async () => {
   assert.match(JSON.parse((await usePictures('picture_models', {}, world({}, '').w)).text).note, /Providers/);
-  for (const [name, input] of [['download_picture_model', { id: 'fox' }], ['download_from_address', { address: 'https://a' }]] as const) {
+  for (const [name, input] of [['download_picture_model', { id: 'fox' }]] as const) {
     const { w, done } = world({}, '');
     assert.match((await usePictures(name, input, w)).text, /choose their ComfyUI/);
     assert.deepEqual(done, []);
@@ -186,15 +186,6 @@ test('a video is made here from a picture, online only from words and after a ye
   assert.deepEqual(online.done[1], { model: 'far/film', prompt: 'it runs' });
   assert.equal((await usePictures('make_video', { prompt: 'it runs', model: 'far/film', start: 'last' }, world().w)).failed, true);
   assert.match((await usePictures('make_video', { prompt: 'x' }, world({ readyFilms: async () => [] }).w)).text, /No model for videos/);
-});
-
-test('a model by its address is always asked for, and said to be unchecked', async () => {
-  const yes = world();
-  assert.match((await usePictures('download_from_address', { address: 'https://a' }, yes.w)).text, /comfyui\/x/);
-  assert.match(String((yes.done[0] as string[])[1]), /from me\/x .*mit.*has not checked/s);
-  const no = world({ allow: async () => false });
-  assert.equal((await usePictures('download_from_address', { address: 'https://a' }, no.w)).failed, true);
-  assert.deepEqual(no.done, []);
 });
 
 test('a model that only changes pictures gets the one the user works on, also when a new one was asked for', async () => {

@@ -246,6 +246,79 @@ pub fn address(state: &AppState, engine: &str) -> Option<(String, String)> {
     Some(place(state, &provider))
 }
 
+fn provider_of<'a>(config: &'a Config, full: &str) -> Option<&'a Provider> {
+    config.provider(full.split_once('/')?.0).filter(|p| p.is_here())
+}
+
+/// Is it answering, or making something?
+pub fn at_work(state: &Shared, full: &str) -> bool {
+    let config = state.store.config();
+    let draws = provider_of(&config, full).is_some_and(|p| p.preset == crate::comfy::PRESET);
+    state.room.answers(full) || draws && state.comfy.get().is_some_and(|c| c.is_working())
+}
+
+/// No program needs it any more: it leaves the memory of this computer, but never while it is at work.
+/// `beside`: another model of the same provider is needed.
+pub async fn release(state: &Shared, full: &str, beside: bool) {
+    drop(state.room.coming.lock().await);
+    let config = state.store.config();
+    let Some(provider) = provider_of(&config, full) else { return };
+    if engine_here(&config, provider).is_some() {
+        // Who turned this off looks after the models alone.
+        if !config.settings.make_room {
+            return;
+        }
+        // It may have left for a picture: then it does not come back after it.
+        state.room.lent.lock().unwrap().moved.retain(|m| m.0.full != full);
+        let known: HashSet<Model> = state.room.used.lock().unwrap().values().flatten().filter(|m| m.full == full).cloned().collect();
+        for old in known {
+            if !state.room.busy(&old) {
+                unload(state, &old).await;
+            }
+        }
+    } else if beside {
+        // ComfyUI and a voice are one program for all their models.
+    } else if provider.preset == crate::comfy::PRESET {
+        if let Some(comfy) = state.comfy.get() {
+            comfy.not_needed().await;
+        }
+    } else if let Some(speech) = state.speech.get() {
+        state.room.lent.lock().unwrap().voices.retain(|v| *v != provider.preset);
+        speech.leave(&provider.preset);
+    }
+}
+
+/// A quiet conversation goes on: Ollama counts its minutes again.
+pub async fn stay(state: &Shared, full: &str) {
+    let known: HashSet<Model> = state.room.used.lock().unwrap().values().flatten().filter(|m| m.full == full && m.engine == "ollama").cloned().collect();
+    // While the card is lent to ComfyUI it is not loaded, and comes back by itself.
+    if !state.store.config().settings.make_room || state.room.lent.lock().unwrap().making > 0 {
+        return;
+    }
+    for model in known {
+        if let Some((root, _)) = address(state, "ollama") {
+            graphics::load_ollama(&state.client, &root, &model.id).await;
+        }
+    }
+}
+
+/// A conversation begins: what it needs is loaded before the first word.
+pub async fn warm(state: Shared, kind: String, full: String, context: Option<u64>) {
+    let config = state.store.config();
+    let Some(provider) = provider_of(&config, &full) else { return };
+    // The first question comes in its turn, after the picture.
+    if state.pal() || state.comfy.get().is_some_and(|c| c.is_working()) {
+        return;
+    }
+    if kind == "chat" {
+        if engine_here(&config, provider).is_some() {
+            choose_sized(state.clone(), kind, full, context).await;
+        }
+    } else if let Some(speech) = state.speech.get() {
+        speech.warm(&provider.preset).await;
+    }
+}
+
 async fn unload(state: &Shared, old: &Model) -> bool {
     let Some((root, key)) = address(state, old.engine) else { return false };
     let step = state.doings.begin("", format!("Unloading {} from {}", old.id, graphics::title(old.engine)));
@@ -256,7 +329,7 @@ async fn unload(state: &Shared, old: &Model) -> bool {
     // One that is gone already is refused too: either way it is not looked after any more.
     state.room.forget(old);
     if done.is_ok() {
-        info!("{} leaves the graphics card: another model does its work now", old.full);
+        info!("{} leaves the memory", old.full);
     }
     let good = done.is_ok();
     step.end(good);
@@ -606,7 +679,7 @@ pub async fn choose_sized(state: Shared, ability: String, full: String, context:
             step.end(comfy.make(&provider, &model, wish, &[]).await.is_ok());
         }
         // Piper is there in a second, and another voice of it may not be downloaded yet.
-        engine @ ("kokoro" | "supertonic" | "moss" | "kitten" | "whisper" | "parakeet" | "cohere-nano") => {
+        engine @ ("pocket" | "kokoro" | "supertonic" | "moss" | "kitten" | "whisper" | "parakeet" | "cohere-nano") => {
             let Some(speech) = state.speech.get() else { return };
             if config.settings.make_room {
                 let hearing = crate::speech::HEARING;

@@ -5,7 +5,7 @@ import { gigabytes } from '../live.ts';
 import { Tabs } from '../Sections.tsx';
 import { AllSwitches } from '../Table.tsx';
 import type { ToolDraft, ToolOffer, ToolServer, ToolsView } from '../types.ts';
-import { Button, Card, Confirm, Field, Input, Link, Linked, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
+import { Button, Card, Confirm, cx, Field, Input, Link, Linked, Mark, Modal, Note, Screen, TextArea, Toast, Toggle } from '../ui.tsx';
 
 const runs = (o: ToolOffer) => o.url || [o.program, ...o.args].join(' ');
 
@@ -27,12 +27,15 @@ interface Doing {
 }
 
 /** An installed tool. Its line keeps its height: only the words and the buttons change. */
-function Line({ server, doing }: { server: ToolServer; doing: Doing }) {
+const intoView = (li: HTMLElement | null) => li?.scrollIntoView({ block: 'nearest' });
+
+function Line({ server, doing, here }: { server: ToolServer; doing: Doing; here: boolean }) {
   const { state, problem } = server.status;
   const busy = state === 'downloading' || state === 'starting';
   const slot = 'w-24 !px-2';
   return (
-    <li className="flex h-[72px] items-center gap-3 border-t border-line first:border-0">
+    <li ref={here ? intoView : undefined} aria-current={here || undefined}
+      className={cx('flex h-[72px] items-center gap-3 border-t border-line first:border-0', here && '-mx-2 rounded-lg bg-raised px-2 outline-2 outline-accent')}>
       <Mark name={server.name} />
       <span className="min-w-0 flex-1" title={server.runs}>
         <b className="block truncate">{server.name}</b>
@@ -187,8 +190,8 @@ const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3';
 let last: ToolsView | null = null;
 
 /** Tools a model may use in the chat. Nothing is built in: each one is added by the user here. */
-export default function Tools() {
-  const [view, setView] = useState(last);
+export default function Tools({ wanted }: { wanted: string | null }) {
+  const [view, setView] = useState(wanted ? null : last);
   const [error, setError] = useState('');
   const [offer, setOffer] = useState<{ offer: ToolOffer; checked: boolean } | null>(null);
   const [removing, setRemoving] = useState<ToolServer | null>(null);
@@ -203,6 +206,16 @@ export default function Tools() {
   const [found, setFound] = useState<ToolOffer[] | null>(null);
   const [searching, setSearching] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  // A program sent the user to one tool: what is left to do for it opens by itself, once.
+  const [asked, setAsked] = useState(wanted);
+  const wish = asked && view ? view.servers.find((s) => s.id === asked || s.ready === asked) : undefined;
+  useEffect(() => {
+    if (!asked || !view) return;
+    setAsked(null);
+    if (wish?.status.state === 'set_up') setSetting(wish);
+    const ready = !wish && view.ready.find((o) => o.id === asked);
+    if (ready) { setOpened('ready'); setOffer({ offer: ready, checked: true }); }
+  }, [asked, view, wish]);
   const look = useCallback(() => api.toolsView().then((seen) => { last = seen; setView(seen); }, (e) => setError(api.errorText(e))), []);
   useEffect(() => {
     void look();
@@ -241,7 +254,7 @@ export default function Tools() {
         { id: 'search', title: 'Search for more', icon: Search }, { id: 'own', title: 'Add your own', icon: Plus },
       ]}>
         {tab === 'yours' && (view.servers.length > 0
-          ? <Card className="!py-1">{view.servers.length > 1 && <div className="flex justify-end border-b border-line py-2"><AllSwitches rows={view.servers} onSwitch={(ids, on) => act(async () => { for (const id of ids) await api.toolsSwitch(id, on); })} /></div>}<ul>{view.servers.map((s) => <Line key={s.id} server={s} doing={doing} />)}</ul></Card>
+          ? <Card className="!py-1">{view.servers.length > 1 && <div className="flex justify-end border-b border-line py-2"><AllSwitches rows={view.servers} onSwitch={(ids, on) => act(async () => { for (const id of ids) await api.toolsSwitch(id, on); })} /></div>}<ul>{view.servers.map((s) => <Line key={s.id} here={!!wanted && (s.id === wanted || s.ready === wanted)} server={s} doing={doing} />)}</ul></Card>
           : <div className="grid place-items-center gap-3 py-16 text-muted"><Wrench size={28} aria-hidden /><p>Nothing is installed yet.</p><Button look="main" onClick={() => setOpened('ready')}>See what is ready to install</Button></div>)}
         {tab === 'ready' && <ul className={GRID}>{view.ready.filter((o) => !o.on_request).map((o) => <Offered key={o.id} offer={o} server={of(o)} doing={doing} onInstall={() => setOffer({ offer: o, checked: true })} />)}</ul>}
         {tab === 'search' && <div className="flex flex-col gap-4">

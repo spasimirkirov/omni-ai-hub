@@ -155,11 +155,6 @@ fn parts(family: Family, file: &str, files: &Files) -> Result<Parts, &'static st
     })
 }
 
-/// Would a checkpoint with this name be offered for pictures?
-pub fn makes_pictures(checkpoint: &str) -> bool {
-    family("checkpoints", checkpoint).is_some()
-}
-
 /// "folder/file" of everything that can make pictures here, and what is missing for the rest.
 pub fn offered(files: &Files) -> (Vec<String>, Vec<(String, &'static str)>) {
     let (mut ready, mut missing) = (Vec::new(), Vec::new());

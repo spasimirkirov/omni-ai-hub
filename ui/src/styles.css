@@ -50,6 +50,8 @@
   .slider::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--ink); border: 3px solid var(--accent); }
   .thin::-webkit-scrollbar { width: 6px; }
   .thin::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+  /* What scrolls for long gets a layer of its own. Without a solid ground, at a scale of 100%, it has none, and WebView2 may leave old pieces on the screen. */
+  .rolls { background-color: var(--bg); will-change: scroll-position; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 }

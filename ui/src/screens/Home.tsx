@@ -25,8 +25,8 @@ export function Requests({ rows }: { rows: Row[] }) {
     { id: 'at', title: 'Time', by: (r) => r.at, biggest: true, className: 'w-24', cell: (r) => <span className="block truncate text-[13px] text-muted" title={clock(r.at)}>{clock(r.at)}</span> },
     { id: 'app', title: 'App', by: (r) => appName(all.apps, r.app).toLowerCase(), className: 'w-28', cell: (r) => <span className="block truncate" title={appName(all.apps, r.app)}>{appName(all.apps, r.app)}</span> },
     { id: 'model', title: 'Model', by: model, cell: (r) => <span className="block truncate" title={model(r)}>{r.alias && <b>{r.alias} → </b>}{model(r)}</span> },
-    { id: 'kind', title: 'Kind', by: (r) => SERVICE_LABELS[r.kind] ?? r.kind, className: 'w-28 max-[1000px]:hidden', cell: (r) => <span className="block truncate">{SERVICE_LABELS[r.kind] ?? r.kind}</span> },
-    { id: 'tokens', title: 'In / out', by: (r) => (r.input === null ? r.units : r.input + (r.output ?? 0)), right: true, biggest: true, className: 'w-32 max-[1000px]:hidden', cell: said },
+    { id: 'kind', title: 'Kind', by: (r) => SERVICE_LABELS[r.kind] ?? r.kind, className: 'w-28 @max-[700px]:hidden', cell: (r) => <span className="block truncate">{SERVICE_LABELS[r.kind] ?? r.kind}</span> },
+    { id: 'tokens', title: 'In / out', by: (r) => (r.input === null ? r.units : r.input + (r.output ?? 0)), right: true, biggest: true, className: 'w-32 @max-[700px]:hidden', cell: said },
     { id: 'took', title: 'Took', by: (r) => r.total_ms, right: true, biggest: true, className: 'w-20', cell: (r) => seconds(r.total_ms) },
     { id: 'cost', title: 'Cost', by: (r) => r.cost_nano, right: true, biggest: true, className: 'w-28', cell: (r) => (r.error ? <span className="block truncate text-bad" title={r.error.replaceAll('_', ' ')}>✕ {r.error.replaceAll('_', ' ')}</span> : money(r.cost_nano)) },
   ]} />;

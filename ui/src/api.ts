@@ -2,7 +2,7 @@
 // A provider's key never comes back here, only its last four characters.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  Alias, AppEntry, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, AtAddress, CivitaiView, ComfyView, FoundLora, FoundModel, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
+  Alias, AppEntry, ModelFile, ModelFiles, Doing, Download, Status, ChatEntry, Shelf, CivitaiView, ComfyView, FoundLora, FoundModel, RatedView, LoraWanted, HuggingFaceView, LorasView, Takes, Market, MarketFlow, FlowPlan, FlowSource, OwnVoice, SpeechShelf, SpeechView, ToolDraft, ToolOffer, ToolSaid, ToolsView, Everything, Found, KeyChange, OfferedModel, Played, Preset, Program, Provider, ProviderDraft, Report, Row, Service, UsageFilter,
 } from './types.ts';
 import type { Speaking } from './voices.ts';
 
@@ -22,10 +22,6 @@ export const deleteAlias = (name: string) => invoke<void>('delete_alias', { name
 export const useModel = (ability: Service | 'compact', models: string[]) => invoke<void>('use_model', { ability, models });
 export const switchModel = (ability: Service, model: string, on: boolean, offers: Service[]) => invoke<void>('switch_model', { ability, model, on, offers });
 export const switchModels = (ability: Service, models: string[], on: boolean) => invoke<void>('switch_models', { ability, models, on });
-/** Reads the folders with models again. */
-export const addressLook = (address: string) => invoke<AtAddress>('address_look', { address });
-/** The download is called "address" in the view of ComfyUI. */
-export const addressGet = (address: string) => invoke<string>('address_get', { address });
 export const comfyView = () => invoke<ComfyView>('comfy_view');
 /** Starts the ComfyUI in this folder and turns on its models; '' uses the one that runs. */
 export const comfyUse = (folder: string) => invoke<Provider>('comfy_use', { folder });
@@ -57,8 +53,9 @@ export const modelOptions = (model: string) => invoke<Takes>('model_options', { 
 /** As base64; null when it has none. */
 export const loraPicture = (id: string) => invoke<string | null>('lora_picture', { id });
 export const loraPictureSet = (id: string, base64: string) => invoke<void>('lora_picture_set', { id, base64 });
-export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base: string }) => invoke<void>('lora_set', { id, chosen });
+export const loraSet = (id: string, chosen: { on: boolean; strength: number; words: string; base?: string }) => invoke<void>('lora_set', { id, chosen });
 /** The user chooses files on this computer for one kind of model; nothing is given back when they close the window. */
+export const lorasDelete = (ids: string[]) => invoke<void>('loras_delete', { ids });
 export const loraAdd = (base: string) => invoke<{ id: string; for: string }[]>('lora_add', { base });
 export const civitaiView = () => invoke<CivitaiView>('civitai_view');
 export const civitaiSave = (address: string, key: string, remove = false) => invoke<string>('civitai_save', { address, key, remove });
@@ -71,6 +68,8 @@ export const civitaiSignOut = () => invoke<void>('civitai_sign_out');
 export const loraSearch = (wanted: LoraWanted) => invoke<{ found: FoundLora[]; next: string }>('lora_search', { wanted });
 export const loraGet = (from: string, base: string, id: string) => invoke<string>('lora_get', { from, base, id });
 export const lorasFolder = () => invoke<void>('loras_folder');
+export const comfyLeftOver = () => invoke<ModelFile[]>('comfy_left_over');
+export const comfyLeftOverDelete = (paths: string[]) => invoke<void>('comfy_left_over_delete', { paths });
 export const comfyModelFiles = (id: string) => invoke<ModelFiles>('comfy_model_files', { id });
 /** Only the files the user has seen and agreed to. */
 export const comfyModelDelete = (id: string, paths: string[]) => invoke<void>('comfy_model_delete', { id, paths });
@@ -78,6 +77,10 @@ export const comfyDeleteWorkflow = (name: string) => invoke<void>('comfy_delete_
 /** Keeps what was made as a file, in a folder named by the start of the session. Gives its path. */
 export const keepMade = (kind: 'images' | 'videos' | 'uploads', session: string, base64: string) => invoke<string>('keep_made', { kind, session, base64 });
 export const speechView = (engine: string) => invoke<SpeechView>('speech_view', { engine });
+export const speechShelf = (engine: string, language: string) => invoke<SpeechShelf>('speech_shelf', { engine, language });
+export const speechGetVoices = (engine: string, language: string, voices: string[]) => invoke<void>('speech_get_voices', { engine, language, voices });
+/** `voice` '': the whole language. */
+export const speechDropVoice = (engine: string, language: string, voice: string) => invoke<void>('speech_drop_voice', { engine, language, voice });
 /** Ends when it was tried there. */
 export const speechRunOn = (engine: string, device: string) => invoke<void>('speech_run_on', { engine, device });
 /** '' = found out from the recording. */
@@ -93,11 +96,17 @@ export const setVoice = (provider: string, language: string, voice: string) => i
 /** Those of `ids` that are on, with their full names. */
 export const modelsReady = (ids: string[]) => invoke<Record<string, string>>('models_ready', { ids });
 export const modelsFind = (wanted: { service: string; words: string; newest: boolean; fits: boolean; next: string }) => invoke<{ found: FoundModel[]; next: string }>('models_find', { wanted });
+export const modelsRated = (refresh: boolean) => invoke<RatedView>('models_rated', { refresh });
+export const modelsLicences = (ids: string[]) => invoke<Record<string, string>>('models_licences', { ids });
 export const modelGet = (id: string) => invoke<string>('model_get', { id });
 export const ownVoices = () => invoke<OwnVoice[]>('own_voices');
 export const learnVoice = async (name: string, file: File) => invoke<string>('learn_voice', { name, recording: await base64Of(file) });
 export const forgetVoice = (id: string) => invoke<void>('forget_voice', { id });
 export const speechLanguage = (language: string) => invoke<void>('speech_language', { language });
+/** The programs that are open, and what they need now; null: they do not say. */
+export const programsOpen = () => invoke<{ app: string; needs: string[] | null }[]>('programs_open');
+/** Where a program wants the window to go; told once. */
+export const going = () => invoke<string | null>('going');
 export const toolsView = () => invoke<ToolsView>('tools_view');
 /** What would be added; `toolsAdd` then adds it. */
 export const toolsRead = (text: string) => invoke<ToolDraft[]>('tools_read', { text });

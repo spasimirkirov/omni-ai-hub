@@ -37,6 +37,7 @@ const CHAPTERS: Chapter[] = [
     tips: [
       'To use tools, the model must be able to call them. The ones above can.',
       'For more, open Ollama or LM Studio under Providers and press Get models: it looks on Hugging Face and shows what fits your graphics card.',
+      'With scores, on the same page, compares models: how much each knows and how freely it answers. Uncensored means that it refuses less, not that it knows more: look at both columns.',
       'A model that thinks first is better at hard questions and slower at simple ones.',
       'How much it can keep in mind is its context. A bigger one takes more memory of the card.',
     ],
@@ -62,8 +63,6 @@ const CHAPTERS: Chapter[] = [
       { need: 'Photos and people', name: 'Z-Image Turbo', get: 'comfyui/z-image-turbo', why: 'Also text in the picture. Only new pictures.', size: '14.6 GB', from: ['comfyui'] },
       { need: 'Posters and long texts', name: 'Qwen Image 2.1 Turbo', get: 'comfyui/qwen-image-2.1-turbo', size: '17.3 GB', from: ['comfyui'] },
       { need: 'Exact changes, the same person stays the same', name: 'Qwen Image Edit 2511', get: 'comfyui/qwen-image-edit-2511', why: 'Big and slower.', size: '31 GB', from: ['comfyui'] },
-      { need: 'Anime', name: 'Animagine XL 4.0', get: 'comfyui/animagine-xl-4', size: '6.9 GB', from: ['comfyui'] },
-      { need: 'Small card', name: 'Stable Diffusion XL', get: 'comfyui/sdxl', why: 'The classic, with thousands of styles.', size: '6.9 GB', from: ['comfyui'] },
     ],
     online: [
       { need: 'Quick drafts', name: 'FLUX Klein', from: ['openrouter', 'deepinfra'] },
@@ -82,9 +81,9 @@ const CHAPTERS: Chapter[] = [
       'A seed is the number a picture grows from. Press it under a picture you like: the same seed with the same words gives the same picture, so you can change one thing at a time.',
       'Text to Image, Image Edit, Upscale, ControlNet: Providers, ComfyUI, Get workflows. Choose what it does, press Look and set up, and the Hub shows and gets the files it needs.',
       'Video packs, on the same page, are a video model with LoRAs that go with it: camera moves, effects and styles. Look inside, take away what you do not want, and press once.',
-      'Delete, beside a model under Models, removes its files from your disk, with the LoRAs that only it can use. You see the whole list first.',
+      'Delete, beside a model under Models, removes its files from your disk, with the LoRAs, the text encoder and the VAE that only it uses. You see the whole list first. One LoRA is deleted with the bin beside it, under LoRAs.',
       'You have a LoRA of your own? Providers, ComfyUI, LoRAs: press Add a LoRA under the model it is for and choose the file. In the Playground the same button is in the settings on the right.',
-      'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it after 15 quiet minutes.'],
+      'The sizes are all files together, on the disk. Not all of it is on the card at the same time.', 'The Hub starts ComfyUI by itself and closes it when nobody has used it for a while, or when the last program that used it closes.'],
   },
   {
     id: 'tts',
@@ -95,13 +94,14 @@ const CHAPTERS: Chapter[] = [
       { need: 'One voice in every language', name: 'Supertonic', get: 'supertonic/supertonic-3', why: '31 languages, Bulgarian too.', size: '0.4 GB', from: ['supertonic'], best: true },
       { need: 'Characters', name: 'Kitten', get: 'kitten/kitten-tts-2-mini', why: '73 voices in 16 languages: a grandmother, an officer, a blues singer, a sports announcer.', size: '0.15 GB', from: ['kitten'] },
       { need: 'A copy of your own voice', name: 'MOSS', get: 'moss/moss-tts-nano', why: 'The only one here that learns a voice, from 5 to 20 seconds of recording. 20 languages. Slower than the others.', size: '0.75 GB', from: ['moss'] },
-      { need: 'The lightest and quickest', name: 'Piper', why: 'Many languages. Sounds simpler.', size: '60 MB a voice', from: ['piper'] },
+      { need: 'Comes with the Hub', name: 'Pocket TTS', get: 'pocket/pocket-tts', why: 'Speaks when another voice fails. 23 voices in English, French, German, Portuguese, Italian, Spanish and Dutch. Quick on the processor. Its page lists every voice: listen at once, tick some or all, download, delete.', size: '0.25 GB a language', from: ['pocket'] },
+      { need: 'Many languages, very light', name: 'Piper', why: 'Bulgarian too. Sounds simpler. Steps in for what Pocket TTS does not speak.', size: '60 MB a voice', from: ['piper'] },
     ],
     online: [
       { need: 'Feeling and expression', name: 'ElevenLabs', from: ['elevenlabs'], best: true },
       { need: 'Free, over 300 voices', name: 'Edge voices', why: 'Unofficial: Microsoft can close them at any time.', from: ['edge'] },
     ],
-    tips: ['The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic, Kokoro and Kitten get quicker, for about 1 GB of the card. MOSS and Piper do not need it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
+    tips: ['A program can show the voices of all your voice models by language, so you pick a language and not a maker.', 'The Hub sees in which language a text is and takes a voice that speaks it. Under Voice you choose whose voice each language gets.', 'All of those on this computer work without a graphics card. With an NVIDIA card choose CUDA on their page: Supertonic, Kokoro and Kitten get quicker, for about 1 GB of the card. MOSS and Piper do not need it.', 'To copy a voice: Providers, MOSS, Your own voices. Only yours, or of a person who has agreed.'],
   },
   {
     id: 'stt',
@@ -164,6 +164,8 @@ const CHAPTERS: Chapter[] = [
 
 const TOOLS: [string, string, string][] = [
   ['Web search', 'Searches the internet and reads pages, so that the model knows what is new. Free, no account.', 'Install this one first. What is searched for is sent to Exa.'],
+  ['Calendar', 'Says what is in your calendar, what comes next and when you are free.', 'It only reads. Its Settings say where Google Calendar has the secret address it needs.'],
+  ['News', 'The headlines of today with their source and link, and what people search for.', 'For one special event the web search is better. Your own feeds go in its Settings.'],
   ['Files', 'Reads and writes files on your computer.', 'Give it only the folders it needs, in its Settings.'],
   ['Browser', 'Opens pages in a browser of its own, clicks and fills in forms.', 'For pages that have to be used, not only read. It has none of your sign-ins.'],
   ['ComfyUI', 'Works inside your ComfyUI: nodes and workflows.', 'You do not need it for pictures: the chat makes them without it.'],
@@ -198,7 +200,7 @@ function How() {
       <Card title="How to begin">
         <ol>
           <Step n={1} title="Add a provider" side={<Button onClick={() => go('providers')}>Open Providers</Button>}>A provider is where models come from: a program on your computer, such as Ollama, or a service online, such as OpenRouter. One is enough to begin.</Step>
-          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do, with the models you turned on in Providers. The switch says whether the Playground and your programs see one. Press Use beside the one that is to answer. Under “If it fails” choose a second one, and it answers when the first does not.</Step>
+          <Step n={2} title="Choose who does what" side={<Button onClick={() => go('chat')}>Open Chat</Button>}>Under “Models in use” there is a page for each thing a model can do, with the models you turned on in Providers. The switch says whether the Playground and your programs see one. Press Use beside the one that is to answer. Under “If it fails” choose a second one, and it answers when the first does not. For voices that is Piper by itself, when you have it.</Step>
           <Step n={3} title="Try it" side={<Button onClick={() => go('play')}>Open the Playground</Button>}>Talk to it, let it make a picture, or have it read aloud, without any other program.</Step>
           <Step n={4} title="Connect your programs" side={<Button onClick={() => go('connections')}>Open Connections</Button>}>A program that knows the Hub asks by itself, and you press Allow. Any other gets the address {base}/v1 and a key.</Step>
         </ol>
@@ -206,7 +208,7 @@ function How() {
       <Card title="On this computer, or online?">
         <div className="grid grid-cols-2 gap-6">
           <div><p className="mb-2 font-medium">On this computer</p><List><li>Free, and works without internet.</li><li>What you write and say stays here.</li><li>How good and how quick depends on your graphics card.</li></List></div>
-          <div><p className="mb-2 font-medium">Online</p><List><li>The strongest models, on any computer.</li><li>Paid by use. The Hub counts it under Usage.</li><li>What you send goes to that provider.</li></List></div>
+          <div><p className="mb-2 font-medium">Online</p><List><li>The strongest models, on any computer.</li><li>Paid by use. The Hub counts it under Usage &amp; Costs.</li><li>What you send goes to that provider.</li></List></div>
         </div>
         <p className="mt-4 max-w-[90ch] text-muted">You can mix them: a small model here for every day, and a large one online for hard questions.</p>
       </Card>
@@ -216,12 +218,12 @@ function How() {
           <li>The Hub makes room, starts programs and downloads files only on this computer. The others are only asked.</li>
         </List>
       </Card>
-      <Card title="Memory of the graphics card" side={<Button onClick={() => go('status')}>Open Status</Button>}>
+      <Card title="Memory of the graphics card" side={<Button onClick={() => go('status')}>Open Hardware Usage</Button>}>
         <List>
           <li>A model needs about as much memory as its file is big, and somewhat more for long conversations. A file of 6.6 GB wants a card with about 8 GB free.</li>
           <li>When a new model does not fit, the Hub lets go of one that is not needed now. It never stops one that is answering.</li>
           <li>While ComfyUI makes a picture or a video, it gets the whole card: the models of Ollama and LM Studio leave, and are loaded again as soon as it is ready. Voices stay.</li>
-          <li>Status shows what is loaded and how much it takes. There you can unload it, and switch off that the Hub makes room by itself.</li>
+          <li>Hardware Usage shows what is loaded and how much it takes. There you can unload it, and switch off that the Hub makes room by itself.</li>
         </List>
       </Card>
     </div>
@@ -360,8 +362,9 @@ function ToolsPart() {
         <div className="flex flex-col gap-3">
           <P>A model alone can only write. With a tool it can also do something: look on the internet, open a file, use a web page. You install a tool once, and the Playground and all of your programs can share it. In a chat you turn nothing on: the model looks for the tool it needs, and you are asked before it is used. When one is missing, such as Mail or Blender, it asks whether to install it.</P>
           <List>
-            <li>In a chat turn it on under the message. A program may use it after you allow that under Connections.</li>
+            <li>In a chat turn it on under the message. A program may use it after you allow that under Connections, or switch it on in the settings of a program that has a page for the Hub.</li>
             <li>Before a tool is used you see what it wants to do: <b>Allow once</b>, <b>Always allow this one</b> or <b>No</b>.</li>
+            <li>Under an answer from the news or a web search you see its <b>Sources</b>. The Hub takes them from the tool, so the model cannot make them up. Open one to check what the model wrote.</li>
             <li>Turn on only what you need now. With many tools a small model gets confused.</li>
             <li><b>Auto start</b> has a tool ready from the beginning, so the first use is quicker.</li>
           </List>
@@ -406,7 +409,7 @@ function ProgramsPart() {
 
 const HELP: [string, ReactNode][] = [
   ['Nothing answers', 'Look at the page of that ability: is a model in use? Then press Try it. The message says what the provider answered.'],
-  ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Status shows when it is ready.'],
+  ['The first answer is slow', 'The model is being loaded into the memory. The next answers are quick. Hardware Usage shows when it is ready.'],
   ['Every answer is slow', 'The model is probably too big for the card and a part of it works in the memory of the computer. Take a smaller one, or a smaller context.'],
   ['It forgets the beginning of a long chat', 'The chat is longer than the model can keep in mind. Type /compact in the Playground: the older part is summed up.'],
   ['The chat changes the wrong picture, or changes one when I want a new one', 'Beside the message it says what it works on. Press it and choose another picture, or New. A model that only changes pictures, such as Qwen Image Edit, always gets the one that stands there.'],

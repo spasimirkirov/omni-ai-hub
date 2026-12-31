@@ -132,6 +132,29 @@ pub fn models_at(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(String, PathB
     all.into_iter().map(|(path, name)| (name, path)).collect()
 }
 
+/// Text encoders and VAEs, each with where it lies: what it is, its name, its place.
+pub fn parts_at(models: &[PathBuf], settings: &[PathBuf]) -> Vec<(&'static str, String, PathBuf)> {
+    let more = named(settings);
+    let mut all = std::collections::BTreeMap::new();
+    for (folder, kind) in [("text_encoders", "text encoder"), ("vae", "VAE")] {
+        for dir in dirs_of(folder, models, &more) {
+            let mut found = BTreeSet::new();
+            walk(&dir, &dir, 0, &mut found);
+            all.extend(found.into_iter().map(|name| (dir.join(&name), (kind, name))));
+        }
+    }
+    all.into_iter().map(|(path, (kind, name))| (kind, name, path)).collect()
+}
+
+/// All workflows in this folder, as text.
+pub fn texts(folder: &Path, deep: usize) -> String {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).map(|path| match path.is_dir() {
+        true if deep < 4 => texts(&path, deep + 1),
+        false if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) => std::fs::read_to_string(path).unwrap_or_default(),
+        _ => String::new(),
+    }).collect()
+}
+
 /// What lies in each of these folders, without the folders inside them.
 pub fn by_folder(folders: &BTreeSet<String>, models: &[PathBuf], settings: &[PathBuf]) -> std::collections::BTreeMap<String, BTreeSet<String>> {
     let more = named(settings);

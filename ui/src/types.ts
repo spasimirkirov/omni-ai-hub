@@ -62,9 +62,10 @@ export interface Everything {
 export type Fit = 'fits' | 'swap' | 'slower' | 'busy' | 'too_big';
 /** A download that goes on, or that ended with a problem. */
 export interface Job { id: string; done: number; size: number; problem: string | null }
-/** A model at an address on Hugging Face (src-tauri/src/address.rs). Nobody checked it. */
-export interface AtAddress { name: string; repo: string; page: string; kind: string; license: string; size: number; fit: Fit }
 /** A voice made from a recording. `by`: the program that made it, '' = the user. */
+/** `size` 0: it comes with the model. `licence` '': the one of the model. */
+export interface ShelfVoice { id: string; name: string; language: string; gender: string; licence: string; from: string; size: number; here: boolean }
+export interface SpeechShelf { languages: { code: string; size: number; here: boolean; voices: number }[]; voices: ShelfVoice[] }
 export interface OwnVoice { id: string; name: string; by: string }
 /** Where voices and hearing of this computer run (src-tauri/src/speech.rs). */
 export interface SpeechView { runs_on: string; language: string | null; devices: { id: string; name: string; note: string }[]; progress: { note: string; done: number; size: number } }
@@ -87,7 +88,9 @@ export interface ToolServer {
 export interface ToolsView { servers: ToolServer[]; ready: ToolOffer[] }
 export interface ToolDraft { name: string; runs: string; secrets: string[] }
 /** `ask`: nothing was done yet, the user has to say yes. */
-export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[] }
+export interface ToolSaid { ask: boolean; changed: boolean; failed: boolean; text: string; pictures: string[]; sources: Source[] }
+/** Where the answer of a tool comes from, read by the Hub and not told by a model. */
+export interface Source { title: string; url: string; from: string; published: string }
 /** One chat in the list. Its id is its start, and the name of the folder with its pictures. */
 export interface ChatEntry { id: string; name: string; changed: number }
 /** A file made in the Playground; `given`: the user put it there. 0 x 0: its size is not known. */
@@ -115,7 +118,8 @@ export interface FlowPlan {
 export interface SavedFlow { name: string; kind: 'image' | 'video' | 'audio' | '3d' | 'other'; steps: number; changed: number; lacks: string[] }
 /** The user's ComfyUI (src-tauri/src/comfy.rs). */
 /** What goes when a model is deleted. `shared`: other models its LoRAs work with, so they stay. */
-export interface ModelFiles { files: { name: string; path: string; size: number; lora: boolean }[]; shared: string[]; workflows: string[] }
+export interface ModelFile { name: string; path: string; size: number; kind: 'model' | 'LoRA' | 'text encoder' | 'VAE' }
+export interface ModelFiles { files: ModelFile[]; shared: string[]; workflows: string[] }
 export interface ComfyView {
   copies: { kind: string; folder: string }[]; folder: string; running: boolean; ours: boolean; version: string; models: OfferedModel[]; missing: [string, string][];
   /** Those the Hub runs, and those saved in the window of the chosen copy. */
@@ -123,7 +127,7 @@ export interface ComfyView {
   sets: { id: string; model: string; name: string; good_for: string; video: boolean; changes: boolean; license: string; page: string; size: number; missing: number; fit: Fit }[];
   jobs: Job[];
 }
-export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; /** What it does; "" = nobody says. */ about: string; triggers: string[]; picture: boolean; /** Never put on a picture that is given. */ new_only: boolean; helper: boolean }
+export interface Lora { id: string; for: string; on: boolean; strength: number; words: string; /** What it does; "" = nobody says. */ about: string; triggers: string[]; picture: boolean; /** In bytes; 0 = not known. */ size: number; /** Never put on a picture that is given. */ new_only: boolean; helper: boolean }
 export interface Range { min: number; max: number; usual: number }
 /** What can be set for a picture or a video with one model; what is missing cannot. */
 export interface Takes {
@@ -143,6 +147,12 @@ export interface FoundModel {
   id: string; name: string; by: string; page: string; downloads: number; license: string; context: number; parameters: number; services: Service[];
   sizes: { tag: string; size: number; fit: 'fits' | 'slower' | 'too_big' | '' }[]; best: string;
 }
+/** With scores (rated.rs): `knows` = NatInt, `free` = UGI, `answers` out of 10; null = not measured. */
+export interface RatedModel {
+  id: string; name: string; by: string; page: string; uncensored: boolean; parameters: number; services: Service[]; knows: number | null; free: number | null; answers: number | null;
+  original: string; original_knows: number | null; date: string; sizes: FoundModel['sizes']; best: string;
+}
+export interface RatedView { at: number; models: RatedModel[]; source: string; source_page: string; scores_page: string; problem: string }
 export interface LoraWanted { from: FoundLora['from']; base: string; words: string; tag: string; newest: boolean; next: string }
 export interface LorasView { loras: Lora[]; bases: [string, string][]; folder: string; /** Each with its kind and what it is good for. */ models: [string, string, string][] }
 export interface Found { preset: string; name: string; models: number }

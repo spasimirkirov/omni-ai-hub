@@ -52,6 +52,9 @@ export default function Ability({ ability }: { ability: Service }) {
   const mute = couldDo(all.providers, presets, ability);
   const first = lines.find((l) => l.id === chosen[0]);
   const backup = own ? chosen[1] ?? '' : '';
+  // Voices: the Hub itself falls back to Pocket TTS, or to Piper (routing.rs, or_spare).
+  const spareOf = (preset: string) => lines.find((l) => l.on && l.id !== chosen[0] && all.providers.some((p) => p.preset === preset && l.id.startsWith(`${p.id}/`)));
+  const spare = ability === 'tts' ? spareOf('pocket') ?? spareOf('piper') : undefined;
   const run = (job: () => Promise<unknown>) => job().then(() => setError(''), (e) => setError(api.errorText(e))).then(reload);
   const turnOn = (l: AbilityLine) => api.switchModel(ability, l.id, true, l.services);
   const every = (ids: string[], on: boolean) => {
@@ -97,8 +100,8 @@ export default function Ability({ ability }: { ability: Service }) {
           {(
             <div className={cx('flex items-center gap-3', !(own && first) && 'invisible')}>
               <label htmlFor="backup" className="text-[13px] text-muted">If it fails</label>
-              <div className="w-64"><ModelSelect id="backup" label="If it fails" empty="Nobody else" value={backup} onChange={(next) => void run(() => api.useModel(ability, [chosen[0]!, ...(next ? [next] : [])]))}
-                options={choices(all.providers, []).filter((c) => can(c.services, ability) && c.id !== chosen[0])} /></div>
+              <div className="w-64"><ModelSelect id="backup" label="If it fails" empty={spare ? `${spare.provider}, by itself` : 'Nobody else'} value={backup} onChange={(next) => void run(() => api.useModel(ability, [chosen[0]!, ...(next ? [next] : [])]))}
+                options={choices(all.providers, []).filter((c) => can(c.services, ability) && c.id !== chosen[0] && (c.id !== spare?.id || c.id === backup))} /></div>
             </div>
           )}
           <Button look="main" disabled={!lines.some((l) => l.on)} onClick={() => go('play', ability)}><Play size={15} aria-hidden />Try it</Button>
@@ -132,7 +135,7 @@ export default function Ability({ ability }: { ability: Service }) {
         </section>
       )}
       {lines.length > 0 && <Card title="Models that can do it" side={<Button onClick={() => go('providers', ability)}><Plus size={15} aria-hidden />Add a provider</Button>}>
-        <p className="-mt-1 mb-3 max-w-[110ch] text-[13px] text-muted">These are the models you turned on in Providers. The switch says whether the Playground and your programs see one. The one in use answers when a program names no model.</p>
+        <p className="-mt-1 mb-3 text-[13px] text-muted">These are the models you turned on in Providers. The switch says whether the Playground and your programs see one. The one in use answers when a program names no model.</p>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {tabs}
           <Input aria-label="Search models" placeholder="Search by name or provider" className="!w-auto min-w-40 flex-1" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -142,9 +145,9 @@ export default function Ability({ ability }: { ability: Service }) {
           mark={(l) => (l.id === chosen[0] ? 'bg-accent-soft/40' : !l.on && 'opacity-75')} columns={[
             { id: 'on', title: 'Seen', className: 'w-20', cell: (l) => (borrowed(l) ? <span className="text-[12px] text-muted">as in Chat</span> : <Toggle label={`${l.id} for the Playground and programs`} on={l.on} onChange={(on) => flip(l, on)} />) },
             { id: 'name', title: 'Model', by: (l) => l.name.toLowerCase(), cell: (l) => <span className={cx('block truncate', l.id === chosen[0] && 'font-semibold')} title={l.id}>{l.name}{l.free && <span className="ml-2 text-[12px] text-good">free</span>}</span> },
-            { id: 'provider', title: 'Provider', by: (l) => l.provider.toLowerCase(), className: 'w-1/4', cell: (l) => <span className="flex items-center gap-2 text-[13px] text-muted"><span className="max-[1000px]:hidden"><Mark name={l.provider} /></span><span className="truncate">{l.provider}</span></span> },
-            { id: 'place', title: 'Where', by: (l) => (l.local ? 0 : 1), className: 'w-24 max-[1000px]:hidden', cell: (l) => <Place local={l.local} /> },
-            { id: 'use', title: 'Who answers', right: true, className: 'w-28', cell: (l) => (l.id === chosen[0] ? <b className="inline-flex h-8 items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>) },
+            { id: 'provider', title: 'Provider', by: (l) => l.provider.toLowerCase(), className: 'w-1/4', cell: (l) => <span className="flex items-center gap-2 text-[13px] text-muted"><span className="@max-[700px]:hidden"><Mark name={l.provider} /></span><span className="truncate">{l.provider}</span></span> },
+            { id: 'place', title: 'Where', by: (l) => (l.local ? 0 : 1), className: 'w-24 @max-[700px]:hidden', cell: (l) => <Place local={l.local} /> },
+            { id: 'use', title: 'Who answers', right: true, className: 'w-36', cell: (l) => (l.id === chosen[0] ? <b className="inline-flex h-8 items-center gap-1.5 text-accent"><Star size={15} fill="currentColor" aria-hidden />In use</b> : <Button className="!py-1" aria-label={`Use ${l.id}`} onClick={() => void use(l)}>Use</Button>) },
           ]} />
       </Card>}
       {turnOff && <Confirm title={`Turn off ${turnOff.length} models?`} action="Turn them off" text={`${first?.name ?? 'The one in use'} is among them. Until you choose another, programs that ask for ${label} get an error.`}

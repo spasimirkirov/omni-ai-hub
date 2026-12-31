@@ -168,14 +168,20 @@ impl ServerHandler for Door {
     async fn call_tool(&self, asked: CallToolRequestParams, _: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let input = asked.arguments.map(Value::Object).unwrap_or_default();
         // A model has to read what went wrong, so it is an answer and not an error of the protocol.
-        let made = match self.call(&asked.name, input).await {
+        let mut sources = Vec::new();
+        let mut made = match self.call(&asked.name, input).await {
             Err(problem) => CallToolResult::error(vec![ContentBlock::text(problem)]),
             Ok(said) => {
+                sources = said.sources;
                 let picture = |p: &String| p.strip_prefix("data:")?.split_once(";base64,").map(|(kind, data)| ContentBlock::image(data, kind));
                 let blocks = [ContentBlock::text(said.text)].into_iter().chain(said.pictures.iter().filter_map(picture)).collect();
                 if said.failed { CallToolResult::error(blocks) } else { CallToolResult::success(blocks) }
             }
         };
+        // Beside the text, so that a program can show them itself and the model does not read them twice.
+        if !sources.is_empty() {
+            made.meta = serde_json::from_value(serde_json::json!({ "omni-ai-hub/sources": sources })).ok();
+        }
         Ok(made.into())
     }
 }

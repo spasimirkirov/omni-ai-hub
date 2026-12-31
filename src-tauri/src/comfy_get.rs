@@ -256,7 +256,7 @@ mod tests {
         let big = fits(&machine(16, 64));
         assert_eq!((big["z-image-turbo"], big["qwen-image-edit-2511"]), ("fits", "slower"));
         assert_eq!(fits(&machine(4, 8))["qwen-image-edit-2511"], "too_big");
-        assert_eq!(fits(&machine(0, 64))["sdxl"], "too_big");
+        assert_eq!(fits(&machine(0, 64))["z-image-turbo"], "too_big");
         // The text encoder of one set serves the other.
         let seen = Files { encoders: vec!["sub\\qwen_3_4b.safetensors".into()], ..Default::default() };
         let klein = offers(Some(&seen), None, &machine(16, 64)).into_iter().find(|o| o.id == "flux2-klein-4b").unwrap();

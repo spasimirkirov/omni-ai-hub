@@ -9,7 +9,7 @@ import { useLooking } from './looking.ts';
 import { download, Progress } from './Progress.tsx';
 import SetUp, { flowIn } from './GetWorkflows.tsx';
 import type { FlowSource } from './types.ts';
-import type { ComfyView, ModelFiles, Provider, SavedFlow } from './types.ts';
+import type { ComfyView, ModelFile, ModelFiles, Provider, SavedFlow } from './types.ts';
 import { Button, Card, Confirm, cx, Input, Link, Modal, Note, Toast, Toggle } from './ui.tsx';
 
 const KINDS: Record<string, string> = { portable: 'Portable', desktop: 'Comfy Desktop', old_desktop: 'Comfy Desktop, the first one', folder: 'Installed by hand' };
@@ -57,10 +57,12 @@ export type ComfyState = ReturnType<typeof useComfy>;
 export function comfyTabs(view: ComfyView, on: number) {
   const flows = (kind: string) => view.workflows.filter((w) => (w.kind === 'video') === (kind === 'video')).length;
   return [
-    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'packs' as const, title: 'Video packs', icon: Clapperboard }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'get' as const, title: 'Get models', icon: Download },
-    { id: 'loras' as const, title: 'LoRAs', icon: Blend }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
+    // First what is here, then where to get more.
+    { id: 'setup' as const, title: 'Setup', icon: Settings2 }, { id: 'models' as const, title: 'Models', icon: Layers, count: on }, { id: 'loras' as const, title: 'LoRAs', icon: Blend },
     { id: 'image' as const, title: 'Image workflows', icon: Image, count: flows('image') }, { id: 'video' as const, title: 'Video workflows', icon: Video, count: flows('video') },
     { id: 'saved' as const, title: 'UI workflows', icon: PanelsTopLeft, count: view.saved.length },
+    { id: 'get' as const, title: 'Get models', icon: Download }, { id: 'getloras' as const, title: 'Get LoRAs', icon: Download },
+    { id: 'ready' as const, title: 'Get workflows', icon: Workflow }, { id: 'packs' as const, title: 'Video packs', icon: Clapperboard },
   ];
 }
 
@@ -138,32 +140,87 @@ export function ComfySetup({ comfy, side }: { comfy: ComfyState; side: Side }) {
   );
 }
 
-/** Deletes a model from the disk, with the LoRAs that only it uses. Every file is shown first. */
-export function DeleteModel({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
-  const [going, setGoing] = useState<ModelFiles | null>(null);
+function Going({ files }: { files: ModelFile[] }) {
+  return <>
+    <p className="text-muted">These files are deleted from your disk for good, not put in the Recycle Bin:</p>
+    <ul className="max-h-60 divide-y divide-line overflow-y-auto text-[13px]">{files.map((f) => <li key={f.path} className="flex gap-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>{f.kind !== 'model' && <span className="text-muted">{f.kind}</span>}<span className="tabular-nums text-muted">{fileSize(f.size)}</span></li>)}</ul>
+  </>;
+}
+const fileSize = (bytes: number) => (bytes >= 1e9 ? gigabytes(bytes) : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+const together = (files: ModelFile[]) => files.reduce((sum, f) => sum + f.size, 0);
+
+/** Asks once and deletes these files. */
+export function DeleteFiles({ title, files, note, run, onClose }: { title: string; files: ModelFile[]; note?: string; run: () => Promise<unknown>; onClose: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = () => { setBusy(true); setError(''); run().then(onClose, (e) => { setError(api.errorText(e)); setBusy(false); }); };
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="flex flex-col gap-3">{error && <Note tone="bad">{error}</Note>}<Going files={files} />{note && <p className="text-[13px] text-muted">{note}</p>}</div>
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button><Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete, {fileSize(together(files))}</Button></div>
+    </Modal>
+  );
+}
+
+/** What models that are gone have left behind. */
+export function LeftOver({ models }: { models: number }) {
+  const [files, setFiles] = useState<ModelFile[]>([]);
+  const [asking, setAsking] = useState(false);
+  const look = () => api.comfyLeftOver().then(setFiles, () => setFiles([]));
+  useEffect(() => { void look(); }, [models]);
+  if (!files.length) return null;
+  return <>
+    <Note side={<Button onClick={() => setAsking(true)}>Look and delete</Button>}>{files.length === 1 ? 'One file is' : `${files.length} files are`} left from models you do not have any more: {fileSize(together(files))}.</Note>
+    {asking && <DeleteFiles title="Delete what is left over?" files={files} note="No model here and no saved workflow uses them. If you want such a model again, they are downloaded with it." run={() => api.comfyLeftOverDelete(files.map((f) => f.path)).finally(look)} onClose={() => setAsking(false)} />}
+  </>;
+}
+
+/** Deletes a model from the disk, with what only it uses: LoRAs, text encoder, VAE. Every file is shown first. */
+export function DeleteModel({ ids, name, onClose, onDone }: { ids: string[]; name: string; onClose: () => void; onDone: () => void }) {
+  const [each, setEach] = useState<ModelFiles[] | null>(null);
   const [error, setError] = useState('');
   const [loras, setLoras] = useState(true);
+  const [parts, setParts] = useState(true);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.comfyModelFiles(id).then(setGoing, (e) => setError(api.errorText(e))); }, [id]);
-  const its = going?.files.filter((f) => f.lora) ?? [];
-  const files = going?.files.filter((f) => !f.lora || loras) ?? [];
-  const go = () => { setBusy(true); setError(''); api.comfyModelDelete(id, files.map((f) => f.path)).then(() => { onDone(); onClose(); }, (e) => { setError(api.errorText(e)); setBusy(false); }); };
+  const wanted = ids.join('\n');
+  useEffect(() => { Promise.all(wanted.split('\n').map(api.comfyModelFiles)).then(setEach, (e) => setError(api.errorText(e))); }, [wanted]);
+  const going = each && {
+    files: each.flatMap((m) => m.files).filter((f, i, all) => all.findIndex((o) => o.path === f.path) === i),
+    shared: [...new Set(each.flatMap((m) => m.shared))], workflows: [...new Set(each.flatMap((m) => m.workflows))],
+  };
+  const its = going?.files.filter((f) => f.kind === 'LoRA') ?? [];
+  const others = going?.files.filter((f) => f.kind === 'text encoder' || f.kind === 'VAE') ?? [];
+  const files = going?.files.filter((f) => f.kind === 'model' || (f.kind === 'LoRA' ? loras : parts)) ?? [];
+  const go = async () => {
+    setBusy(true);
+    setError('');
+    const left = new Set(files.map((f) => f.path));
+    try {
+      for (const [i, id] of ids.entries()) {
+        // A file two of them have goes with the first.
+        const its = each![i]!.files.map((f) => f.path).filter((p) => left.delete(p));
+        if (its.length) await api.comfyModelDelete(id, its);
+      }
+      onDone();
+      onClose();
+    } catch (e) { setError(api.errorText(e)); setBusy(false); onDone(); }
+  };
   return (
     <Modal title={`Delete ${name}?`} onClose={onClose}>
       <div className="flex min-h-32 flex-col gap-3">
         {!going && !error && <p role="status" className="m-auto text-muted">Looking for its files…</p>}
         {error && <Note tone="bad">{error}</Note>}
         {going && <>
-          <p className="text-muted">These files are deleted from your disk for good, not put in the Recycle Bin:</p>
-          <ul className="max-h-60 divide-y divide-line overflow-y-auto text-[13px]">{files.map((f) => <li key={f.path} className="flex gap-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>{f.lora && <span className="text-muted">LoRA</span>}<span className="tabular-nums text-muted">{gigabytes(f.size)}</span></li>)}</ul>
+          <Going files={files} />
           {its.length > 0 && <div className="flex items-center gap-3"><span className="flex-1">Its LoRAs too ({its.length})</span><Toggle label="Its LoRAs too" on={loras} onChange={setLoras} /></div>}
           {going.shared.length > 0 && <p className="text-[13px] text-muted">Its LoRAs stay, because {going.shared.join(', ')} can use them too.</p>}
           {going.workflows.length > 0 && <p className="text-[13px] text-warn">! These workflows need it and will stop working: {going.workflows.join(', ')}.</p>}
-          <p className="text-[13px] text-muted">Its text encoder and VAE stay: other models may use them.</p>
+          {others.length > 0 ? <div className="flex items-center gap-3"><span className="flex-1">Text encoders and VAEs nothing else here uses ({others.length})</span><Toggle label="Text encoders and VAEs too" on={parts} onChange={setParts} /></div>
+            : <p className="text-[13px] text-muted">Its text encoder and VAE stay: another model or workflow uses them, or may.</p>}
         </>}
       </div>
       <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose} data-first>Cancel</Button>
-        <Button look="danger" busy={busy} disabled={!files.length} onClick={go}>Delete{files.length > 0 && `, ${gigabytes(files.reduce((sum, f) => sum + f.size, 0))}`}</Button></div>
+        <Button look="danger" busy={busy} disabled={!files.length} onClick={() => void go()}>Delete{files.length > 0 && `, ${fileSize(together(files))}`}</Button></div>
     </Modal>
   );
 }
@@ -176,7 +233,7 @@ export function ComfyGet({ comfy }: { comfy: ComfyState }) {
   const stop = (id: string) => void api.comfyCancel(id).then(comfy.look);
   return (
     <>
-      <p className="mb-3 max-w-[100ch] text-muted">More models, only if you want them: one for pictures is enough. “Fits” means that your graphics card can hold it. What you download appears under Models.</p>
+      <p className="mb-3 text-muted">More models, only if you want them: one for pictures is enough. “Fits” means that your graphics card can hold it. What you download appears under Models.</p>
       <ul className="divide-y divide-line rounded-2xl border border-line bg-panel px-5 py-1">
         {view.sets.map((s) => {
           const [fit, tone] = FITS[s.fit];

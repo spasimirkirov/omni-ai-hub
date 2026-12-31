@@ -44,11 +44,11 @@ leaves it running in the tray.
 ## What it does
 
 - **Providers:** OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, Cerebras, Mistral, xAI, Venice AI, Cohere,
-  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Cohere Nano, Ollama and LM Studio on
+  DeepInfra, Together AI, Fireworks AI, Ollama Cloud, TypeSafe, ElevenLabs, Edge voices, Pocket TTS, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper, Cohere Nano, Ollama and LM Studio on
   this computer or in your home network, and any other OpenAI-compatible server.
   [Details](docs/providers.md) · [What to use for what](docs/recommendations.md)
 - **Models that run on this computer:** with LM Studio or Ollama. The Hub finds LM Studio and Ollama by itself when they run, and
-  **Get models** in their pages looks for more on Hugging Face and says which size fits your computer.
+  **Get models** in their pages looks for more on Hugging Face and says which size fits your computer, or lists models [with scores](docs/providers.md#more-models-for-ollama-and-lm-studio), original and uncensored.
 - **Several computers at once:** add as many Ollama, LM Studio and ComfyUI as you have, here and in your home network, and use one for chat and another
   for vision or pictures. [How](docs/providers.md#another-computer-in-your-home-network)
 - **Kinds of models:** chat, vision, reasoning, voice, speech recognition, pictures, video,
@@ -70,7 +70,7 @@ leaves it running in the tray.
 - **New versions:** an **Update** button appears when there is one. Nothing is installed until you press it,
   and only a file with our signature is accepted. The daily look at GitHub can be turned off in Settings.
 - **Talk with your models**: dictate, have answers read aloud, or talk hands free. [How it works](docs/voice.md).
-- **Voices and hearing on this computer:** Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet, Whisper and Cohere Nano understand, without internet, on the processor or a
+- **Voices and hearing on this computer:** Pocket TTS comes with the Hub and steps in when another voice fails; Kokoro, Piper, Supertonic, MOSS and Kitten speak too, Parakeet, Whisper and Cohere Nano understand, without internet, on the processor or a
   graphics card. [How it works](docs/voice.md#on-this-computer)
 - **Your own voice:** record some seconds, and MOSS speaks 20 languages with it. [How it works](docs/voice.md#a-voice-of-your-own)
 - **Long chats made shorter:** a small model of your choice sums up the older part, so that the chat goes on. Type `/compact` in the
@@ -83,7 +83,7 @@ leaves it running in the tray.
 - **A library** of all you have made, by folders of the chats and sessions, or as one wall of pictures and videos.
 - **A chat that makes pictures:** say what you want to see. It finds a model for it, asks before it downloads one,
   and keeps the chat and the pictures on your computer.
-- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Mail (Gmail and others, with an app password) or Blender:
+- **Tools (MCP) for the chat and for your programs:** web search, ComfyUI, your calendar, the news, files and a browser with an Install button, or your own. The model takes the one it needs, and asks you when one is missing, such as Mail (Gmail and others, with an app password) or Blender:
   [how it works](docs/tools.md).
 - **A handbook in the app:** how it works, what each kind of model and tool is for, and which ones to begin with, with a Download button beside them.
 - **A playground** for every kind of model, with two chat models side by side. Under Pictures and Video you choose what your words work on:
@@ -99,10 +99,12 @@ The whole guide, with code to copy: **[Using Omni AI Hub from your program](docs
 | Endpoint | |
 |---|---|
 | `GET /v1/hub` | [everything the Hub gives this program](docs/connect.md#5-see-what-the-hub-gives-you), and what could be added |
+| `GET /v1/hub/voices` | [every voice by language](docs/connect.md#every-voice-by-language), whichever model it belongs to |
 | `GET /v1/hub/loras` | [the LoRAs for pictures](docs/connect.md#10-pictures): which model each is for and which are on |
 | `GET /v1/hub/models/options` | [what can be set](docs/connect.md#what-can-be-set-for-a-model) for a picture or video model: sizes, steps, seconds… |
 | `GET /v1/hub/workflows` | [ready workflows of ComfyUI](docs/connect.md#whole-workflows-of-comfyui) and what each still needs |
 | `GET /v1/hub/models` | [every model for this computer](docs/connect.md#6-get-and-control-models): what is here and what can be downloaded |
+| `GET /v1/hub/models/rated` | [chat models with scores](docs/connect.md#models-with-scores), original and uncensored |
 | `POST /v1/hub/requests`, `GET` and `DELETE /v1/hub/requests/{id}` | download a model, or add a tool or a provider: ask, follow, stop |
 | `POST /v1/hub/load`, `/v1/hub/unload`, `GET /v1/hub/loaded` | what is in memory |
 | `PUT /v1/hub/abilities/{id}` | the model and the settings of this program alone |
@@ -187,6 +189,11 @@ key that signs updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
 ## Support
 
 Omni AI Hub is free and open source, made in spare time. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/skirov).
+
+## Lists made by others
+
+The models with scores come from [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) by 51bodila (MIT) and the
+[UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard).
 
 ## License
 

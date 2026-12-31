@@ -1,7 +1,8 @@
 //! Which provider and model answer a request: one named directly, or those behind a name of the
 //! user's own (an alias) or the models chosen for an ability, one after another until one works.
 //!
-//! A model asked for as "<provider>/<model>" is never swapped for another.
+//! A model asked for as "<provider>/<model>" is never swapped for another, but a voice that cannot speak leaves the
+//! text to Pocket TTS or Piper: better another voice than none.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -37,6 +38,8 @@ impl Target {
 pub struct Route {
     pub targets: Vec<Target>,
     pub alias: Option<String>,
+    /// Asked after all the others, whatever went wrong with them.
+    pub last: Option<Target>,
     /// The coding agent's format it was asked in, if any.
     agent: Option<&'static str>,
 }
@@ -131,7 +134,7 @@ fn behind<'a>(state: &AppState, name: &str, models: impl Iterator<Item = (&'a st
         return Err(problem.unwrap_or_else(|| refuse(404, format!("Nothing is behind \"{name}\"."), "model_not_found")));
     }
     let targets = order(usable, spread, |t| state.health.resting(&t.id()));
-    Ok(Route { targets, alias: Some(name.to_string()), agent: need.agent })
+    Ok(Route { targets, alias: Some(name.to_string()), last: None, agent: need.agent })
 }
 
 pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) -> Result<Route, UpstreamError> {
@@ -168,14 +171,57 @@ pub fn find(state: &AppState, caller: &Caller, model: Option<&str>, need: Need) 
     let known = split_model(asked).is_some_and(|(provider, _)| config.provider(provider).is_some());
     let id = if known { asked.to_string() } else { only_match(state, asked).unwrap_or_else(|| asked.to_string()) };
     match target(state, &id, need) {
-        Ok(target) if caller.allows_model(&id) => Ok(Route { targets: vec![target], alias: None, agent: need.agent }),
+        Ok(target) if caller.allows_model(&id) => Ok(Route { targets: vec![target], alias: None, last: None, agent: need.agent }),
         Ok(_) => denied(format!("\"{id}\"")),
         Err(error) => {
             if !asked.is_empty() && matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found") {
                 state.asked_unknown(asked, &caller.id);
+                // One choice for all: a program that still remembers a model that is gone gets the one in use and its
+                // backups. Not for voices, vectors and videos: another model there gives something else.
+                let connected = caller.app().is_some_and(|a| a.program.is_some());
+                if connected && config.settings.one_choice && matches!(need.service, "chat" | "images" | "stt") {
+                    if let Ok(route) = find(state, caller, None, need) {
+                        return Ok(route);
+                    }
+                }
             }
             Err(error)
         }
+    }
+}
+
+/// Voices: Pocket TTS speaks when the chosen one cannot, and Piper what that does not speak. Only one that is on and
+/// has a voice for this language here already: nothing is downloaded for it.
+pub fn or_spare(state: &AppState, caller: &Caller, found: Result<Route, UpstreamError>, language: Option<&str>, text: &str) -> Result<Route, UpstreamError> {
+    let need = Need { service: "tts", ..Default::default() };
+    let Some(speech) = state.speech.get().filter(|_| !state.pal() && caller.allows_service("tts")) else { return found };
+    let config = state.store.config();
+    let there = |preset: &'static str| {
+        let ids = config.providers.iter().filter(|p| p.preset == preset).flat_map(|p| p.models.iter().map(move |m| format!("{}/{}", p.id, m.id)));
+        let target = ids.filter(|id| caller.allows_model(id)).find_map(|id| target(state, &id, need).ok())?;
+        Some((target, crate::media::spoken_in(&speech.here(preset, None))))
+    };
+    let spares: Vec<_> = crate::speech::SPARES.into_iter().filter_map(there).collect();
+    // Of all they speak together, so that one language is not taken for another.
+    let all: Vec<String> = spares.iter().flat_map(|(_, spoken)| spoken.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let Some(spoken) = language.map(crate::language::short).or_else(|| crate::language::one_of(text, &all)) else { return found };
+    let Some((spare, _)) = spares.into_iter().find(|(_, speaks)| speaks.contains(&spoken)) else { return found };
+    match found {
+        Ok(mut route) => {
+            if !route.targets.iter().any(|t| t.id() == spare.id()) {
+                // The others failed a moment ago: a program is not kept waiting for them with every sentence.
+                if caller.app().is_some() && route.targets.iter().all(|t| state.health.resting(&t.id())) {
+                    route.targets.insert(0, spare);
+                } else {
+                    route.last = Some(spare);
+                }
+            }
+            Ok(route)
+        }
+        Err(error) if matches!(error.code, "invalid_model" | "provider_not_found" | "model_not_found" | "missing_api_key") => {
+            Ok(Route { targets: vec![spare], alias: Some("tts".into()), last: None, agent: None })
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -216,9 +262,14 @@ pub async fn try_targets<T, Fut>(state: &AppState, route: &Route, call: &mut Cal
 where
     Fut: Future<Output = Result<T, UpstreamError>>,
 {
-    let mut last = None;
-    for target in &route.targets {
+    let mut last: Option<UpstreamError> = None;
+    let mut over = false;
+    for (target, spare) in route.targets.iter().map(|t| (t, false)).chain(route.last.iter().map(|t| (t, true))) {
+        if over && !spare {
+            continue;
+        }
         call.asks(target);
+        state.presence.uses(&call.row.app, &target.id(), &call.row.kind);
         let work = ask(target.clone());
         let answer = match call.here() {
             Some(here) => here.run(work).await.unwrap_or_else(|| Err(UpstreamError::stopped())),
@@ -239,9 +290,13 @@ where
                 if error.failover != Failover::No && !only_the_format {
                     state.health.failed(&target.id(), &error);
                 }
-                let stop = !goes_on(error.failover, &call.row.kind);
-                last = Some(error);
-                if stop {
+                let stopped = error.code == crate::upstream::STOPPED;
+                over = over || !goes_on(error.failover, &call.row.kind);
+                // What is wrong with the chosen one is worth reading, not what is wrong with the spare.
+                if stopped || !spare || last.is_none() {
+                    last = Some(error);
+                }
+                if stopped {
                     break;
                 }
             }

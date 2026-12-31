@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from '../api.ts';
 import { Step, useDoings } from '../Doings.tsx';
 import { gigabytes } from '../live.ts';
+import { SERVICE_LABELS } from '../logic.ts';
 import { Sections } from '../Sections.tsx';
 import type { Loaded, Status } from '../types.ts';
 import { useHub } from '../state.tsx';
@@ -23,9 +24,10 @@ export default function StatusScreen() {
   // One that was unloaded keeps its line until the page is opened again: nothing moves under the mouse.
   const steps = useDoings(1000).slice(-12).reverse();
   const seen = useRef(new Map((last?.loaded ?? []).map((m) => [keyOf(m), m])));
+  const [open, setOpen] = useState<Awaited<ReturnType<typeof api.programsOpen>>>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const look = () => api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); last = s; setNow(s); }, (e) => setError(api.errorText(e)));
+  const look = () => { void api.programsOpen().then(setOpen, () => {}); return api.status().then((s) => { s.loaded.forEach((m) => seen.current.set(keyOf(m), m)); last = s; setNow(s); }, (e) => setError(api.errorText(e))); };
   useEffect(() => {
     void look();
     const timer = setInterval(() => { if (!document.hidden) void look(); }, 4000);
@@ -43,14 +45,14 @@ export default function StatusScreen() {
     setBusy('');
   };
   const change = (what: Parameters<typeof api.saveSettings>[0]) => void api.saveSettings(what).then(reload, (e) => setError(api.errorText(e)));
-  if (!now) return <Screen title="Status" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
+  if (!now) return <Screen title="Hardware Usage" about="What is loaded on this computer now.">{error ? <Note tone="bad">{error}</Note> : <p className="text-muted">Looking…</p>}</Screen>;
   const here = new Set(now.loaded.map(keyOf));
   const lines = [...seen.current.values()].map((m) => now.loaded.find((l) => keyOf(l) === keyOf(m)) ?? m);
   const { card } = now;
   const full = card ? Math.min(100, Math.round((100 * card.used) / card.total)) : 0;
   return (
-    <Screen title="Status" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
-      <Sections label="Parts of Status" parts={[
+    <Screen title="Hardware Usage" about="What is loaded on this computer now. An unloaded model loads again by itself at the next question.">
+      <Sections label="Parts of Hardware Usage" parts={[
         { id: 'now', title: 'Loaded now', icon: Gauge, body: <div className="flex flex-col gap-5 pt-3">
       {card && (
         <Card title="Graphics memory" side={<span className="text-muted">{card.name}</span>}>
@@ -58,6 +60,14 @@ export default function StatusScreen() {
           <div role="meter" aria-label="Graphics memory in use" aria-valuenow={full} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-raised">
             <div className={full > 92 ? 'h-full bg-warn' : 'h-full bg-accent'} style={{ width: `${full}%` }} />
           </div>
+        </Card>
+      )}
+      {open.length > 0 && (
+        <Card title="Open programs">
+          <ul>{open.map((p) => (
+            <li key={p.app} className="flex h-10 items-center gap-4 border-t border-line first:border-0"><b className="min-w-0 flex-1 truncate">{appName(all.apps, p.app)}</b>
+              <span className="text-muted">{!p.needs ? 'Keeps its models while it is open' : p.needs.length ? `Needs now: ${p.needs.map((n) => (SERVICE_LABELS as Record<string, string>)[n] ?? n).join(', ')}` : 'Idle'}</span></li>
+          ))}</ul>
         </Card>
       )}
       <Card title="Loaded models" side={<Button busy={busy === 'all'} disabled={!now.loaded.length || !!busy} onClick={() => void unload(now.loaded, 'all')}>Unload all</Button>}>
@@ -80,7 +90,7 @@ export default function StatusScreen() {
           <Toggle label="One model for each thing" on={all.make_room} onChange={(on) => void api.saveSettings({ makeRoom: on }).then(reload, (e) => setError(api.errorText(e)))} />
         </div>
         <div className="mt-3 flex items-center gap-4 border-t border-line pt-4">
-          <p className="min-w-0 flex-1">Leave the memory when idle<span className="block text-[13px] text-muted">Voices, hearing and a ComfyUI started by the Hub. They load again at the next question. Ollama and LM Studio decide for themselves.</span></p>
+          <p className="min-w-0 flex-1">Leave the memory when idle<span className="block text-[13px] text-muted">Voices, hearing and a ComfyUI started by the Hub. They load again at the next question. Ollama and LM Studio decide for themselves. What a program needs for a conversation stays until its end, and leaves soon after it.</span></p>
           <div className="w-40"><Select aria-label="Leave the memory when idle" value={all.rest_minutes} onChange={(e) => change({ restMinutes: Number(e.target.value) })}>
             {choices([2, 5, 10, 15, 30, 60], all.rest_minutes).map((n) => <option key={n} value={n}>after {n} minutes</option>)}
           </Select></div>

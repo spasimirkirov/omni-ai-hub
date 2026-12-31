@@ -4,6 +4,7 @@ import { addCalls, loopsAt } from './chat.ts';
 import type { Call, Chunk } from './chat.ts';
 import { contextError, plan, summaryRequest } from './context.ts';
 import type { Message, Sizes } from './context.ts';
+import type { Source } from './types.ts';
 
 /** A tool as the model is told of it. */
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
@@ -16,6 +17,8 @@ export interface Result {
   trouble?: string;
   /** So many pictures the model should see, and the pictures themselves; those are not kept with the chat. */
   shown?: number; look?: string[];
+  /** Where it comes from, for the user: a model can leave it out. */
+  sources?: Source[];
 }
 export interface Used extends Call { result?: Result }
 /** `unseen`: pictures for the tools, of a model that cannot look at them. */
@@ -180,6 +183,15 @@ export async function turn(o: Turn): Promise<Item[]> {
   }
   show();
   return items;
+}
+
+/** Under the last words of a turn: where all that its tools found comes from. */
+export function sourcesAt(items: Item[], at: number): Source[] {
+  const next = items[at + 1];
+  if (items[at]?.role !== 'assistant' || (next && next.role !== 'user')) return [];
+  const from = items.slice(0, at + 1).findLastIndex((i) => i.role === 'user');
+  const all = items.slice(from + 1, at + 1).flatMap((i) => (i.role === 'assistant' ? i.calls ?? [] : [])).flatMap((c) => c.result?.sources ?? []);
+  return all.filter((s, i) => all.findIndex((o) => o.url === s.url) === i);
 }
 
 /** The name of a chat: its first sentence. */

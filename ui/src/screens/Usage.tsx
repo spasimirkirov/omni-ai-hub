@@ -20,12 +20,12 @@ function Table({ rows, name, measure }: { rows: Sum[]; name: (s: Sum) => string;
   const most = Math.max(...rows.map((r) => valueOf(r, measure)), 0);
   return <DataTable id="usage" label="Who used what" rows={rows} keyOf={(r) => r.name} of={`${rows.length} ${rows[0]?.name}`} empty="Nothing yet." columns={[
     { id: 'name', title: 'Name', by: (r) => name(r).toLowerCase(), cell: (r) => <span className="block truncate" title={name(r)}>{name(r)}</span> },
-    { id: 'bar', title: 'How much of the most', quiet: true, className: 'w-32 max-[1000px]:hidden', cell: (r) => <div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /> },
+    { id: 'bar', title: 'How much of the most', quiet: true, className: 'w-32 @max-[700px]:hidden', cell: (r) => <div className="h-1.5 rounded bg-bar" style={{ width: `${most ? (valueOf(r, measure) / most) * 100 : 0}%` }} aria-hidden /> },
     { id: 'cost', title: 'Cost', by: (r) => r.cost_nano, right: true, biggest: true, className: 'w-24', cell: (r) => <>{sumMoney(r)}{r.unknown > 0 && r.cost_nano > 0 && <span className="text-muted" title={`${r.unknown} requests without a known price`}> + ?</span>}</> },
     { id: 'requests', title: 'Requests', by: (r) => r.requests, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.requests) },
-    { id: 'failed', title: 'Failed', by: (r) => r.errors, right: true, biggest: true, className: 'w-20 max-[1000px]:hidden', cell: (r) => count(r.errors) },
+    { id: 'failed', title: 'Failed', by: (r) => r.errors, right: true, biggest: true, className: 'w-20 @max-[700px]:hidden', cell: (r) => count(r.errors) },
     { id: 'in', title: 'Tokens in', by: (r) => r.input, right: true, biggest: true, className: 'w-24', cell: (r) => count(r.input) },
-    { id: 'out', title: 'Tokens out', by: (r) => r.output, right: true, biggest: true, className: 'w-28 max-[1000px]:hidden', cell: (r) => count(r.output) },
+    { id: 'out', title: 'Tokens out', by: (r) => r.output, right: true, biggest: true, className: 'w-28 @max-[700px]:hidden', cell: (r) => count(r.output) },
   ]} />;
 }
 
@@ -70,7 +70,7 @@ export default function Usage() {
   const hourly = report?.over_time[0]?.at.length === 2;
   const times = hourly ? HOURS : everyDay([], days, (name) => ({ name })).map((d) => d.name);
   return (
-    <Screen title="Usage" about="Who used what, and what it cost. What was said is never saved." side={<>
+    <Screen title="Usage & Costs" about="Who used what, and what it cost. What was said is never saved." side={<>
       <Button onClick={() => void api.usageCsv().then((path) => setMessage({ tone: 'good', text: `Saved: ${path}` }), (e) => setMessage({ tone: 'bad', text: api.errorText(e) }))}>Export CSV</Button>
       <Button look="danger" onClick={() => setClearing(true)}>Delete</Button></>}>
       {message && <Toast tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Toast>}
@@ -81,7 +81,7 @@ export default function Usage() {
         </Select>
         <Select aria-label="Provider" className="!w-44" value={provider} onChange={(e) => setProvider(e.target.value)}><option value="">Every provider</option>{all.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
       </div>
-      {t && report && <Sections label="Parts of Usage" parts={[
+      {t && report && <Sections label="Parts of Usage & Costs" parts={[
         { id: 'sum', title: 'Overview', icon: ChartColumn, body: !t.requests ? nothing : <div className="flex flex-col gap-5 pt-3">
         <div className="grid grid-cols-4 gap-3">
           {([['Cost', sumMoney(t), t.unknown ? `${t.unknown} requests without a known price` : 'estimated'], ['Requests', count(t.requests), `${count(t.errors)} failed`],

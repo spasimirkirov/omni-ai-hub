@@ -33,7 +33,7 @@ async fn answer(Json(asked): Json<Value>) -> axum::response::Response {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
             json!({})
         }
-        "tools/call" => json!({"content": [{"type": "text", "text": format!("got {}", asked["params"]["arguments"]["n"])}, {"type": "image", "data": "aGk=", "mimeType": "image/png"}]}),
+        "tools/call" => json!({"content": [{"type": "text", "text": format!("got {}", asked["params"]["arguments"]["n"])}, {"type": "image", "data": "aGk=", "mimeType": "image/png"}, {"type": "text", "text": "Title: A page\nURL: https://a.b/c"}]}),
         name if name.starts_with("notifications/") => return axum::http::StatusCode::ACCEPTED.into_response(),
         _ => return Json(json!({"jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32601, "message": "Method not found"}})).into_response(),
     };
@@ -50,10 +50,10 @@ async fn a_tool_is_used_only_with_the_word_of_the_user() {
     let call = |tool: &'static str, allow| tools.call(1, &id, tool, json!({"n": 2}), allow);
     assert!(call("add", Allow::Ask).await.unwrap().ask);
     let said = call("add", Allow::Once).await.unwrap();
-    assert_eq!((said.text.as_str(), said.pictures.as_slice()), ("got 2", ["data:image/png;base64,aGk=".to_string()].as_slice()));
+    assert_eq!((said.text.lines().next().unwrap(), said.pictures.as_slice()), ("got 2", ["data:image/png;base64,aGk=".to_string()].as_slice()));
     assert!(call("add", Allow::Ask).await.unwrap().ask, "once is not always");
     call("add", Allow::Always).await.unwrap();
-    assert_eq!(call("add", Allow::Ask).await.unwrap().text, "got 2");
+    assert_eq!(call("add", Allow::Ask).await.unwrap().sources[0].url, "https://a.b/c");
     // It can be stopped.
     let (stopped, _) = tokio::join!(call("slow", Allow::Once), async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -141,9 +141,10 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     };
     assert_eq!(with(Word::No).await["isError"], true);
     let said = with(Word::Once).await;
-    assert_eq!((&said["content"][0]["text"], &said["content"][1]["mimeType"]), (&json!("got 2"), &json!("image/png")));
+    assert_eq!((&said["content"][0]["text"], &said["content"][1]["mimeType"]), (&json!("got 2\n\nTitle: A page\nURL: https://a.b/c"), &json!("image/png")));
+    assert_eq!(said["_meta"]["omni-ai-hub/sources"], json!([{"title": "A page", "url": "https://a.b/c", "from": "a.b", "published": ""}]));
     with(Word::Always).await;
-    assert_eq!(call().await["content"][0]["text"], "got 2", "always means no more questions");
+    assert_eq!(call().await["content"][0]["text"], said["content"][0]["text"], "always means no more questions");
     // The list says what is true: given and working, and what could be installed.
     let web = |method: reqwest::Method, path: &str| reqwest::Client::new().request(method, door.replace("/mcp", path)).bearer_auth("omni-k");
     let hub: Value = web(reqwest::Method::GET, "/v1/hub?check=true").send().await.unwrap().json().await.unwrap();
@@ -167,6 +168,12 @@ async fn a_program_uses_only_the_tools_it_was_given() {
     // A tool that looks different now is asked for again.
     give(json!({&id: {"add": "another"}}));
     with(Word::Once).await;
+    // Switched off in the program: it gives the tool back, and has to ask for it again.
+    let back = || async { web(reqwest::Method::DELETE, &format!("/v1/hub/tools/{id}")).send().await.unwrap().status().as_u16() };
+    assert_eq!((back().await, back().await), (204, 204));
+    assert!(store.config().apps[0].tools.is_empty() && store.config().tools.iter().any(|s| s.id == id && s.on));
+    assert_eq!((ask("tools/list", json!({})).await["tools"].clone(), want(json!({"tool": id})).await["status"].clone()), (json!([]), json!("waiting")));
+    give(json!({&id: {}}));
     // Removed: what was given goes with it.
     tools.remove(&id).await.unwrap();
     assert!(store.config().apps[0].tools.is_empty());
@@ -214,6 +221,36 @@ async fn the_mail_starts_without_internet_and_says_what_is_wrong() {
     tools.set_up(&id, &set("me@outlook.com")).await.unwrap();
     let problem = tools.start(&id).await.unwrap_err();
     assert!(problem.contains("Microsoft") && !problem.contains("hush"), "{problem}");
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python"]
+async fn the_calendar_never_says_its_address_and_looks_only_on_the_internet() {
+    let (tools, _place) = tools();
+    let id = tools.install(ready().iter().find(|o| o.id == "calendar").unwrap()).unwrap();
+    assert!(tools.start(&id).await.unwrap_err().contains("Secret address"));
+    tools.set_up(&id, &[("CALENDAR_LINKS".to_string(), "https://127.0.0.1:9/hush.ics".to_string())].into()).await.unwrap();
+    let said = tools.call(1, &id, "calendar_events", json!({"day": "today"}), Allow::Once).await.unwrap();
+    assert!(said.failed && said.text.contains("not one on the internet"), "{}", said.text);
+    let seen = serde_json::to_value(tools.view()).unwrap()["servers"][0].clone();
+    assert!(!seen.to_string().contains("hush") && seen["tools"].as_array().unwrap().iter().all(|t| t["reads_only"] == true));
+    assert_eq!(seen["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["calendar_events", "next_event", "free_time"]);
+    tools.stop(&id).await;
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python, asks a public calendar of Google"]
+async fn a_public_calendar_is_read() {
+    let holidays = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics";
+    let said = real("calendar", &[("CALENDAR_LINKS", holidays)], "calendar_events", json!({"day": "2027-07-04", "days": 1})).await;
+    assert!(said.contains("Independence Day"), "{said}");
+}
+
+#[tokio::test]
+#[ignore = "downloads uv and Python, asks the real feeds"]
+async fn the_news_have_a_source_and_a_link() {
+    let said = real("news", &[], "news_today", json!({"count": 3})).await;
+    assert!(said.contains("published") && said.contains("https://"), "{said}");
 }
 
 #[tokio::test]

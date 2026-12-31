@@ -89,6 +89,8 @@ pub struct AppState {
     /// Entries of the Hub in Ollama with a size of context, made since the start.
     pub sized: tokio::sync::Mutex<std::collections::HashSet<String>>,
     pub doings: crate::doings::Doings,
+    /// Which programs are open, and what each has used.
+    pub presence: crate::presence::Presence,
     pub window: crate::offering::Window,
     /// Models programs asked for that do not exist here: the window offers to give them a meaning.
     unknown: Mutex<Vec<Unknown>>,
@@ -125,6 +127,7 @@ impl AppState {
             room: Default::default(),
             sized: Default::default(),
             doings: Default::default(),
+            presence: Default::default(),
             window: Default::default(),
             unknown: Mutex::default(),
             requests: Default::default(),
@@ -280,7 +283,7 @@ fn given_key(headers: &HeaderMap) -> &str {
     bearer.or_else(|| text(header::HeaderName::from_static("x-api-key"))).unwrap_or("").trim()
 }
 
-fn who(state: &AppState, headers: &HeaderMap) -> Result<Caller, UpstreamError> {
+pub fn who(state: &AppState, headers: &HeaderMap) -> Result<Caller, UpstreamError> {
     let key = given_key(headers);
     if bool::from(key.as_bytes().ct_eq(state.token.as_bytes())) {
         let (id, name) = if state.pal { ("pal-engine", "Pal Engine") } else { ("playground", "Playground") };
@@ -515,7 +518,7 @@ async fn nothing_here(_body: Bytes) -> Response {
 pub fn router(state: Shared) -> Router {
     let recordings = DefaultBodyLimit::max(media::MAX_TRANSCRIBE_BYTES + 64 * 1024);
     // Under Pal Engine nobody could answer a request: there is no window.
-    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::compact::routes()).merge(crate::improve::routes()) };
+    let connecting = if state.pal { Router::new() } else { connect::routes().route("/mcp", axum::routing::any(crate::tool_door::door)).merge(crate::offering::routes()).merge(crate::control::routes()).merge(crate::presence::routes()).merge(crate::compact::routes()).merge(crate::improve::routes()) };
     Router::new()
         .merge(connecting)
         .merge(crate::short::routes(recordings))
@@ -536,6 +539,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/images/edits", post(media::edits))
         .route("/v1/audio/speech", post(media::speech))
         .route("/v1/audio/voices", get(media::voices).post(media::make_voice).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)))
+        .route("/v1/hub/voices", get(media::all_voices))
         .route("/v1/audio/voices/{id}", axum::routing::delete(media::delete_voice))
         .route("/v1/audio/transcriptions", post(media::transcriptions).layer(recordings))
         .route("/v1/videos", post(video::create))

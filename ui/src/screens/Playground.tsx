@@ -297,7 +297,7 @@ export default function Playground({ wanted, visible }: { wanted: Wanted; visibl
       {/* Stays alive: an answer or a download goes on while you look at another tab. */}
       <div hidden={kind !== 'chat'} className="min-h-0 flex-1"><Talks visible={visible && kind === 'chat'} paths={paths} look={look} /></div>
       {(['images', 'video'] as const).map((k) => <div key={k} hidden={kind !== k} className="min-h-0 flex-1"><Studio film={k === 'video'} visible={visible && kind === k} studio={studio} /></div>)}
-      {Panel && <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5"><Panel key={kind} /></div>}
+      {Panel && <div className="rolls flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5"><Panel key={kind} /></div>}
     </div>
   );
 }

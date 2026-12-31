@@ -80,7 +80,16 @@ fn parameters(name: &str, counted: u64) -> u64 {
     }
 }
 
-fn best(sizes: &[Size]) -> String {
+/// Whether it fits with a conversation of some pages (8K tokens) beside it. What the conversation takes is counted from how big the
+/// model is: about 1 GB for 8 billion parameters and 3 GB for 70.
+pub fn fit_chat(size: u64, parameters: u64, machine: &Machine) -> &'static str {
+    const GB: f64 = (1u64 << 30) as f64;
+    let talk = 0.36 * (parameters as f64 / 1e9).sqrt();
+    // 1.5 GB are counted beside every file already; 0.7 of them are for the program itself.
+    if size == 0 { "" } else { crate::control::fit_of(size + ((talk + 0.7 - 1.5).max(0.0) * GB) as u64, machine) }
+}
+
+pub fn best(sizes: &[Size]) -> String {
     let usual = sizes.iter().find(|s| s.tag == "Q4_K_M");
     // A bigger one is better only a little; one below 3 bits is much worse.
     let fitting = || sizes.iter().rev().find(|s| s.fit == "fits" && bits(&s.tag) < 6.0 && bits(&s.tag) > 3.4);
@@ -101,7 +110,7 @@ fn model(said: &Value, embeds: bool, machine: &Machine) -> Option<Model> {
     for tag in files.iter().filter_map(|f| tag_of(f)) {
         if !sizes.iter().any(|s| s.tag == tag) {
             let size = (parameters as f64 * bits(&tag) / 8.0) as u64;
-            sizes.push(Size { fit: crate::control::fit_of(size, machine), size, tag });
+            sizes.push(Size { fit: if embeds { crate::control::fit_of(size, machine) } else { fit_chat(size, parameters, machine) }, size, tag });
         }
     }
     if sizes.is_empty() {
@@ -189,6 +198,13 @@ mod tests {
         let mut gated = said(1);
         gated["gated"] = json!("manual");
         assert_eq!(model(&gated, false, &machine), None);
+    }
+
+    #[test]
+    fn the_conversation_needs_room_too() {
+        let machine = Machine { ram_total: 32 << 30, cards: vec![crate::machine::Card { total: 16 << 30, ..Default::default() }], ..Default::default() };
+        let size = 14 << 30;
+        assert_eq!((fit_chat(size, 4_000_000_000, &machine), fit_chat(size, 24_000_000_000, &machine), fit_chat(0, 1, &machine)), ("fits", "slower", ""));
     }
 
     #[tokio::test]

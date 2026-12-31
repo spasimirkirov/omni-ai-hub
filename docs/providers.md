@@ -29,6 +29,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | ElevenLabs | `https://api.elevenlabs.io` | voice (its own API, translated) | |
 | LM Studio | `http://localhost:1234/v1`, or another computer | chat, vision, reasoning, embeddings; key optional | depends on its version |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer | chat, vision, reasoning, embeddings, decisions (Ollama 0.35 or newer); no key | depends on its version |
+| Pocket TTS | this computer | voice, 23 that each speak seven languages; comes with the Hub; no key | |
 | Kokoro | this computer | voice, 54 in eight languages; no key | |
 | Piper | this computer | voice, 197 in many languages, Bulgarian too; no key | |
 | Supertonic | this computer | voice, ten that each speak 31 languages; no key | |
@@ -42,7 +43,7 @@ A kind of model is offered only where the provider documents it (sources below).
 | My speech server | you type it | voice and hearing (speaches, faster-whisper-server, LocalAI); key optional | |
 | Custom | you type it | any; key optional | if the server speaks it |
 
-**Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
+**Pocket TTS, Kokoro, Piper, Supertonic, MOSS, Kitten, Parakeet, Whisper and Cohere Nano** run on this computer: [how](voice.md#on-this-computer).
 
 **Edge voices** are the ones Microsoft Edge reads pages with. Microsoft made them for its browser and can close them at any time;
 the text goes to Microsoft. They are spoken by [edge-tts](https://github.com/rany2/edge-tts) (LGPL-3.0), which is not a part of the
@@ -79,6 +80,15 @@ any other key. Nothing is copied. The app never sees your password, and you can 
 is, what it can do and whether it fits your computer; the usual size is chosen already. Press **Download**: Ollama or LM Studio downloads
 it, and it is turned on in the Hub. The page you were on is remembered. Models whose makers ask for an account first are not shown,
 because these programs do not have your sign-in. Anybody can put a model there and the Hub has not checked them.
+
+**With scores**, at the top of the same page, is another list: about 320 chat models, as their makers gave them out (**Original**) or changed so
+that they refuse less (**Uncensored**). Press a column to sort. **Knows** is how much it knows and how well it reasons (NatInt); under it stands
+the score of the model it was made from, so you see what the change took away. **Freely** is how freely it answers (UGI). The list is the catalogue
+of [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) (MIT) with the scores of the
+[UGI Leaderboard](https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard). The Hub reads it once a week, and only when you open it. The scores do
+not say whether a model can use tools or see pictures well; the licence comes from the page of the model.
+
+“Fits” counts the memory of a conversation too, about 1 GB for a model of 8B and 2 GB for one of 32B.
 
 ## Another computer in your home network
 

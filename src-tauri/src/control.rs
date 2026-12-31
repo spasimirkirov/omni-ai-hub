@@ -120,7 +120,7 @@ pub fn on(config: &Config, preset: &str, model: &str) -> Option<String> {
     all.into_iter().find_map(find)
 }
 
-/// The same for a name as `wish` takes it, such as "comfyui/sdxl". Asks nobody.
+/// The same for a name as `wish` takes it, such as "comfyui/z-image-turbo". Asks nobody.
 pub fn ready(config: &Config, asked: &str) -> Option<String> {
     let (preset, name) = split_model(asked)?;
     match preset {
@@ -210,6 +210,15 @@ async fn find(State(state): State<Shared>, Query(q): Query<HashMap<String, Strin
     let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
     match crate::gguf::search(&state.client, &wanted, &machine).await {
         Ok(page) => Json(json!({"object": "list", "data": page.found, "next": page.next})).into_response(),
+        Err(why) => error_answer(&UpstreamError::new(502, why, "not_found_out", "api_error")),
+    }
+}
+
+/// Models with scores: what they know and how freely they answer.
+async fn rated(State(state): State<Shared>) -> Response {
+    let machine = tokio::task::spawn_blocking(machine::look).await.unwrap_or_default();
+    match crate::rated::view(&state.client, crate::rated::beside(state.store.path()), crate::rated::LIST, false, &machine).await {
+        Ok(view) => Json(json!({"object": "list", "data": view.models, "read_at": view.at, "source": view.source, "source_page": view.source_page, "scores_page": view.scores_page})).into_response(),
         Err(why) => error_answer(&UpstreamError::new(502, why, "not_found_out", "api_error")),
     }
 }
@@ -363,11 +372,12 @@ pub async fn wish(state: &AppState, asked: &str, language: &str, voice: &str) ->
             };
             let model = speech::models(e).remove(0).id;
             let there = on(&config, e, &model);
+            let voice = speech::file_of(e, &voice, language);
             let has_voice = voice.is_empty() || state.speech.get().is_some_and(|s| s.has(preset.id, &voice));
             if let Some(there) = there.clone().filter(|_| has_voice) {
                 return Ok(Here(there));
             }
-            let name = if voice.is_empty() || e != "piper" { preset.name.to_string() } else { format!("{}, voice {voice}", preset.name) };
+            let name = if voice.is_empty() || !speech::SPARES.contains(&e) { preset.name.to_string() } else { format!("{}, voice {voice}", preset.name) };
             Ok(ToGet(Wish { preset: preset.id, model, name, about: preset.description.into(), warning: preset.warning.into(), size: if there.is_some() { 0 } else { speech::size(e) }, installed: false, voice, key: format!("speech/{e}") }))
         }
         comfy::PRESET if name.starts_with(READY) => {
@@ -796,7 +806,7 @@ async fn stop_task(State(state): State<Shared>, Extension(caller): Extension<Cal
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/hub/tasks", get(tasks)).route("/v1/hub/tasks/{id}", axum::routing::delete(stop_task)).route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
+    Router::new().route("/v1/hub/tasks", get(tasks)).route("/v1/hub/tasks/{id}", axum::routing::delete(stop_task)).route("/v1/hub/loras", get(loras)).route("/v1/hub/loras/picture", get(lora_picture)).route("/v1/hub/models/options", get(options)).route("/v1/hub/workflows", get(workflows)).route("/v1/hub/workflows/picture", get(workflow_picture)).route("/v1/hub/models", get(models)).route("/v1/hub/models/find", get(find)).route("/v1/hub/models/rated", get(rated)).route("/v1/hub/loaded", get(loaded)).route("/v1/hub/load", post(load)).route("/v1/hub/unload", post(unload))
 }
 
 #[cfg(test)]
@@ -822,7 +832,6 @@ mod tests {
         let here = |id: &str| ready(&config, &format!("{}/{id}", comfy::PRESET));
         assert_eq!(here("flux2-klein-4b").as_deref(), Some("comfy/flux-2-klein-4b-fp8"));
         assert_eq!(here("z-image-turbo").as_deref(), Some("comfy/z_image_turbo_bf16"));
-        assert_eq!(here("animagine-xl-4").as_deref(), Some("comfy/animagine-xl-4.0"));
         assert_eq!((here("sdxl"), here("qwen-image-edit-2511")), (None, None));
     }
 

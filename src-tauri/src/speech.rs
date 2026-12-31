@@ -1,4 +1,4 @@
-//! Voices and hearing on this computer: Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet, Whisper and Cohere Nano
+//! Voices and hearing on this computer: Pocket TTS, Kokoro, Piper, Supertonic, MOSS and Kitten speak, Parakeet, Whisper and Cohere Nano
 //! hear. Each runs in a small program of its own (helper.rs); nothing of them is inside the Hub. A new one also says in `takes`
 //! how much of the graphics card it holds: by that room.rs and "auto" decide.
 
@@ -21,8 +21,12 @@ use crate::tools::Tools;
 use crate::upstream::{Failover, OfferedModel, UpstreamError};
 
 /// The ids of their presets.
-pub const ENGINES: [&str; 8] = ["kokoro", "piper", "supertonic", "moss", "kitten", "parakeet", "whisper", "cohere-nano"];
+pub const ENGINES: [&str; 9] = [POCKET, "kokoro", "piper", "supertonic", "moss", "kitten", "parakeet", "whisper", "cohere-nano"];
 pub const HEARING: [&str; 3] = ["parakeet", "whisper", "cohere-nano"];
+/// Comes with the Hub, and speaks when another voice cannot.
+pub const POCKET: &str = "pocket";
+/// Who steps in for a voice that fails, the first one that speaks the language and is here.
+pub const SPARES: [&str; 2] = [POCKET, "piper"];
 /// The graphics card, and the processor while the card is needed for something else. Only when the user chose it.
 const AUTO: &str = "auto";
 /// What they need is taken as it was on this day.
@@ -53,12 +57,22 @@ const KITTEN_FILES: &str = "https://huggingface.co/KittenML/kitten-tts-2-mini/re
 const KITTEN_VOICES: &str = include_str!("../kitten_voices.txt");
 /// Its package names all that its bigger models need; this one needs none of it.
 const KITTEN_WITHOUT: &str = "torch torchaudio transformers librosa diffusers omegaconf hydra-core s3tokenizer resemble-perth pyloudnorm scipy einops kitten-text-processing spacy-curated-transformers";
+const POCKET_FILES: &str = "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages";
+const POCKET_SETTINGS: &str = "https://raw.githubusercontent.com/kyutai-labs/pocket-tts/5d508edee5daec438dbbed2c5714b55aaa49f751/pocket_tts/config";
+const POCKET_PROGRAM: &str = "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.2";
+/// Path, size and SHA-256 of what each language needs.
+const POCKET_LIST: &str = include_str!("../pocket_files.txt");
+/// Id, name, own language, gender, licence and where it comes from. Without those that may not be used commercially or whose licence is not told.
+const POCKET_VOICES: &str = include_str!("../pocket_voices.txt");
+/// Each is a model of its own, and every voice is there for all of them.
+const POCKET_LANGUAGES: [(&str, &str); 7] = [("en", "english"), ("de", "german"), ("es", "spanish"), ("fr", "french"), ("it", "italian"), ("nl", "dutch"), ("pt", "portuguese")];
 const MOST_OWN: usize = 200;
 /// Every voice of Supertonic speaks all of them.
 const SUPERTONIC_LANGUAGES: &str = "ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi";
 const PARAKEET_LANGUAGES: &str = "bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk";
 /// Public domain, so it can be the first one for everybody.
 const PIPER_FIRST: &str = "en_US-ljspeech-medium";
+const POCKET_FIRST: &str = "english/alba";
 const KOKORO_VOICES: &str = "af_heart af_alloy af_aoede af_bella af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam \
     am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis ef_dora em_alex em_santa ff_siwis hf_alpha hf_beta \
     hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi \
@@ -104,8 +118,10 @@ const CARDS: bool = cfg!(all(target_arch = "x86_64", any(windows, target_os = "l
 /// Where one can run on this computer, the best first.
 pub fn devices(engine: &str, nvidia: bool) -> Vec<Device> {
     let slow = engine == "whisper";
+    // Made for it.
+    let only = engine == POCKET;
     let processor = Device { id: "cpu", name: "Processor", note: if slow { "Leaves the graphics card alone. Needs some seconds for every sentence." } else { "Leaves the graphics card alone. Quick enough for a conversation." } };
-    if !CARDS {
+    if !CARDS || only {
         return vec![processor];
     }
     let auto = Device { id: AUTO, name: "Automatic", note: "The graphics card, and the processor while a picture or a video is made or the card is full." };
@@ -156,9 +172,9 @@ fn header(engine: &str, device: &str) -> String {
         "cohere-nano" => "transcribe-cpp==0.6.0",
         _ => "onnx-asr==0.13.0",
     };
-    // These two bring a program of their own.
+    // These bring a program of their own.
     let needs = match engine {
-        _ if whisper_cpp(engine) => String::new(),
+        _ if whisper_cpp(engine) || engine == POCKET => String::new(),
         "cohere-nano" => format!("\"{library}\", "),
         _ => format!("\"{library}\", \"{runtime}\", "),
     };
@@ -175,11 +191,64 @@ fn header(engine: &str, device: &str) -> String {
     format!("# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [{needs}\"soundfile==0.14.0\", \"av==19.1.0\"]\n# [tool.uv]\n# exclude-newer = \"{AS_OF}\"\n{instead}# ///\n")
 }
 
+/// The program of Pocket TTS for this computer; the older processors have one of their own.
+fn pocket_program() -> (&'static str, u64, &'static str) {
+    if cfg!(target_os = "macos") {
+        return if cfg!(target_arch = "aarch64") {
+            ("aarch64-apple-darwin.tar.gz", 7_684_672, "49136e651701f95d086f34de2c92e3708df884bd5c9607f3f56bfef786c77ba2")
+        } else {
+            ("x86_64-apple-darwin.tar.gz", 8_357_299, "b981df4ecf249652e045f746dd025d5412c5e58aa18c50e3a936b5d1e50a4a6b")
+        };
+    }
+    #[cfg(target_arch = "x86_64")]
+    let old = !std::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    let old = false;
+    match (cfg!(windows), old) {
+        (true, false) => ("x86_64-pc-windows-msvc.zip", 7_915_949, "db301fa2fc146f9e7c05a2e14338ff7080cd0a6fd0611a7e80d3915f33726623"),
+        (true, true) => ("x86_64-pc-windows-msvc-v2.zip", 7_865_558, "90d8edeeac6a8e9855045f43c10a9f46b980d687b8931c09062b287f2aeb97f7"),
+        _ if cfg!(target_arch = "aarch64") => ("aarch64-unknown-linux-gnu.tar.gz", 8_163_113, "ca370c546733156a4eefddab9755f0e10579f899cd43eafd966335b786f5445a"),
+        (false, false) => ("x86_64-unknown-linux-gnu.tar.gz", 8_625_336, "f89e1d3c85d5290796eb732407f3ef563243504f01473caf2c8640e5402ba79f"),
+        (false, true) => ("x86_64-unknown-linux-gnu-v2.tar.gz", 8_591_422, "825da96074cbf78d6e387c6be4987531358ab31374cf8fe0c9dc89a2115f58ad"),
+    }
+}
+
+/// What `files` calls a voice: for Pocket TTS also in which language, as "german/alba".
+pub fn file_of(engine: &str, voice: &str, language: &str) -> String {
+    if engine != POCKET || voice.is_empty() {
+        return voice.into();
+    }
+    let long = |code: &str| POCKET_LANGUAGES.iter().find(|(l, _)| *l == code).map(|(_, long)| *long);
+    let own = || POCKET_VOICES.lines().find_map(|l| l.strip_prefix(voice)?.strip_prefix('|')?.split('|').nth(1));
+    let folder = long(&crate::language::short(language)).or_else(|| long(own()?)).unwrap_or("english");
+    format!("{folder}/{voice}")
+}
+
 /// (name on the disk, where it comes from)
 fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
     let package = |url: String, size: u64, sha256: &str| Package { url, size, sha256: sha256.into() };
     let from = |base: &str, list: &[(&str, u64, &str)]| list.iter().map(|(name, size, sha)| (name.to_string(), package(format!("{base}/{name}"), *size, sha))).collect::<Vec<_>>();
     match engine {
+        POCKET => {
+            let Some((folder, voice)) = voice.split_once('/') else { return vec![] };
+            let speaker = format!("embeddings/{voice}.safetensors");
+            let named = |name: &str| ["config.yaml", "tokenizer.json", "model.safetensors", &speaker].contains(&name);
+            let list = POCKET_LIST.lines().filter_map(|line| {
+                let mut part = line.split(' ');
+                let (path, size, sha) = (part.next()?, part.next()?.parse().ok()?, part.next()?);
+                path.strip_prefix(folder)?.strip_prefix('/').filter(|n| named(n))?;
+                let url = if path.ends_with(".yaml") { format!("{POCKET_SETTINGS}/{folder}.yaml") } else { format!("{POCKET_FILES}/{path}") };
+                Some((path.to_string(), package(url, size, sha)))
+            });
+            let mut list: Vec<_> = list.collect();
+            if list.len() != 4 {
+                return vec![];
+            }
+            let (name, size, sha) = pocket_program();
+            let name = format!("pocket-tts-4.0.1-{name}");
+            list.push((name.clone(), package(format!("{POCKET_PROGRAM}/{name}"), size, sha)));
+            list
+        }
         "kokoro" => from(KOKORO_FILES, &[
             ("kokoro-v1.0.onnx", 325_505_369, "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"),
             ("voices-v1.0.bin", 28_214_398, "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
@@ -298,8 +367,14 @@ fn files(engine: &str, device: &str, voice: &str) -> Vec<(String, Package)> {
     }
 }
 
+#[cfg(test)]
+pub fn file_names(engine: &str, voice: &str) -> Vec<String> {
+    files(engine, "cpu", voice).into_iter().map(|(name, _)| name).collect()
+}
+
 pub fn models(engine: &str) -> Vec<OfferedModel> {
     let (id, service) = match engine {
+        POCKET => ("pocket-tts", "tts"),
         "kokoro" => ("kokoro-82m", "tts"),
         "piper" => ("piper", "tts"),
         "supertonic" => ("supertonic-3", "tts"),
@@ -344,11 +419,15 @@ fn piper_voice(voice: &PiperVoice) -> Value {
 
 /// Bytes to download before it runs on the processor, without the libraries.
 pub fn size(engine: &str) -> u64 {
-    files(engine, "cpu", PIPER_FIRST).iter().map(|(_, p)| p.size).sum()
+    files(engine, "cpu", if engine == POCKET { POCKET_FIRST } else { PIPER_FIRST }).iter().map(|(_, p)| p.size).sum()
 }
 
 pub fn voices(engine: &str) -> Vec<Value> {
     match engine {
+        POCKET => POCKET_VOICES.lines().map(|line| {
+            let part: Vec<&str> = line.split('|').collect();
+            json!({"id": part[0], "name": part[1], "language": part[2], "languages": POCKET_LANGUAGES.map(|(l, _)| l), "gender": part[3]})
+        }).collect(),
         "kokoro" => KOKORO_VOICES.split_whitespace().map(kokoro_voice).collect(),
         "piper" => piper_voices().iter().map(piper_voice).collect(),
         "supertonic" => {
@@ -369,6 +448,38 @@ pub fn voices(engine: &str) -> Vec<Value> {
 
 fn moss_languages() -> Vec<&'static str> {
     MOSS_LANGUAGES.split(' ').collect()
+}
+
+/// A voice as its page shows it, with what of it is on the disk.
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    id: String,
+    name: String,
+    language: String,
+    gender: String,
+    /// "" = the one of the whole model.
+    licence: String,
+    from: String,
+    /// Its own files; 0 = all voices come together.
+    size: u64,
+    here: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tongue {
+    code: String,
+    /// What the language itself needs, without a voice; 0 = nothing.
+    size: u64,
+    here: bool,
+    /// How many of its voices are here.
+    voices: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Shelf {
+    languages: Vec<Tongue>,
+    /// Those that speak the chosen language.
+    voices: Vec<Shown>,
 }
 
 /// A voice made from a recording. The recording itself is not kept.
@@ -441,7 +552,7 @@ pub struct Speech {
 impl Speech {
     pub fn new(tools: Arc<Tools>, store: Arc<Store>, dir: PathBuf) -> Speech {
         let one = |id: &'static str, title| One { id, helper: Arc::new(Helper::new(tools.clone(), id, title)), progress: Default::default(), getting: Default::default(), on: Default::default() };
-        Speech { dir, store, client: engine::client(), making: Default::default(), nvidia: Default::default(), engines: [one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("moss", "MOSS"), one("kitten", "Kitten"), one("parakeet", "Parakeet"), one("whisper", "Whisper"), one("cohere-nano", "Cohere Nano")] }
+        Speech { dir, store, client: engine::client(), making: Default::default(), nvidia: Default::default(), engines: [one(POCKET, "Pocket TTS"), one("kokoro", "Kokoro"), one("piper", "Piper"), one("supertonic", "Supertonic"), one("moss", "MOSS"), one("kitten", "Kitten"), one("parakeet", "Parakeet"), one("whisper", "Whisper"), one("cohere-nano", "Cohere Nano")] }
     }
 
     fn one(&self, engine: &str) -> &One {
@@ -496,7 +607,11 @@ impl Speech {
         }
         let size = missing.iter().map(|(_, p)| p.size).sum();
         let cancel = Arc::new(AtomicBool::new(false));
-        let name = if one.id == "piper" { format!("Piper, voice {voice}") } else { one.helper.title().to_string() };
+        let name = match (one.id, voice.split_once('/')) {
+            ("piper", _) => format!("Piper, voice {voice}"),
+            (POCKET, Some((language, voice))) => format!("Pocket TTS, {}{}, voice {voice}", language[..1].to_uppercase(), &language[1..]),
+            _ => one.helper.title().to_string(),
+        };
         let kind = if HEARING.contains(&one.id) { "hearing" } else { "voice" };
         let get = one.helper.history().begin(What { name, key: format!("speech/{}", one.id), kind, from: &missing[0].1.url, folder: Some(&folder), size, cancel: Some(cancel.clone()) });
         let result = self.fetch(one, &folder, &missing, size, &cancel, &get).await;
@@ -550,7 +665,88 @@ impl Speech {
 
     /// The files of this voice are here.
     pub fn has(&self, engine: &str, voice: &str) -> bool {
-        files(engine, files_for(&self.runs_on(engine)), voice).iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
+        let files = files(engine, files_for(&self.runs_on(engine)), voice);
+        !files.is_empty() && files.iter().all(|(name, _)| self.dir.join(engine).join(name).is_file())
+    }
+
+    /// The voices whose files are here and that speak this language (None = any).
+    pub fn here(&self, engine: &str, spoken: Option<&str>) -> Vec<Value> {
+        if engine == POCKET {
+            // Each with the languages it has here.
+            let languages = |id: &str| POCKET_LANGUAGES.iter().map(|(l, _)| *l).filter(|l| spoken.is_none_or(|s| s == *l) && self.has(engine, &file_of(engine, id, l))).collect::<Vec<_>>();
+            return voices(engine).into_iter().filter_map(|mut v| {
+                let languages = languages(v["id"].as_str()?);
+                if !languages.contains(&v["language"].as_str()?) {
+                    v["language"] = json!(languages.first()?);
+                }
+                v["languages"] = json!(languages);
+                Some(v)
+            }).collect();
+        }
+        let speaks = |v: &Value| spoken.is_none_or(|s| crate::media::spoken_in(std::slice::from_ref(v)).iter().any(|l| l == s));
+        voices(engine).into_iter().filter(|v| speaks(v) && self.has(engine, v["id"].as_str().unwrap_or_default())).collect()
+    }
+
+    /// What there is to download, and what is here. `language`: whose voices.
+    pub fn shelf(&self, engine: &str, language: &str) -> Shelf {
+        let there = |file: &str| self.dir.join(engine).join(file).is_file();
+        let all = voices(engine);
+        let speaks = |v: &Value, code: &str| crate::media::spoken_in(std::slice::from_ref(v)).iter().any(|l| l == code);
+        let shown = |v: &Value, code: &str| {
+            let word = |name: &str| v[name].as_str().unwrap_or_default().to_string();
+            let id = word("id");
+            let own: Vec<_> = match engine {
+                POCKET => files(engine, "cpu", &file_of(engine, &id, code)).into_iter().filter(|(name, _)| name.contains("/embeddings/")).collect(),
+                "piper" => files(engine, "cpu", &id),
+                _ => vec![],
+            };
+            let about: Vec<&str> = POCKET_VOICES.lines().map(|l| l.split('|').collect::<Vec<_>>()).find(|p| engine == POCKET && p[0] == id).unwrap_or_default();
+            let part = |n: usize| about.get(n).map(|s| s.to_string());
+            let here = if own.is_empty() { self.has(engine, &id) } else { own.iter().all(|(name, _)| there(name)) };
+            Shown { name: word("name"), language: word("language"), gender: word("gender"), licence: part(4).unwrap_or_else(|| word("note")), from: part(5).unwrap_or_default(), size: own.iter().map(|(_, p)| p.size).sum(), here, id }
+        };
+        let languages = crate::media::spoken_in(&all).into_iter().map(|code| {
+            let base: Vec<_> = if engine == POCKET { files(engine, "cpu", &file_of(engine, "alba", &code)).into_iter().filter(|(name, _)| !name.contains("/embeddings/")).collect() } else { vec![] };
+            let here = base.iter().all(|(name, _)| there(name));
+            let voices = all.iter().filter(|v| speaks(v, &code) && shown(v, &code).here).count();
+            // The program itself is the same for all of them.
+            Tongue { size: base.iter().filter(|(name, _)| name.contains('/')).map(|(_, p)| p.size).sum(), here: here && (engine == POCKET || voices > 0), voices, code }
+        });
+        Shelf { languages: languages.collect(), voices: all.iter().filter(|v| speaks(v, language)).map(|v| shown(v, language)).collect() }
+    }
+
+    /// Downloads these voices, or for "" the one that speaks this language best.
+    pub async fn get_voices(&self, engine: &str, language: &str, wanted: &[String]) -> Result<(), String> {
+        let all = voices(engine);
+        let first = [crate::remembered::first(&all, language).ok_or("No voice here speaks this language")?];
+        for voice in if wanted.is_empty() { &first[..] } else { wanted } {
+            if !SPARES.contains(&engine) || !all.iter().any(|v| v["id"] == voice.as_str()) {
+                return Err("There is no such voice to download".into());
+            }
+            self.fetch_voice(engine, &file_of(engine, voice, language)).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the files of a voice; for "" of the whole language. What it shares with others stays.
+    pub async fn drop_voice(&self, engine: &str, language: &str, voice: &str) -> Result<(), String> {
+        let all = voices(engine);
+        let known = |v: &Value| v["id"] == voice || voice.is_empty() && engine == POCKET;
+        if !SPARES.contains(&engine) || !all.iter().any(known) || engine == POCKET && !POCKET_LANGUAGES.iter().any(|(l, _)| *l == language) {
+            return Err("There is no such voice".into());
+        }
+        let one = self.one(engine);
+        let _nobody_downloads = one.getting.lock().await;
+        // It has them open.
+        one.helper.stop().await;
+        let folder = self.dir.join(engine);
+        let file = file_of(engine, if voice.is_empty() { "alba" } else { voice }, language);
+        let gone = match file.split_once('/') {
+            Some((long, _)) if voice.is_empty() => std::fs::remove_dir_all(folder.join(long)),
+            Some((long, voice)) => std::fs::remove_file(folder.join(long).join("embeddings").join(format!("{voice}.safetensors"))),
+            None => files(engine, "cpu", &file).iter().try_for_each(|(name, _)| std::fs::remove_file(folder.join(name))),
+        };
+        gone.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) })
     }
 
     /// Downloads a voice without speaking.
@@ -675,6 +871,7 @@ impl Speech {
             return Err(UpstreamError::new(400, "These voices come as mp3, wav, opus, flac or pcm.", "invalid_format", "invalid_request_error"));
         }
         let voice = match voice {
+            "" if engine == POCKET => "alba",
             "" if engine == "kokoro" => "af_heart",
             "" if engine == "supertonic" => "F1",
             "" if engine == "moss" => "Ava",
@@ -690,8 +887,8 @@ impl Speech {
         let language = language.map(crate::language::short).filter(|l| known["languages"].as_array().is_some_and(|all| all.iter().any(|k| k == l))).unwrap_or_default();
         let one = self.one(engine);
         let begun = async {
-            let args = self.starts(one, device, voice).await?;
-            Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format, "language": language}))).await
+            let args = self.starts(one, device, &file_of(engine, voice, &language)).await?;
+            Sound::begin(one.helper.parts(args, json!({"text": text, "voice": voice, "speed": speed, "format": format, "language": language, "file": file_of(engine, voice, &language)}))).await
         };
         let begun = begun.await;
         *one.progress.lock().unwrap() = Progress::default();
@@ -706,9 +903,24 @@ impl Speech {
         Ok(answer["text"].as_str().unwrap_or_default().to_string())
     }
 
-    pub fn rest_when_idle(&self, minutes: u64) {
-        for e in &self.engines {
+    /// `needed`: by a conversation that is only quiet.
+    pub fn rest_when_idle(&self, minutes: u64, needed: impl Fn(&str) -> bool) {
+        for e in self.engines.iter().filter(|e| !needed(e.id)) {
             e.helper.rest_after(Duration::from_secs(minutes * 60));
+        }
+    }
+
+    /// Loaded before the first word. Piper is there in a second, and another voice of it may not be here.
+    pub async fn warm(&self, engine: &str) {
+        if engine != "piper" && self.engines.iter().any(|e| e.id == engine && !e.helper.is_up()) {
+            let _ = self.check(engine).await;
+        }
+    }
+
+    /// No open program needs this one. It stays while it speaks or listens.
+    pub fn leave(&self, engine: &str) {
+        if let Some(one) = self.engines.iter().find(|e| e.id == engine) {
+            one.helper.rest_after(Duration::ZERO);
         }
     }
 
@@ -769,8 +981,8 @@ async fn room_for(size: u64) -> bool {
 /// The archives among the files lie unpacked beside them.
 async fn unpacked(folder: PathBuf, files: Vec<(String, Package)>) -> Result<PathBuf, String> {
     let work = move || {
-        for (name, _) in files.iter().filter(|(name, _)| name.ends_with(".zip")) {
-            let (into, part) = (folder.join(name.trim_end_matches(".zip")), folder.join(format!("{name}.out")));
+        for (name, plain) in files.iter().filter_map(|(name, _)| Some((name, name.strip_suffix(".zip").or_else(|| name.strip_suffix(".tar.gz"))?))) {
+            let (into, part) = (folder.join(plain), folder.join(format!("{name}.out")));
             if into.is_dir() {
                 continue;
             }
@@ -793,13 +1005,85 @@ mod tests {
 
     #[test]
     fn every_file_is_one_exact_file() {
-        for (engine, device, voice, count) in [("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("moss", "cpu", "", 13), ("kitten", "cpu", "", 19), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("whisper", "gpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("cohere-nano", "gpu", "", 1)] {
+        for (engine, device, voice, count) in [("pocket", "cpu", "german/alba", 5), ("pocket", "cpu", "alba", 0), ("kokoro", "cpu", "", 2), ("piper", "cpu", "bg_BG-dimitar-medium", 2), ("piper", "cpu", "no", 0), ("supertonic", "cpu", "", 16), ("moss", "cpu", "", 13), ("kitten", "cpu", "", 19), ("parakeet", "cpu", "", 5), ("parakeet", "gpu", "", 5), ("whisper", "cpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("whisper", "gpu", "", if whisper_cpp("whisper") { 2 } else { 5 }), ("cohere-nano", "gpu", "", 1)] {
             let files = files(engine, device, voice);
             assert_eq!(files.len(), count, "{engine}");
             assert!(files.iter().all(|(_, p)| p.url.starts_with("https://") && p.size > 0 && p.sha256.len() == 64));
         }
         assert!(piper_voices().len() > 150 && piper_voices().iter().all(|v| v.sha256.len() == 64 && !v.id.contains(['/', '\\', '.'])));
         assert_eq!(piper_voices().iter().find(|v| v.id == PIPER_FIRST).unwrap().note, "");
+    }
+
+    #[test]
+    fn every_voice_of_pocket_is_there_in_all_its_languages() {
+        for voice in voices(POCKET) {
+            for (code, folder) in POCKET_LANGUAGES {
+                let file = file_of(POCKET, voice["id"].as_str().unwrap(), code);
+                assert!(file.starts_with(folder) && files(POCKET, "cpu", &file).len() == 5, "{file}");
+            }
+        }
+        assert_eq!((file_of(POCKET, "estelle", ""), file_of(POCKET, "alba", "pt-BR"), file_of("piper", "x", "de")), ("french/estelle".into(), "portuguese/alba".into(), "x".into()));
+        assert!(size(POCKET) > 200_000_000 && files(POCKET, "cpu", "english/../x").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_voice_is_seen_on_the_shelf_and_can_be_deleted() {
+        let home = std::env::temp_dir().join(format!("omni-shelf-{}", rand::random::<u64>()));
+        let speech = some(&home).0;
+        let put = |engine: &str, voice: &str| for name in file_names(engine, voice) {
+            let file = home.join("speech").join(engine).join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        };
+        put(POCKET, "german/alba");
+        put(POCKET, "german/daan");
+        let german = |s: &Speech| { let s = s.shelf(POCKET, "de"); let t = s.languages.iter().find(|t| t.code == "de").unwrap(); (s.voices.len(), t.here, t.voices) };
+        assert_eq!(german(&speech), (23, true, 2));
+        let shelf = speech.shelf(POCKET, "de");
+        let alba = &shelf.voices[0];
+        assert_eq!((alba.name.as_str(), alba.gender.as_str(), alba.licence.as_str(), alba.here), ("Alba", "female", "CC BY 4.0", true));
+        assert!(alba.size > 1_000_000 && shelf.languages[0].size > 200_000_000 && !shelf.languages.iter().any(|t| t.code == "en" && t.here));
+        speech.drop_voice(POCKET, "de", "alba").await.unwrap();
+        assert_eq!(german(&speech), (23, true, 1));
+        assert!(speech.drop_voice(POCKET, "../x", "").await.is_err() && speech.drop_voice(POCKET, "de", "../daan").await.is_err() && speech.drop_voice("kokoro", "en", "af_heart").await.is_err());
+        speech.drop_voice(POCKET, "de", "").await.unwrap();
+        assert_eq!(german(&speech), (23, false, 0));
+        assert!(home.join("speech/pocket").read_dir().unwrap().count() == 1, "the program stays for the other languages");
+        put("piper", "bg_BG-dimitar-medium");
+        assert!(speech.shelf("piper", "bg").languages.iter().any(|t| t.code == "bg" && t.here && t.voices == 1));
+        speech.drop_voice("piper", "bg", "bg_BG-dimitar-medium").await.unwrap();
+        assert!(!speech.shelf("piper", "bg").voices.iter().any(|v| v.here));
+        assert!(speech.shelf("kokoro", "en").voices.iter().all(|v| v.size == 0 && !v.here));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// By hand: cargo test real_pocket -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "downloads Python, small libraries and two languages, about 0.6 GB"]
+    async fn real_pocket_speaks() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/speech/home");
+        let speech = some(&home).0;
+        let began = std::time::Instant::now();
+        speech.check(POCKET).await.unwrap_or_else(|e| panic!("{}", e.message));
+        println!("ready after {:.1?}", began.elapsed());
+        for (voice, language, format, speed, text) in [
+            ("", "en", "mp3", None, "The weather is nice today, so we go for a walk. The dog comes with us. Later we drink coffee by the river."),
+            ("george", "en", "wav", None, "The site shut down in 2013. It reopened later, and Grok’s “spicy mode” costs $25 a month."),
+            ("marius", "en", "pcm", Some(1.3), "One more time, but quicker."),
+            ("", "de", "mp3", None, "Das Wetter ist heute schön, also gehen wir im Park spazieren."),
+            ("", "en", "opus", None, "Back in English."),
+        ] {
+            let began = std::time::Instant::now();
+            let sound = speech.speech(POCKET, text, voice, Some(language), speed, format).await.unwrap_or_else(|e| panic!("{}", e.message));
+            let first = began.elapsed();
+            let audio = sound.all().await.unwrap();
+            println!("{voice} {language} {format}: the first after {first:.2?}, all {} bytes after {:.2?}", audio.len(), began.elapsed());
+            let _ = std::fs::write(home.join(format!("pocket-{voice}-{language}.{format}")), &audio);
+        }
+        let pids = speech.one(POCKET).helper.pids().iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let look = format!("Get-Process -Id {pids} | % {{ $_.Name + ' ' + [int]($_.WorkingSet64/1MB) + ' MB' }}");
+        println!("{}", String::from_utf8_lossy(&std::process::Command::new("powershell").args(["-NoProfile", "-Command", &look]).output().unwrap().stdout));
+        speech.end();
     }
 
     #[test]

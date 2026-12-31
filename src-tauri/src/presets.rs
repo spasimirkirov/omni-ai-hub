@@ -323,7 +323,19 @@ pub const PRESETS: &[Preset] = &[
         adapter: "comfyui",
         key_optional: true,
         address_hint: "http://127.0.0.1:8188",
-        description: "Pictures with Stable Diffusion, Flux, Qwen Image and Z-Image. Your own copy, installed or portable: the Hub starts it when it is needed.",
+        description: "Pictures and videos with Flux, Qwen Image, Z-Image and Wan. Your own copy, installed or portable: the Hub starts it when it is needed.",
+        ..BASE
+    },
+    Preset {
+        id: "pocket",
+        name: "Pocket TTS",
+        base_url: "http://127.0.0.1/pocket",
+        category: "own",
+        services: &["tts"],
+        adapter: "speech",
+        key_optional: true,
+        description: "Comes with the Hub and speaks when another voice fails. Small natural voices for the processor: 23 of them, each in English, French, German, Portuguese, Italian, Spanish and Dutch. By Kyutai (CC BY 4.0), free, works without internet. About 0.25 GB a language.",
+        stream_usage: false,
         ..BASE
     },
     Preset {
